@@ -6,9 +6,9 @@ use std::path::PathBuf;
 
 use rocky_core::{
     FolderChanges, FolderDetails, FolderStorage, Heading, IndexDelta, NodeKind, NoteSummary,
-    ParentResolution, PluginFolder, PropertyHiding, PropertyType, PropertyTypes, PropertyUse,
-    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TemplateValues, TrashEntry,
-    UnreadLinks, Unreadable, Vault, VaultPath,
+    PluginFolder, PropertyHiding, PropertyType, PropertyTypes, PropertyUse, ResolvedLink,
+    SearchResult, Settings, SheetBacklink, Snippet, TemplateValues, TrashEntry, UnreadLinks,
+    Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -325,8 +325,7 @@ pub async fn add_clone(
         .into())
 }
 
-/// Removes a clone position: its entry in the folder's settings or the note's
-/// `parents`.
+/// Removes a clone position: its entry in the folder's settings.
 #[tauri::command]
 pub async fn remove_clone(
     open: tauri::State<'_, OpenVault>,
@@ -376,18 +375,6 @@ pub async fn resolve_link(
 ) -> Result<ResolvedLink> {
     let vault = open.turn("resolveLink").await?;
     Ok(vault.resolve_link(&VaultPath::new(&from)?, &target))
-}
-
-/// What `target`, an entry of `parents` in the note at `from`, leads to
-/// (ADR-0025).
-#[tauri::command]
-pub async fn resolve_parent(
-    open: tauri::State<'_, OpenVault>,
-    from: String,
-    target: String,
-) -> Result<ParentResolution> {
-    let vault = open.turn("resolveParent").await?;
-    Ok(vault.resolve_parent_link(&VaultPath::new(&from)?, &target))
 }
 
 /// The target a new link to `path`, written in the note at `from`, should

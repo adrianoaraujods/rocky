@@ -120,7 +120,6 @@ function fakeClient(): {
     addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,

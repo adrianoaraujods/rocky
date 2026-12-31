@@ -10,11 +10,8 @@ import { isWebUrl } from "./web-address.ts"
 
 /** A link in the text of a property. */
 export type PropertyLink = {
-  /**
-   * A link into the vault, a web address, or an entry of `parents`, which is a
-   * bare name or path and may name a folder (ADR-0025).
-   */
-  kind: "vault" | "web" | "parent"
+  /** A link into the vault, or a web address. */
+  kind: "vault" | "web"
   target: string
   /** What the link shows. */
   label: string
@@ -22,20 +19,17 @@ export type PropertyLink = {
 
 /** What the properties of a note need to show, follow and make links. */
 export type PropertyLinks = {
-  /** What `link` leads to; a folder has nothing to open. */
-  resolve(link: PropertyLink): Promise<LinkChipState | "folder">
+  /** What `link` leads to. */
+  resolve(link: PropertyLink): Promise<LinkChipState>
   /** Follows a link into the vault; `newTab` as in a note. */
   follow(link: PropertyLink, place: LinkPlace, newTab: boolean): void
   /** Opens a web address; false leaves it to the browser. */
   openWeb(url: string, system: boolean): boolean
   /**
-   * Has the user pick what to link to, and inserts it as `property` writes it.
-   * None where there is nothing to pick from.
+   * Has the user pick what to link to, and inserts a wikilink to it. None where
+   * there is nothing to pick from.
    */
-  pick?(
-    property: string,
-    request: { insert(text: string): void; closed(): void },
-  ): void
+  pick?(request: { insert(text: string): void; closed(): void }): void
   /** Calls `changed` when links may lead elsewhere; the result stops it. */
   watch(changed: () => void): () => void
 }
@@ -158,11 +152,10 @@ function linksIn(text: string): (Range & { link: PropertyLink })[] {
 }
 
 /**
- * The text of the property `key`, cut into plain text and links. `items` are
+ * The text of a property, cut into plain text and links. `items` are
  * the ranges of its items when it is a list.
  */
 export function propertyPieces(
-  key: string,
   text: string,
   items: readonly Range[] = [{ from: 0, to: text.length }],
 ): (string | PropertyLink)[] {
@@ -175,10 +168,7 @@ export function propertyPieces(
   }
   for (const { from, to } of items) {
     const item = text.slice(from, to)
-    const links = linksIn(item)
-    if (key === "parents" && links.length === 0 && !item.includes("[["))
-      add(from, to, { kind: "parent", target: item, label: item })
-    for (const found of links)
+    for (const found of linksIn(item))
       add(from + found.from, from + found.to, found.link)
   }
   if (end < text.length) pieces.push(text.slice(end))
@@ -186,21 +176,16 @@ export function propertyPieces(
 }
 
 /** The part of the client that links in properties use. */
-export type PropertyLinksClient = Pick<
-  Client,
-  "resolveLink" | "resolveParent"
-> &
+export type PropertyLinksClient = Pick<Client, "resolveLink"> &
   Partial<Pick<Client, "linkTarget" | "watchVault">>
 
 /**
- * What `property` of the note at `from` says to link to the file at `path`: a
- * wikilink, whatever links the note's text has (ADR-0031, ADR-0037), or in
- * `parents` a name or path (ADR-0025).
+ * What a property of the note at `from` says to link to the file at `path`: a
+ * wikilink, whatever links the note's text has (ADR-0031, ADR-0037).
  */
 async function linkText(
   client: PropertyLinksClient,
   from: string,
-  property: string,
   path: string,
   fragment: string,
 ): Promise<string> {
@@ -211,25 +196,16 @@ async function linkText(
     const found = await client.resolveLink(from, bare)
     if (found.status === "resolved" && found.path === path) target = bare
   }
-  if (property !== "parents") {
-    const text = `[[${target}${fragment}]]`
-    const [link, more] = propertyPieces(property, text)
-    const reads = typeof link !== "string" && link?.target === target + fragment
-    if (reads && !more) return text
-    throw new Error(`“${text}” cannot be read as a wikilink`)
-  }
-  // A folder can take the name of a note as a parent, not as a link.
-  for (const parent of [target, `/${path}`]) {
-    const found = await client.resolveParent(from, parent)
-    if (found.status === "resolved" && found.path === path) return parent
-  }
-  throw new Error("only a note can be a parent")
+  const text = `[[${target}${fragment}]]`
+  const [link, more] = propertyPieces(text)
+  const reads = typeof link !== "string" && link?.target === target + fragment
+  if (reads && !more) return text
+  throw new Error(`“${text}” cannot be read as a wikilink`)
 }
 
 /** For a file outside the vault, where only web addresses lead somewhere. */
 export const NO_VAULT_LINKS: PropertyLinksClient = {
   resolveLink: async () => ({ status: "missing", heading: null }),
-  resolveParent: async () => ({ status: "missing" }),
 }
 
 export type PropertyLinksOptions = {
@@ -263,39 +239,20 @@ export function usePropertyLinks({
   const picks = onPickLink !== undefined
   return useMemo(
     () => ({
-      resolve: async ({ kind, target }) =>
-        kind === "parent"
-          ? (await client.resolveParent(path, target)).status
-          : (await client.resolveLink(path, target)).status,
-      follow({ kind, target }, place, newTab) {
-        const go = (to: string) =>
-          actions.current.onFollowLink?.(to, place, newTab)
-        if (kind !== "parent") return go(target)
-        // Where it leads, a link says from the root of the vault. What leads
-        // nowhere is followed as it is, which says so.
-        client.resolveParent(path, target).then(
-          (found) =>
-            go(found.status === "resolved" ? `/${found.path}` : target),
-          () => go(target),
-        )
-      },
+      resolve: async ({ target }) =>
+        (await client.resolveLink(path, target)).status,
+      follow: ({ target }, place, newTab) =>
+        actions.current.onFollowLink?.(target, place, newTab),
       openWeb: (url, system) =>
         actions.current.onOpenWebLink?.(url, system) ?? false,
       pick: picks
-        ? (property, { insert, closed }) =>
+        ? ({ insert, closed }) =>
             actions.current.onPickLink?.({
-              headings: property !== "parents",
               async pick(picked, heading) {
                 const fragment = heading
                   ? `#${heading.label ?? heading.text}`
                   : ""
-                const text = await linkText(
-                  client,
-                  path,
-                  property,
-                  picked,
-                  fragment,
-                )
+                const text = await linkText(client, path, picked, fragment)
                 return () => insert(text)
               },
               closed,

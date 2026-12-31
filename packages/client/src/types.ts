@@ -261,9 +261,8 @@ export interface Client {
 
   /**
    * Removes the clone position of what is at `path` from under the exact
-   * folder or note `parent` (its tree node's `cloneParent`): its entry in the
-   * folder's settings, and in the `parents` property of a note. The file and
-   * its other positions stay. Fails with `NotFound` when that clone position
+   * folder `parent` (its tree node's `cloneParent`): its entry in the folder's
+   * settings. The file and its other positions stay. Fails with `NotFound` when that clone position
    * does not exist.
    */
   removeClone(path: string, parent: string): Promise<void>
@@ -289,12 +288,6 @@ export interface Client {
    * ambiguous, never resolved silently.
    */
   resolveLink(from: string, target: string): Promise<LinkResolution>
-
-  /**
-   * What `target`, an entry of the `parents` property of the note at `from`,
-   * leads to (ADR-0025). Unlike a link, it can name a folder.
-   */
-  resolveParent(from: string, target: string): Promise<ParentResolution>
 
   /**
    * The target a new link to `path`, written in the note at `from`, should
@@ -570,12 +563,12 @@ export type TreeNode = {
   path: string
   kind: "folder" | "note" | "file"
   /**
-   * True for an extra position, from the settings of the folder that lists it
-   * or from `parents`; absent or false at home. A folder's has no `children`:
+   * True for an extra position, from the settings of the folder that lists it;
+   * absent or false at home. A folder's has no `children`:
    * those are at its home.
    */
   clone?: boolean
-  /** The exact folder or note holding this clone; absent at home. */
+  /** The exact folder holding this clone; absent at home. */
   cloneParent?: string
   /**
    * Why this note's or folder's name breaks the note-name rules (it was made
@@ -609,11 +602,6 @@ export type TreeNode = {
    * that name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
-  /**
-   * There are more clones under this note than `children` lists: some would be
-   * a clone of a clone too many times over.
-   */
-  cutShort?: boolean
   /** The name to show instead of a note's own, one that it has, from the
    * settings of the folder it is in. */
   showAs?: string
@@ -874,7 +862,6 @@ export const RESERVED_PROPERTIES = [
   "title",
   "aliases",
   "icon",
-  "parents",
   "cssclasses",
   "tags",
 ] as const
@@ -901,16 +888,6 @@ export type LinkResolution =
   | { status: "resolved"; path: string; heading: Heading | null }
   | { status: "missing"; heading: Heading | null }
   | { status: "ambiguous"; candidates: string[]; heading: Heading | null }
-
-/**
- * What an entry of `parents` leads to: a note, which is the folder note when
- * the entry names a folder with one, or a folder that has nothing to open.
- */
-export type ParentResolution =
-  | { status: "resolved"; path: string }
-  | { status: "folder"; path: string }
-  | { status: "missing" }
-  | { status: "ambiguous"; candidates: string[] }
 
 /** A note and the names it can be found by. */
 export type NoteSummary = {

@@ -80,11 +80,19 @@ function mapped(path: string, from: string, to: string): string {
   return path.startsWith(`${from}/`) ? to + path.slice(from.length) : path
 }
 
-const PARENTS = /^parents: \[(.*)\]\n/m
+const SETTINGS = ".rocky.json"
 
-/** The folders that the note `text` says it is a clone in. */
-const parentsIn = (text: string) =>
-  PARENTS.exec(text)?.[1].split(", ").filter(Boolean) ?? []
+/** The settings of a folder that shows `clones` too. */
+const showing = (...clones: string[]) =>
+  `{ "items": ${JSON.stringify(clones.map((path) => `/${path}`))} }\n`
+
+/** What the settings `text` of a folder show that is elsewhere. */
+const clonesIn = (text: string | undefined): string[] =>
+  text === undefined
+    ? []
+    : (JSON.parse(text) as { items: string[] }).items.map((path) =>
+        path.slice(1),
+      )
 
 const stem = (path: string) => path.replace(/\.(typ|md)$/, "")
 
@@ -193,18 +201,16 @@ function memoryVault(files: Record<string, string>) {
               }
             : tree(path)
         }),
-        ...Object.keys(files)
-          .filter((path) => parentsIn(files[path]).includes(folder))
-          .map(
-            (path): TreeNode => ({
-              name: path.slice(path.lastIndexOf("/") + 1),
-              path,
-              kind: "note",
-              clone: true,
-              cloneParent: folder,
-              children: [],
-            }),
-          ),
+        ...clonesIn(files[prefix + SETTINGS]).map(
+          (path): TreeNode => ({
+            name: path.slice(path.lastIndexOf("/") + 1),
+            path,
+            kind: "note",
+            clone: true,
+            cloneParent: folder,
+            children: [],
+          }),
+        ),
       ],
     }
   }
@@ -284,6 +290,7 @@ function memoryVault(files: Record<string, string>) {
       noteNameCollisions: "warn",
       linkTarget: "shortest",
       doubleBracket: false,
+      showHiddenFiles: true,
       snippets: [],
       enabledPlugins,
       allowThirdPartyPlugins,
@@ -341,14 +348,11 @@ function memoryVault(files: Record<string, string>) {
     addClone: unused,
     async removeClone(path, parent) {
       await before.removeClone?.()
-      const kept = parentsIn(files[path]).filter((one) => one !== parent)
-      write(
-        path,
-        files[path].replace(PARENTS, `parents: [${kept.join(", ")}]\n`),
-      )
+      const settings = `${parent}/${SETTINGS}`
+      const kept = clonesIn(files[settings]).filter((one) => one !== path)
+      write(settings, showing(...kept))
     },
     resolveLink: async () => ({ status: "missing", heading: null }),
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: async () => [],
     search: unused,
@@ -567,54 +571,50 @@ const LINKING = [
   },
 ]
 
-describe.each(LINKING)(
-  "a clone unlinked under an open $kind tab",
-  ({ path, text, open }) => {
-    const cloned = (...parents: string[]) =>
-      `tags: [a]\nparents: [${parents.join(", ")}]\n${text}`
-    const vaultOf = () =>
-      memoryVault({
-        [path]: cloned("Work", "Garden"),
-        "Work/One.typ": "= One\n",
-        "Garden/Two.typ": "= Two\n",
-      })
-    /** Opens the note from its home, the one row it has in a closed tree. */
-    const openHome = async (user: User) => {
-      await user.click(tree().getByRole("button", { name: "Collapse all" }))
-      await open(user)
-      await user.click(tree().getByRole("button", { name: "Expand all" }))
-      return editorWith("See")
-    }
-    it("stays unlinked after the tab's next save", async () => {
-      const vault = vaultOf()
-      const user = await start(vault)
-      const view = await openHome(user)
-
-      await unlink(user, "Home")
-      await waitFor(() =>
-        expect(tree().getAllByText("Clone", { exact: true })).toHaveLength(1),
-      )
-      const left = parentsIn(vault.files[path])
-      expect(left).toHaveLength(1)
-      typeAtEnd(view, "more")
-
-      await waitFor(() => expect(vault.files[path]).toContain("more"))
-      expect(vault.files[path]).toBe(`${cloned(...left)}more`)
+describe("a clone removed while its folder's settings are open", () => {
+  const file = `Work/${SETTINGS}`
+  /** Opens the settings of the folder Work as text. */
+  const openSettings = async (user: User) => {
+    await openFromTree(user, SETTINGS)
+    return editorWith("items")
+  }
+  const vaultOf = () =>
+    memoryVault({
+      "Home.md": "= Home\n",
+      "Ideas.md": "= Ideas\n",
+      [file]: showing("Home.md", "Ideas.md"),
     })
 
-    it("keeps an edit that was not saved yet", async () => {
-      const vault = vaultOf()
-      const user = await start(vault)
-      const view = await openHome(user)
-      vault.before.removeClone = () => typeAtEnd(view, "more")
+  it("stays removed after the tab's next save", async () => {
+    const vault = vaultOf()
+    const user = await start(vault)
+    const view = await openSettings(user)
 
-      await unlink(user, "Home")
+    await unlink(user, "Home")
+    await waitFor(() =>
+      expect(tree().getAllByText("Clone", { exact: true })).toHaveLength(1),
+    )
+    typeAtEnd(view, " ")
 
-      await waitFor(() => expect(vault.files[path]).toContain("more"))
-      expect(parentsIn(vault.files[path])).toHaveLength(1)
-    })
-  },
-)
+    await waitFor(() =>
+      expect(vault.files[file]).toBe(`${showing("Ideas.md")} `),
+    )
+    expect(vault.files["Home.md"]).toBe("= Home\n")
+  })
+
+  it("keeps an edit that was not saved yet", async () => {
+    const vault = vaultOf()
+    const user = await start(vault)
+    const view = await openSettings(user)
+    vault.before.removeClone = () => typeAtEnd(view, " ")
+
+    await unlink(user, "Home")
+
+    await waitFor(() =>
+      expect(vault.files[file]).toBe(`${showing("Ideas.md")} `),
+    )
+  })
+})
 
 describe.each(LINKING)(
   "links updated under an open $kind tab",

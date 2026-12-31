@@ -60,18 +60,10 @@ import {
 import { useRowDrag } from "./use-row-drag.ts"
 
 /** Reserved properties that hold a list of text (ADR-0020). */
-const LISTS: ReadonlySet<string> = new Set([
-  "aliases",
-  "tags",
-  "parents",
-  "cssclasses",
-])
+const LISTS: ReadonlySet<string> = new Set(["aliases", "tags", "cssclasses"])
 
 /** The note's icon, which has suggestions of its own. */
 const ICON = "icon"
-
-/** Where the note is shown too: notes, which are chosen with the link picker. */
-const PARENTS = "parents"
 
 // A field reads as text until it is pointed at or edited. Its border is only
 // ever recoloured, so nothing moves when it is.
@@ -524,7 +516,6 @@ function parse(
  */
 function usePickedLinks(
   links: PropertyLinks | undefined,
-  property: string,
   input: RefObject<HTMLInputElement | null>,
   insert: (text: string, link: string) => void,
 ) {
@@ -540,7 +531,7 @@ function usePickedLinks(
     if (!links?.pick || caret === null || !data?.endsWith("[")) return
     if (value.slice(0, caret).match(/\[+$/)?.[0].length !== 2) return
     picking.current = true
-    links.pick(property, {
+    links.pick({
       insert(link) {
         const field = input.current
         if (field?.value !== value) throw new Error("the property has changed")
@@ -566,13 +557,13 @@ function PropertyAnchor({
   links: PropertyLinks
 }) {
   const { kind, target, label } = link
-  const [state, setState] = useState<LinkChipState | "folder">()
+  const [state, setState] = useState<LinkChipState>()
   useEffect(() => {
     if (kind === "web") return
     let latest = 0
     const look = () => {
       const request = ++latest
-      const mark = (next: LinkChipState | "folder") => {
+      const mark = (next: LinkChipState) => {
         if (request === latest) setState(next)
       }
       links.resolve({ kind, target, label }).then(mark, () => mark("missing"))
@@ -585,8 +576,6 @@ function PropertyAnchor({
     }
   }, [links, kind, target, label])
 
-  // A folder without a note is a parent, with nothing to open.
-  if (state === "folder") return label
   const web = kind === "web"
   const broken = state !== undefined && state !== "resolved"
   return (
@@ -701,8 +690,8 @@ function PropertyField({
     [nested, name, value, type, shown, picked],
   )
   const pieces = useMemo(
-    () => (!links || nested ? [] : propertyPieces(name, shown, items)),
-    [links, nested, name, shown, items],
+    () => (!links || nested ? [] : propertyPieces(shown, items)),
+    [links, nested, shown, items],
   )
   const linked = pieces.some((piece) => typeof piece !== "string")
   const editing = focused && !readOnly
@@ -740,19 +729,14 @@ function PropertyField({
     })
     input.current?.setSelectionRange(end, end)
   }
-  const { picking, typed } = usePickedLinks(
-    links,
-    name,
-    input,
-    (text, link) => {
-      if (readOnly) throw new Error("the properties cannot be changed now")
-      const all = [...picked, link]
-      flushSync(() => {
-        setPicked(all)
-        save(text, all)
-      })
-    },
-  )
+  const { picking, typed } = usePickedLinks(links, input, (text, link) => {
+    if (readOnly) throw new Error("the properties cannot be changed now")
+    const all = [...picked, link]
+    flushSync(() => {
+      setPicked(all)
+      save(text, all)
+    })
+  })
 
   // Its tab can go while the field has the focus.
   const entered = draft === undefined || draft === sent
@@ -849,7 +833,7 @@ function PropertyField({
           )}
           {checkbox ? (
             checkbox
-          ) : readOnly || nested || name === PARENTS ? (
+          ) : readOnly || nested ? (
             control
           ) : name === ICON ? (
             <IconSuggestions
@@ -919,11 +903,6 @@ function PropertyField({
   )
 }
 
-/** The name or path in a wikilink that the picker made. */
-function nameIn(link: string): string {
-  return link.replace(/^\[\[(.*?)(#.*)?\]\]$/, "$1")
-}
-
 /** A name and a value for a new property. */
 function NewProperty({
   enterRef,
@@ -961,15 +940,11 @@ function NewProperty({
   const [caret, setCaret] = useState(0)
   const valueField = useRef<HTMLInputElement>(null)
   const [picked, setPicked] = useState<readonly string[]>([])
-  const { typed } = usePickedLinks(
-    links,
-    name.trim(),
-    valueField,
-    (text, link) =>
-      flushSync(() => {
-        setPicked([...picked, link])
-        setValue(text)
-      }),
+  const { typed } = usePickedLinks(links, valueField, (text, link) =>
+    flushSync(() => {
+      setPicked([...picked, link])
+      setValue(text)
+    }),
   )
   const type = typeOf(name.trim())
   const list = isList(name.trim(), undefined, type)
@@ -996,12 +971,7 @@ function NewProperty({
       onTaken(key)
       return setError(`This note already has “${key}”. Change it above.`)
     }
-    // Picked before the property had a name: `parents` holds plain names.
-    const names = (text: string) =>
-      key === PARENTS
-        ? picked.reduce((all, link) => all.replace(link, nameIn(link)), text)
-        : text
-    onAdd(key, names(value), picked.map(names))
+    onAdd(key, value, picked)
     setPicked([])
     setName("")
     setValue("")
@@ -1094,8 +1064,6 @@ function NewProperty({
           <IconSuggestions value={value} typed onPick={setValue}>
             {valueControl}
           </IconSuggestions>
-        ) : name.trim() === PARENTS ? (
-          valueControl
         ) : (
           <ValueSuggestions
             name={name.trim()}

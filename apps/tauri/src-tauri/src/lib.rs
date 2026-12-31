@@ -93,7 +93,6 @@ pub fn run() {
             vault::create_from_template,
             vault::create_folder,
             vault::resolve_link,
-            vault::resolve_parent,
             vault::link_target,
             vault::note_headings,
             vault::list_notes,

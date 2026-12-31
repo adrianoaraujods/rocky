@@ -17,7 +17,7 @@ import { readIsoDate } from "./iso-date.ts"
 import { useVaultAnswer } from "./use-vault-answer.ts"
 
 /** The keys Rocky gives meaning to, suggested before any note has them. */
-const RESERVED = ["title", "aliases", "tags", "icon", "cssclasses", "parents"]
+const RESERVED = ["title", "aliases", "tags", "icon", "cssclasses"]
 
 /** How many suggestions are listed: typing finds the others. */
 const SHOWN = 100

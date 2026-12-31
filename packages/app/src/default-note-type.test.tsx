@@ -126,7 +126,6 @@ function fakeClient(initial: WorkspaceSettings) {
     addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: async () => [],
     writeProperties: unused,

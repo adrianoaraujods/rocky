@@ -142,7 +142,6 @@ function openTab(text = NOTE) {
         }),
         writeProperties: async (before) => before,
         resolveLink: async () => ({ status: "missing", heading: null }),
-        resolveParent: async () => ({ status: "missing" }),
         watchVault: (listener) => {
           changed = listener
           return () => {}

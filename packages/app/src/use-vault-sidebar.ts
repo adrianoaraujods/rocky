@@ -37,6 +37,7 @@ import sampleNote from "./sample-note.typ?raw"
 import { messageOf } from "./tab-state.tsx"
 import type { TreeTarget } from "./tree-view.tsx"
 import type { VaultSidebarProps } from "./vault-sidebar.tsx"
+import { settingsOf } from "./vault-writes.ts"
 
 /** What the name field is open for. */
 export type Draft = {
@@ -609,8 +610,7 @@ export function useVaultSidebar({
       if (now === parent) return made
       parentMoved = true
       moved(parent, now)
-      // Its own `parents` may be written anew for its new place.
-      onRewritten?.([now, ...rewrites.map(({ note }) => note)])
+      onRewritten?.(rewrites.map(({ note }) => note))
       try {
         if (rewrites.length > 0) await client.applyLinkRewrites(rewrites)
       } catch (cause) {
@@ -794,10 +794,12 @@ export function useVaultSidebar({
     if (node.clone) {
       const { path, cloneParent } = node
       try {
-        if (!cloneParent) throw new Error("the clone's parent is unknown")
-        await whileMoving(path, async () => {
+        if (cloneParent === undefined)
+          throw new Error("the folder that shows it is unknown")
+        const settings = settingsOf(cloneParent)
+        await whileMoving(settings, async () => {
           await client.removeClone(path, cloneParent)
-          if (node.kind === "note") onRewritten?.([path], "edits")
+          onRewritten?.([settings], "edits")
         })
         setError(undefined)
       } catch (cause) {

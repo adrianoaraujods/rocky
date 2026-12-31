@@ -113,7 +113,6 @@ function fakeClient(initial: WorkspaceSettings = settings) {
     removeClone: unused,
     restore: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,

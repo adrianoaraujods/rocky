@@ -33,11 +33,11 @@ async_test! {
         assert_eq!(properties.title(), Some("C# tips"));
         assert_eq!(properties.aliases(), ["csharp"]);
         assert_eq!(properties.tags(), ["work", "dotnet"]);
-        assert_eq!(properties.parents(), ["Languages"]);
         assert_eq!(properties.cssclasses(), ["wide"]);
         assert_eq!(
             properties.attributes().collect::<Vec<_>>(),
             [
+                ("parents", &Value::List(vec![Value::String("Languages".into())])),
                 ("status", &Value::String("draft".into())),
                 ("rating", &Value::Integer(4)),
             ]

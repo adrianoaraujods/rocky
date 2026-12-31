@@ -5,7 +5,7 @@
 mod support;
 
 use rocky_core::{
-    FolderChanges, MemoryStorage, NodeKind, Storage as _, TreeNode, Vault, VaultPath,
+    Error, FolderChanges, MemoryStorage, NodeKind, Storage as _, TreeNode, Vault, VaultPath,
 };
 use support::async_test;
 
@@ -80,18 +80,62 @@ async_test! {
         assert_eq!(line(&folder(&vault, "A/Deep")), "x.typ");
     }
 
-    async fn a_clone_that_parents_name_too_shows_once_and_goes_whole() {
+    async fn a_note_in_several_folders_leaves_one_and_its_text_and_the_others_stay() {
+        let text = "/*---\ntitle: Shared\ntags: [keep]\n---*/\nBody stays.";
         let mut vault = vault(&[
-            ("P/.rocky.json", r#"{"items":["/n.typ"]}"#),
-            ("P/P.typ", ""),
-            ("n.typ", "/*---\nparents: [P]\n---*/\n"),
+            ("Home/n.typ", text), ("Home/Home.typ", ""),
+            ("P/.rocky.json", r#"{"items":["/Home/n.typ"]}"#), ("P/P.typ", ""),
+            ("Q/.rocky.json", r#"{"items":["/Home/n.typ","/Home/n.typ"]}"#),
         ])
         .await;
-        assert_eq!(line(&folder(&vault, "P")), "/n.typ");
-        vault.remove_clone(&path("n.typ"), &path("P")).await.unwrap();
+        assert_eq!(line(&folder(&vault, "Home")), "n.typ");
+        assert_eq!(line(&folder(&vault, "P")), "/Home/n.typ");
+        assert_eq!(line(&folder(&vault, "Q")), "/Home/n.typ");
+
+        vault.remove_clone(&path("Home/n.typ"), &path("P")).await.unwrap();
         assert_eq!(line(&folder(&vault, "P")), "");
         assert_eq!(read(&vault, "P/.rocky.json").await, None);
-        assert!(vault.kind(&path("n.typ")).is_some());
+        assert_eq!(line(&folder(&vault, "Home")), "n.typ");
+        assert_eq!(line(&folder(&vault, "Q")), "/Home/n.typ");
+        assert_eq!(read(&vault, "Home/n.typ").await.unwrap(), text);
+        assert!(vault.trashed().await.unwrap().is_empty());
+        for not_there in ["P", "Home", "Home/Home.typ", "Gone"] {
+            let removed = vault.remove_clone(&path("Home/n.typ"), &path(not_there)).await;
+            assert_eq!(removed, Err(Error::NotFound(path(not_there))));
+        }
+    }
+
+    // A note that names others in `parents`, as Rocky once read it, is where it
+    // is and nowhere else, and opening its vault writes nothing.
+    async fn parents_place_no_note() {
+        let files = [
+            ("n.typ", "/*---\nparents:\n  - /P   # there\n  - Plain\n---*/\n"),
+            ("m.md", "---\r\nparents: \"[[Plain]]\"\r\n---\r\n"),
+            ("P/P.typ", "/*---\nparents: [Gone, /]\n---*/\n"),
+            ("Plain.typ", ""),
+        ];
+        let mut vault = vault(&files).await;
+        assert_eq!(vault.rescan().await.unwrap(), None);
+        assert_eq!(line(&vault.tree()), "P m.md n.typ Plain.typ");
+        assert_eq!(line(&folder(&vault, "P")), "");
+        assert!(folder(&vault, "Plain.typ").children.is_empty());
+        for (at, text) in files {
+            assert_eq!(read(&vault, at).await.unwrap(), text);
+        }
+        assert_eq!(read(&vault, ".rocky.json").await, None);
+        assert_eq!(read(&vault, "P/.rocky.json").await, None);
+    }
+
+    // Written by hand: Rocky makes none of these.
+    async fn folders_that_show_each_other_or_what_is_not_there_make_a_finite_tree() {
+        let vault = vault(&[
+            ("A/.rocky.json", r#"{"items":["/B","/Gone.typ"]}"#), ("A/a.typ", ""),
+            ("B/.rocky.json", r#"{"items":["/A","/B","/B/b.typ"]}"#), ("B/b.typ", ""),
+        ])
+        .await;
+        assert_eq!(line(&folder(&vault, "A")), "/B a.typ");
+        assert_eq!(line(&folder(&vault, "B")), "/A b.typ");
+        assert_eq!(folder(&vault, "A").children[0].children, []);
     }
 
     async fn clones_follow_renames_and_moves_and_nothing_else_changes() {
@@ -128,10 +172,13 @@ async_test! {
     async fn a_note_that_gets_a_child_is_the_folder_where_it_is_cloned() {
         let mut vault = vault(&[
             ("P/.rocky.json", r#"{"items":["/A/X.typ"]}"#), ("A/X.typ", ""), ("A/Pic.png", ""), ("A/Pic/p.typ", ""),
+            ("Q/.rocky.json", r#"{"items":["/A/X.typ"]}"#),
         ])
         .await;
         vault.create_child_note(&path("A/X.typ"), "child").await.unwrap();
         assert_eq!(line(&folder(&vault, "P")), "/A/X");
+        assert_eq!(line(&folder(&vault, "Q")), "/A/X");
+        assert_eq!(line(&folder(&vault, "A/X")), "child.typ");
         // A picture is no folder note.
         vault.add_clone(&path("A/Pic.png"), &path("P")).await.unwrap();
         vault.move_to(&path("A/Pic.png"), &path("A/Pic")).await.unwrap();

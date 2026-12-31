@@ -77,7 +77,6 @@ it("suggests keys: those that start with what is typed, then those with it in th
     "aliases",
     "icon",
     "cssclasses",
-    "parents",
   )
   await user.keyboard("ro")
   await offers("room", "Roof")
@@ -98,7 +97,7 @@ it("suggests the reserved keys until the notes are read", async () => {
   open([{ key: "title", value: "a" }], uses)
   await user.tab()
   await user.click(field("New property name"))
-  const reserved = ["aliases", "tags", "icon", "cssclasses", "parents"]
+  const reserved = ["aliases", "tags", "icon", "cssclasses"]
   await offers(...reserved)
   await act(async () => read?.([use("mood")]))
   await offers("mood", ...reserved)
@@ -221,20 +220,18 @@ it("suggests the values of a new property's key, with the items of a reserved li
   expect(offered()).toEqual([])
 })
 
-it("leaves links, dates and `parents` to what they are chosen with", async () => {
+it("leaves links and dates to what they are chosen with", async () => {
   const user = userEvent.setup()
   open(
     [
       { key: "up", value: "[[Rome]]" },
       { key: "due", value: "2026-12-30" },
-      { key: "parents", value: ["Work"] },
     ],
-    [use("up", "x"), use("due", "soon"), use("parents", "Home")],
+    [use("up", "x"), use("due", "soon")],
   )
   for (const name of ["up", "due"]) {
     await user.click(field(name))
     await act(async () => {})
     expect(offered()).toEqual([])
   }
-  expect(screen.getByRole("textbox", { name: "parents" })).toBeTruthy()
 })

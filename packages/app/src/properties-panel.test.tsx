@@ -374,66 +374,51 @@ describe("the properties panel", () => {
   it("puts the picked link where the brackets were typed, and saves it", async () => {
     const user = userEvent.setup()
     const onSave = vi.fn<(properties: Property[]) => undefined>()
-    type Request = Parameters<NonNullable<PropertyLinks["pick"]>>[1]
-    let asked: { property: string; request: Request } | undefined
+    type Request = Parameters<NonNullable<PropertyLinks["pick"]>>[0]
+    let asked: Request | undefined
     const links: PropertyLinks = {
       resolve: async () => "resolved",
       follow: () => {},
       openWeb: () => false,
-      pick: (property, request) => (asked = { property, request }),
+      pick: (request) => (asked = request),
       watch: () => () => {},
     }
     render(
       <Note
-        initial={[{ key: "parents", value: ["Work"] }]}
+        initial={[{ key: "places", value: ["Work"] }]}
         onSave={onSave}
         links={links}
       />,
     )
 
-    const parents = field("parents")
-    await user.type(parents, ", [[[[")
-    expect(asked?.property).toBe("parents")
+    const places = field("places")
+    await user.type(places, ", [[[[")
+    expect(asked).toBeDefined()
     // The picker takes the focus, which saves nothing.
-    act(() => parents.blur())
+    act(() => places.blur())
     expect(onSave).not.toHaveBeenCalled()
 
     act(() => {
-      asked?.request.insert("Rome, Italy")
-      asked?.request.closed()
+      asked?.insert("[[Rome, Italy]]")
+      asked?.closed()
     })
     expect(onSave).toHaveBeenCalledExactlyOnceWith([
-      { key: "parents", value: ["Work", "Rome, Italy"] },
+      { key: "places", value: ["Work", "[[Rome, Italy]]"] },
     ])
-    expect(document.activeElement).toBe(parents)
-    expect(parents.value).toBe("Work, Rome, Italy")
+    expect(document.activeElement).toBe(places)
+    expect(places.value).toBe("Work, [[Rome, Italy]]")
     const shown = screen.getAllByRole("link").map((link) => link.textContent)
-    expect(shown).toEqual(["Work", "Rome, Italy"])
+    expect(shown).toEqual(["Rome, Italy"])
   })
 
-  it("keeps a single parent with a comma in its name whole", async () => {
-    const user = userEvent.setup()
-    const onSave = vi.fn<(properties: Property[]) => undefined>()
-    render(
-      <Note
-        initial={[{ key: "parents", value: "Rome, Italy" }]}
-        onSave={onSave}
-      />,
-    )
-    await user.type(field("parents"), ", Work{Enter}")
-    expect(onSave).toHaveBeenCalledExactlyOnceWith([
-      { key: "parents", value: ["Rome, Italy", "Work"] },
-    ])
-  })
-
-  it("writes a parent picked before the property had its name as a plain name", async () => {
+  it("adds a link picked before the property had its name", async () => {
     const user = userEvent.setup()
     const onSave = vi.fn<(properties: Property[]) => undefined>()
     const links: PropertyLinks = {
       resolve: async () => "resolved",
       follow: () => {},
       openWeb: () => false,
-      pick: (_property, { insert, closed }) =>
+      pick: ({ insert, closed }) =>
         setTimeout(() => {
           act(() => {
             insert("[[Rome, Italy#Map]]")
@@ -447,9 +432,10 @@ describe("the properties panel", () => {
     await waitFor(() =>
       expect(field("New property value").value).toBe("[[Rome, Italy#Map]]"),
     )
+    // `parents` is a name as any other.
     await user.type(field("New property name"), "parents{Enter}")
     expect(onSave).toHaveBeenCalledExactlyOnceWith([
-      { key: "parents", value: ["Rome, Italy"] },
+      { key: "parents", value: "[[Rome, Italy#Map]]" },
     ])
   })
 

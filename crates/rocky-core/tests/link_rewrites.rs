@@ -6,7 +6,7 @@
 
 mod support;
 
-use rocky_core::{Error, LinkRewrite, MemoryStorage, Storage, TreeNode, Vault, VaultPath};
+use rocky_core::{Error, LinkRewrite, MemoryStorage, Storage, Vault, VaultPath};
 use support::async_test;
 
 fn path(path: &str) -> VaultPath {
@@ -54,20 +54,6 @@ async fn move_to(vault: &mut Vault<MemoryStorage>, from: &str, to: &str) -> rock
 async fn add_child(vault: &mut Vault<MemoryStorage>, parent: &str, name: &str) {
     let child = vault.create_child_note(&path(parent), name).await.unwrap();
     vault.apply_link_rewrites(&child.rewrites).await.unwrap();
-}
-
-/// How many notes the tree shows as clones under `parent`.
-fn clones_under(vault: &Vault<MemoryStorage>, parent: &str) -> usize {
-    fn count(node: &TreeNode, parent: &VaultPath) -> usize {
-        let is_clone = usize::from(node.clone_parent.as_ref() == Some(parent));
-        is_clone
-            + node
-                .children
-                .iter()
-                .map(|child| count(child, parent))
-                .sum::<usize>()
-    }
-    count(&vault.tree(), &path(parent))
 }
 
 fn home_link(target: &str) -> String {
@@ -277,166 +263,31 @@ async_test! {
         assert_eq!(read(&vault, "Trip.typ").await, trip);
     }
 
-    // `parents` entries follow a rename, whatever their quotes and layout,
-    // and nothing else in the notes changes.
-    async fn parents_follow_a_rename_in_both_note_types() {
-        let typst = "/*---\ntitle: Rome  # Rome\nparents:\n  - Rome   # Rome\n  - 'Rome'\n  - /Places/Rome.typ\n  - Milan\nup: Rome\n---*/\nRome, #link(\"Rome\")[Rome]";
-        let markdown = "---\r\nparents: [ Milan,  \"Rome\", Rome ]\r\nnote: {parents: [Rome]}\r\n---\r\nRome [[Rome]]\r\n";
+    // It is a property as any other: a name in it is text, and a link a link.
+    async fn only_the_links_in_parents_follow_and_are_backlinks() {
+        let typst = "/*---\nparents:\n  - Rome   # Rome\n  - '[[Rome]]'\n  - /Rome.md\n---*/\nRome";
+        let markdown = "---\r\nparents: [ \"[[./Rome|R]]\",  Rome ]\r\n---\r\n";
+        let named = "/*---\nparents: [Rome, ./Rome]\n---*/\n";
         let mut vault = markdown_vault(&[
             ("Trip.typ", typst),
             ("Walk.md", markdown),
-            ("One.typ", "/*---\nparents: Rome\n---*/\n"),
-            ("Milan.typ", ""),
-            ("Places/Rome.typ", ""),
-        ])
-        .await;
-        assert_eq!(clones_under(&vault, "Places/Rome.typ"), 3);
-
-        rename(&mut vault, "Places/Rome.typ", "Roma").await.unwrap();
-
-        assert_eq!(
-            read(&vault, "Trip.typ").await,
-            "/*---\ntitle: Rome  # Rome\nparents:\n  - Roma   # Rome\n  - 'Roma'\n  - Roma\n  - Milan\nup: Rome\n---*/\nRome, #link(\"Roma\")[Rome]"
-        );
-        assert_eq!(
-            read(&vault, "Walk.md").await,
-            "---\r\nparents: [ Milan,  \"Roma\", Roma ]\r\nnote: {parents: [Rome]}\r\n---\r\nRome [[Roma.typ]]\r\n"
-        );
-        assert_eq!(read(&vault, "One.typ").await, "/*---\nparents: Roma\n---*/\n");
-        assert_eq!(clones_under(&vault, "Places/Roma.typ"), 3);
-    }
-
-    // A folder is a parent too, by name and by path.
-    async fn parents_follow_a_folder() {
-        let mut vault = vault(&[
-            ("A.typ", "/*---\nparents: [Trips, /Trips/Old]\n---*/\n"),
-            ("Trips/Note.typ", "/*---\nparents: [../Work]\n---*/\n"),
-            ("Trips/Old/B.typ", ""),
-            ("Work/C.typ", ""),
-        ])
-        .await;
-        rename(&mut vault, "Trips", "Travel").await.unwrap();
-        assert_eq!(read(&vault, "A.typ").await, "/*---\nparents: [Travel, Old]\n---*/\n");
-        assert_eq!(clones_under(&vault, "Travel"), 1);
-        assert_eq!(clones_under(&vault, "Travel/Old"), 1);
-
-        vault.create_folder(&VaultPath::ROOT, "Deep").await.unwrap();
-        move_to(&mut vault, "Travel", "Deep").await.unwrap();
-        // `../Work` was relative; a bare name still finds its folder.
-        assert_eq!(
-            read(&vault, "Deep/Travel/Note.typ").await,
-            "/*---\nparents: [Work]\n---*/\n"
-        );
-        assert_eq!(read(&vault, "A.typ").await, "/*---\nparents: [Travel, Old]\n---*/\n");
-    }
-
-    // A name YAML would read as something else gets quotes; one that a folder
-    // has too is told apart.
-    async fn a_parent_gets_the_quotes_and_the_path_it_needs() {
-        let files = [
-            ("A.typ", "/*---\nparents: [Rome, Milan]\n---*/\n"),
-            ("B.typ", "/*---\nparents:\n  - Rome\n---*/\n"),
-            ("Rome.typ", ""),
-            ("Milan.typ", ""),
-            ("Work/C.typ", ""),
-        ];
-        for (name, written) in [
-            ("2024", "\"2024\""),
-            ("Rome, Italy", "\"Rome, Italy\""),
-            ("true", "\"true\""),
-            ("- x", "\"- x\""),
-            ("Work", "Work.typ"),
-        ] {
-            let mut vault = vault(&files).await;
-            rename(&mut vault, "Rome.typ", name).await.unwrap();
-            assert_eq!(
-                read(&vault, "A.typ").await,
-                format!("/*---\nparents: [{written}, Milan]\n---*/\n")
-            );
-            assert_eq!(
-                read(&vault, "B.typ").await,
-                format!("/*---\nparents:\n  - {written}\n---*/\n")
-            );
-            assert_eq!(clones_under(&vault, &format!("{name}.typ")), 2, "{name}");
-        }
-    }
-
-    async fn a_parent_that_cannot_be_updated_is_reported() {
-        let merged = "/*---\nbase: &b {parents: [Rome]}\n<<: *b\n---*/\n";
-        let mut vault = vault(&[
-            ("A.typ", merged),
-            ("B.typ", "/*---\nparents: [Rome]\n---*/\n"),
-            ("Rome.typ", ""),
-        ])
-        .await;
-        // Only when the merge really makes it a parent.
-        assert_eq!(clones_under(&vault, "Rome.typ"), 2);
-
-        assert_eq!(
-            rename(&mut vault, "Rome.typ", "Roma").await,
-            Err(Error::LinksNotUpdated { links: 1, notes: vec![path("A.typ")], cause: None })
-        );
-        assert_eq!(read(&vault, "A.typ").await, merged);
-        assert_eq!(read(&vault, "B.typ").await, "/*---\nparents: [Roma]\n---*/\n");
-    }
-
-    // A folder whose name a note beside it has cannot be named, and `*/` would
-    // end the comment around the properties of a Typst note.
-    async fn a_parent_without_a_safe_target_is_reported() {
-        let files = [
-            ("A.typ", "/*---\nparents: [Trips]\n---*/\n"),
-            ("Trips/x.typ", ""),
-            ("Rome.typ", ""),
-        ];
-        let not_updated = |links| {
-            Err(Error::LinksNotUpdated { links, notes: vec![path("A.typ")], cause: None })
-        };
-        let mut note_beside = vault(&files).await;
-        assert_eq!(rename(&mut note_beside, "Trips", "Rome").await, not_updated(1));
-        assert_eq!(read(&note_beside, "A.typ").await, files[0].1);
-
-        let mut comment = vault(&[
-            ("A.typ", "/*---\nparents: [Trips/Rome]\n---*/\n"),
-            ("Trips/Rome.typ", ""),
-            ("Rome.typ", ""),
-            ("Work*/x.typ", ""),
-        ])
-        .await;
-        assert_eq!(move_to(&mut comment, "Trips/Rome.typ", "Work*").await, not_updated(1));
-    }
-
-    // The two resolve by different rules, so one may be left alone rightly.
-    async fn a_parent_and_a_link_with_one_text_are_told_apart() {
-        let mut vault = vault(&[
-            ("A.typ", "/*---\nparents: [Rome]\n---*/\n#link(\"Rome\")[r]"),
-            ("Rome.typ", ""),
-            ("Archive/Rome/x.typ", ""),
-        ])
-        .await;
-        rename(&mut vault, "Rome.typ", "Roma").await.unwrap();
-        assert_eq!(
-            read(&vault, "A.typ").await,
-            "/*---\nparents: [Rome]\n---*/\n#link(\"Roma\")[r]"
-        );
-    }
-
-    async fn a_wikilink_in_parents_follows_as_a_link() {
-        let mut vault = markdown_vault(&[
-            ("Walk.md", "---\nparents: [\"[[Rome]]\", Rome]\n---\n"),
+            ("Named.typ", named),
             ("Rome.md", ""),
         ])
         .await;
-        rename(&mut vault, "Rome.md", "Roma").await.unwrap();
-        assert_eq!(
-            read(&vault, "Walk.md").await,
-            "---\nparents: [\"[[Roma]]\", Roma]\n---\n"
-        );
-    }
+        let linking = [path("Trip.typ"), path("Walk.md")];
+        assert_eq!(vault.backlinks(&path("Rome.md")).await.unwrap(), linking);
 
-    async fn parents_are_not_backlinks() {
-        let vault = vault(&[("A.typ", "/*---\nparents: [Rome]\n---*/\n"), ("Rome.typ", "")]).await;
-        assert!(vault.backlinks(&path("Rome.typ")).await.unwrap().is_empty());
-        assert!(vault.links(&path("A.typ")).await.unwrap().is_empty());
+        rename(&mut vault, "Rome.md", "Roma").await.unwrap();
+
+        assert_eq!(read(&vault, "Trip.typ").await, typst.replace("[[Rome]]", "[[Roma]]"));
+        assert_eq!(read(&vault, "Walk.md").await, markdown.replace("[[./Rome|", "[[Roma|"));
+        assert_eq!(read(&vault, "Named.typ").await, named);
+        assert_eq!(vault.backlinks(&path("Roma.md")).await.unwrap(), linking);
+
+        // Nor does a name in it hold up the first child of its note.
+        add_child(&mut vault, "Named.typ", "Kid").await;
+        assert_eq!(read(&vault, "Named/Named.typ").await, named);
     }
 
     // More notes than are written at once, some edited outside Rocky since the
@@ -482,52 +333,6 @@ async_test! {
         assert_eq!(storage.stat(&path("Big")).await.unwrap(), None);
         assert_eq!(vault.used_by(&path("Dest/Lib.typ")), [path("Dest/Big/Sub 1/T.typ")]);
         assert_eq!(vault.rescan().await.unwrap(), None);
-    }
-
-    // The name of a folder and its folder note follows them as one place.
-    async fn parents_follow_a_folder_with_a_folder_note() {
-        for target in ["Hub", "/Hub", "/Hub/Hub.typ", "./Hub.typ"] {
-            let header = format!("/*---\nparents: [Plain, {target}]\n---*/\n");
-            for renamed in ["Hub", "Hub/Hub.typ"] {
-                let mut vault = vault(&[
-                    ("Shared.typ", header.as_str()),
-                    ("Hub/Hub.typ", ""),
-                    ("Hub/Child.typ", ""),
-                    ("Plain.typ", ""),
-                    ("Work/Keep.typ", ""),
-                ])
-                .await;
-
-                rename(&mut vault, renamed, "Centre").await.unwrap();
-                assert_eq!(
-                    read(&vault, "Shared.typ").await,
-                    "/*---\nparents: [Plain, Centre]\n---*/\n",
-                    "{target}"
-                );
-                assert_eq!(clones_under(&vault, "Centre/Centre.typ"), 1, "{target}");
-
-                let rewrites = vault.move_rewrites(&path("Centre"), &path("Work")).await.unwrap();
-                assert_eq!(rewrites, []);
-                vault.move_to(&path("Centre"), &path("Work")).await.unwrap();
-                assert_eq!(clones_under(&vault, "Work/Centre/Centre.typ"), 1, "{target}");
-                assert_eq!(clones_under(&vault, "Plain.typ"), 1, "{target}");
-            }
-        }
-    }
-
-    // A note inside a folder that gets the folder's name is its folder note,
-    // which is the same place.
-    async fn a_parent_folder_that_gets_a_folder_note_needs_no_rewrite() {
-        let mut vault = vault(&[
-            ("Shared.typ", "/*---\nparents: [Hub]\n---*/\n"),
-            ("Hub/Main.typ", ""),
-        ])
-        .await;
-
-        let rewrites = vault.rename_rewrites(&path("Hub/Main.typ"), "Hub").await.unwrap();
-        assert_eq!(rewrites, []);
-        vault.rename(&path("Hub/Main.typ"), "Hub").await.unwrap();
-        assert_eq!(clones_under(&vault, "Hub/Hub.typ"), 1);
     }
 
     // A plain note that gets its first child moves into a folder of its own
@@ -576,27 +381,10 @@ async_test! {
         assert_eq!(read(&vault, "Near.typ").await, home_link("./Hub/Hub.typ"));
     }
 
-    // Its `parents` are updated with the move, which shifts its links.
-    async fn a_note_with_parents_and_links_that_gets_a_child_keeps_both() {
-        let mut vault = markdown_vault(&[
-            ("Hub.md", "---\nsee: \"[[./Near]]\"\nparents: [./Near]\n---\n[n](./Near.md) [[Near]]"),
-            ("Near.md", ""),
-        ])
-        .await;
-
-        add_child(&mut vault, "Hub.md", "Kid").await;
-
-        assert_eq!(
-            read(&vault, "Hub/Hub.md").await,
-            "---\nsee: \"[[Near]]\"\nparents: [Near]\n---\n[n](Near.md) [[Near]]"
-        );
-        assert_eq!(clones_under(&vault, "Near.md"), 1);
-    }
-
     // The new child may have the name of a note the moved one links to.
     async fn a_moved_notes_links_are_not_taken_by_its_first_child() {
         let mut vault = markdown_vault(&[
-            ("Hub.md", "---\nparents: [./Near]\n---\n[n](./Near.md) [[Near]]"),
+            ("Hub.md", "---\nup: \"[[./Near]]\"\n---\n[n](./Near.md) [[Near]]"),
             ("Near.md", ""),
             ("Other.md", "[[Near]]"),
         ])
@@ -606,9 +394,8 @@ async_test! {
 
         assert_eq!(
             read(&vault, "Hub/Hub.md").await,
-            "---\nparents: [Near.md]\n---\n[n](Near.md) [[Near.md]]"
+            "---\nup: \"[[Near.md]]\"\n---\n[n](Near.md) [[Near.md]]"
         );
-        assert_eq!(clones_under(&vault, "Near.md"), 1);
         // As with any new note, a name two notes have is the user's to tell apart.
         assert_eq!(read(&vault, "Other.md").await, "[[Near]]");
     }

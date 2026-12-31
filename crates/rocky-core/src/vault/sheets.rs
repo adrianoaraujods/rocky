@@ -33,7 +33,8 @@ impl<S: Storage> Vault<S> {
         let mut found = Vec::new();
         for (source, sheet) in self.index.sheets() {
             for link in &sheet.links {
-                if source == path || self.follow(source, &link.link).as_ref() != Some(path) {
+                if source == path || self.leads_to(source, &link.link.target).as_ref() != Some(path)
+                {
                     continue;
                 }
                 found.extend(link.cells.iter().map(|cell| SheetBacklink {

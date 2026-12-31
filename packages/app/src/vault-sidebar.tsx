@@ -210,8 +210,8 @@ export type VaultSidebarProps = {
   /** A note, file or folder was renamed or moved from `from` to `to`. */
   onMoved?: (from: string, to: string) => void
   /**
-   * Rocky changed the notes at `paths`: their links, as a rule, or their
-   * `parents`, for a clone unlinked.
+   * Rocky changed the files at `paths`: the links in notes, as a rule, or the
+   * settings of a folder, for a clone removed.
    */
   onRewritten?: (paths: readonly string[], of?: ChangeOf) => void
   /** Saves the edits of the file at `path` before it is copied; fails when it

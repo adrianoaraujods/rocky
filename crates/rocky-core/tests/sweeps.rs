@@ -410,8 +410,8 @@ async_test! {
 
     async fn the_first_sweep_tells_that_the_tree_got_clones() {
         let storage = Versioned::new(&[
-            ("Plain.typ", ""),
-            ("Ideas.typ", "/*---\nparents: [Plain]\n---*/\n"),
+            ("Ideas.typ", ""),
+            ("Work/.rocky.json", r#"{"items":["/Ideas.typ"]}"#),
         ]);
         let mut vault = Vault::open_listed(storage.clone()).await.unwrap();
         let listed = vault.tree();

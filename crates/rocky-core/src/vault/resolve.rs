@@ -3,151 +3,6 @@
 use super::*;
 
 impl<S> Vault<S> {
-    /// The resolved clone edges in the current index: each extra parent to
-    /// the notes that declared it. A note's physical parent is not an extra
-    /// position, nor is the note itself. Missing and ambiguous targets add
-    /// no edge; cycles are cut when the tree is walked.
-    pub(super) fn clone_edges(&self) -> BTreeMap<VaultPath, Vec<VaultPath>> {
-        let mut edges: BTreeMap<VaultPath, Vec<VaultPath>> = BTreeMap::new();
-        for (note, index) in self.index.notes() {
-            for link in &index.parents {
-                let Some(parent) = self.resolve_parent(note, &link.target) else {
-                    continue;
-                };
-                if parent == *note || note.parent().as_ref() == Some(&parent) {
-                    continue;
-                }
-                edges.entry(parent).or_default().push(note.clone());
-            }
-        }
-        for notes in edges.values_mut() {
-            notes.sort();
-            notes.dedup();
-        }
-        edges
-    }
-
-    /// The place in the tree that `path`, a folder or note, is: a folder with
-    /// a folder note is one place with it (ADR-0022), named by the note.
-    pub(super) fn place(&self, path: VaultPath) -> VaultPath {
-        self.folder_note(&path).unwrap_or(path)
-    }
-
-    /// Resolves one `parents` target to a folder or note, by the
-    /// [`place`](Self::place) it is. Targets use the
-    /// same rooted, relative, name and unique-suffix forms as note links;
-    /// `/` names the vault root. Files and ambiguous targets are not parents.
-    /// The path a note had before it became a folder note (`/X.typ` for
-    /// `X/X.typ`) still names it, as its path without the extension does.
-    pub(super) fn resolve_parent(&self, from: &VaultPath, target: &str) -> Option<VaultPath> {
-        let find = || {
-            let mut candidates = self.parent_candidates(from, target);
-            (candidates.len() == 1).then(|| candidates.remove(0))
-        };
-        // Told apart from what a link leads to, which may be another thing.
-        match is_from_anywhere(target) && self.is_crowded(target) {
-            true => self.index.known(format!("\0{target}"), find),
-            false => find(),
-        }
-    }
-
-    /// The folders and notes that `target` may name as a parent, sorted: it is
-    /// one when there is only one.
-    fn parent_candidates(&self, from: &VaultPath, target: &str) -> Vec<VaultPath> {
-        let candidates = self.places_named(from, target);
-        if candidates.len() == 1 {
-            return candidates;
-        }
-        let Some(stem) = self.types.note_stem(target) else {
-            return candidates;
-        };
-        let moved = self.places_named(from, &format!("{stem}/{}", last_segment(target)));
-        if moved.len() == 1 || candidates.is_empty() {
-            return moved;
-        }
-        candidates
-    }
-
-    /// What `target`, an entry of `parents` in the note at `from`, leads to.
-    pub fn resolve_parent_link(&self, from: &VaultPath, target: &str) -> ParentResolution {
-        let mut candidates = self.parent_candidates(from, target);
-        match candidates.len() {
-            0 => ParentResolution::Missing,
-            1 => {
-                let path = candidates.remove(0);
-                if self.index.kind(&path) == Some(NodeKind::Note) {
-                    ParentResolution::Resolved { path }
-                } else {
-                    ParentResolution::Folder { path }
-                }
-            }
-            _ => ParentResolution::Ambiguous { candidates },
-        }
-    }
-
-    /// [`parent_candidates`](Self::parent_candidates) with `target` as it is.
-    fn places_named(&self, from: &VaultPath, target: &str) -> Vec<VaultPath> {
-        if target.is_empty() {
-            return Vec::new();
-        }
-        if target.starts_with("./") || target.starts_with("../") {
-            let folder = from.parent().unwrap_or(VaultPath::ROOT);
-            let path = join_relative(&folder, target);
-            return path
-                .and_then(|path| self.exact_parent(&path))
-                .into_iter()
-                .collect();
-        }
-        if target.starts_with('/') {
-            return VaultPath::new(target)
-                .ok()
-                .and_then(|path| self.exact_parent(&path))
-                .into_iter()
-                .collect();
-        }
-
-        let mut candidates = match self.by_name_or_path(target) {
-            Resolution::Resolved(path) if self.index.kind(&path) == Some(NodeKind::Note) => {
-                vec![path]
-            }
-            Resolution::Ambiguous(paths) => paths
-                .into_iter()
-                .filter(|path| self.index.kind(path) == Some(NodeKind::Note))
-                .collect(),
-            _ => Vec::new(),
-        };
-        let folders: Vec<VaultPath> = self
-            .index
-            .named(last_segment(target), &self.types)
-            .iter()
-            .filter(|path| {
-                self.index.kind(path) == Some(NodeKind::Folder) && ends_with(path.as_str(), target)
-            })
-            .cloned()
-            .collect();
-        // A folder with this very name wins over a note with it in another
-        // case, or as an alias.
-        if !folders.is_empty() {
-            candidates.retain(|note| {
-                let stem = self.types.note_stem(note.as_str());
-                ends_with(note.as_str(), target) || stem.is_some_and(|s| ends_with(s, target))
-            });
-        }
-        candidates.extend(folders.into_iter().map(|folder| self.place(folder)));
-        candidates.sort();
-        candidates.dedup();
-        self.one_drawing(&mut candidates);
-        candidates
-    }
-
-    /// What `link`, in the note at `from`, points at, when it is one thing.
-    pub(super) fn follow(&self, from: &VaultPath, link: &Link) -> Option<VaultPath> {
-        if matches!(link.syntax, LinkSyntax::Parent(_)) {
-            return self.resolve_parent(from, &link.target);
-        }
-        self.leads_to(from, &link.target)
-    }
-
     /// The one thing that [`resolve_target`](Self::resolve_target) finds.
     pub(super) fn leads_to(&self, from: &VaultPath, target: &str) -> Option<VaultPath> {
         let path = Target::parse(target).path;
@@ -177,57 +32,6 @@ impl<S> Vault<S> {
         const MANY: usize = 16;
         let named = self.index.named(last_segment(target), &self.types).len();
         named > MANY || named == 0 && self.index.with_alias(target, &self.types).len() > MANY
-    }
-
-    /// The `parents` target for the folder or note at `path`, written in the
-    /// note at `from`, in the workspace setting's style.
-    pub(super) fn parent_target(&self, from: &VaultPath, path: &VaultPath) -> String {
-        let from_root = format!("/{path}");
-        let candidates = match self.settings.link_target {
-            LinkTargetStyle::Shortest => {
-                let segments: Vec<&str> = path.segments().collect();
-                (0..segments.len())
-                    .rev()
-                    .flat_map(|start| {
-                        let suffix = segments[start..].join("/");
-                        let stem = self.types.note_stem(&suffix).map(str::to_owned);
-                        stem.into_iter().chain([suffix])
-                    })
-                    .collect()
-            }
-            LinkTargetStyle::VaultRoot => Vec::new(),
-            LinkTargetStyle::Relative => vec![relative_target(from, path)],
-        };
-        candidates
-            .into_iter()
-            .find(|target| self.resolve_parent(from, target).as_ref() == Some(path))
-            .unwrap_or(from_root)
-    }
-
-    /// The folder or note at an explicit `path`, accepting a note without
-    /// its `.typ` suffix. A folder and a note beside it with the same stem
-    /// are ambiguous, as they are elsewhere in link resolution.
-    pub(super) fn exact_parent(&self, path: &VaultPath) -> Option<VaultPath> {
-        if path.is_root() {
-            return Some(VaultPath::ROOT);
-        }
-        let mut candidates = match self.index.kind(path) {
-            Some(NodeKind::Folder | NodeKind::Note) => vec![self.place(path.clone())],
-            _ => Vec::new(),
-        };
-        if !self.types.is_note(path) {
-            for extension in self.types.note_extensions() {
-                if let Ok(note) = VaultPath::new(&format!("{path}{extension}"))
-                    && self.index.kind(&note) == Some(NodeKind::Note)
-                    && !candidates.contains(&note)
-                {
-                    candidates.push(note);
-                }
-            }
-        }
-        candidates.sort();
-        self.one_drawing(&mut candidates);
-        (candidates.len() == 1).then(|| candidates.remove(0))
     }
 
     /// What the link `target`, written in the note at `from`, points at
@@ -482,8 +286,7 @@ impl<S> Vault<S> {
             | LinkSyntax::ElementPath
             | LinkSyntax::ElementFile
             | LinkSyntax::Hyperlink
-            | LinkSyntax::CellWikilink
-            | LinkSyntax::Parent(_) => target,
+            | LinkSyntax::CellWikilink => target,
         }
     }
 
@@ -527,10 +330,7 @@ impl<S> Vault<S> {
     ) -> Option<String> {
         let keeps_extension = match syntax {
             // A cell gets the names the link picker gives it.
-            LinkSyntax::Typst
-            | LinkSyntax::TypstPath
-            | LinkSyntax::CellWikilink
-            | LinkSyntax::Parent(_) => false,
+            LinkSyntax::Typst | LinkSyntax::TypstPath | LinkSyntax::CellWikilink => false,
             LinkSyntax::Markdown
             | LinkSyntax::Html
             | LinkSyntax::Hyperlink
@@ -677,13 +477,6 @@ mod tests {
                             _ => None,
                         };
                         assert_eq!(vault.leads_to(&from, target), found, "{target} at {step}");
-                        let mut parents = vault.parent_candidates(&from, target);
-                        let parent = (parents.len() == 1).then(|| parents.remove(0));
-                        assert_eq!(
-                            vault.resolve_parent(&from, target),
-                            parent,
-                            "{target} at {step}"
-                        );
                     }
                 }
             }

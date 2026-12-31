@@ -13,8 +13,8 @@ use crate::folder_settings::{FOLDER_FILE, FolderSettings};
 use crate::headings::Heading;
 use crate::links::Link;
 use crate::markdown::{extract_markdown_headings, extract_markdown_links};
-use crate::properties::{IndexedProperty, header_span};
-use crate::property_links::{header_links, parent_links};
+use crate::properties::IndexedProperty;
+use crate::property_links::header_links;
 use crate::source::read_source;
 use crate::spreadsheet::{LARGEST_FILE, SheetLinks, TOO_LARGE};
 use crate::storage::FileVersion;
@@ -33,10 +33,6 @@ pub(crate) struct NoteIndex {
     pub icon: Option<String>,
     /// Every property, in order.
     pub properties: Vec<IndexedProperty>,
-    /// The `parents` targets. They resolve against the current index
-    /// whenever the tree is built, so moves and newly-created parents cannot
-    /// leave a resolved clone edge stale (issue #69).
-    pub parents: Vec<Link>,
     /// What a link's `#heading` fragment is matched against (issue #63).
     pub headings: Vec<Heading>,
     /// The files it imports, includes or reads (`image()`, `csv()`…), resolved
@@ -143,9 +139,6 @@ impl NoteIndex {
             aliases: owned(properties.aliases()),
             icon: properties.icon().map(str::to_owned),
             properties: properties.indexed(),
-            parents: header_span(text, format)
-                .map(|span| parent_links(text, span.yaml, properties))
-                .unwrap_or_default(),
             headings,
             dependencies,
             links,
@@ -173,10 +166,6 @@ impl NoteIndex {
             aliases: aliases.into_iter().map(str::to_owned).collect(),
             icon: properties.icon().map(str::to_owned),
             properties: properties.indexed(),
-            parents: drawing
-                .header()
-                .map(|span| parent_links(text, span.yaml, properties))
-                .unwrap_or_default(),
             links: drawing.links(),
             text: Some(drawing.searched_text().into()),
             drawing: Some(DrawingKind::Excalidraw),
@@ -184,10 +173,10 @@ impl NoteIndex {
         }
     }
 
-    /// Everything in it that follows a rename or move: its links, the
-    /// files it names by path and its `parents`.
+    /// Everything in it that follows a rename or move: its links and
+    /// the files it names by path.
     pub fn targets(&self) -> impl Iterator<Item = &Link> {
-        self.links.iter().chain(&self.paths).chain(&self.parents)
+        self.links.iter().chain(&self.paths)
     }
 
     /// The bytes of text it holds.
@@ -240,7 +229,7 @@ pub(crate) struct Index {
 
 /// The last paths that something else is at than before: they came, went,
 /// became another kind, got another icon or are a folder's settings that say
-/// something else. What the tree is made of, besides `parents`.
+/// something else. What the tree is made of.
 #[derive(Default)]
 struct Placed {
     paths: VecDeque<VaultPath>,

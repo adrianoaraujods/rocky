@@ -1,7 +1,6 @@
 //! Telling a page that shows the tree what changed in it, rather than sending
 //! a large vault's whole tree again after each change.
 
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
@@ -12,7 +11,7 @@ impl<S: Storage> Vault<S> {
     /// What changed in [`Vault::tree`] since `since`, the revision of an
     /// earlier answer. All of the tree without one, and when this vault does
     /// not know it, such as one from before the vault was opened again.
-    pub fn tree_since(&mut self, since: Option<&str>) -> TreeChanges {
+    pub fn tree_since(&self, since: Option<&str>) -> TreeChanges {
         let revision = self.tree_revision();
         match since.and_then(|since| self.folders_since(since)) {
             Some(folders) => TreeChanges {
@@ -29,22 +28,8 @@ impl<S: Storage> Vault<S> {
     }
 
     /// The revision that [`Vault::tree_since`] would give now.
-    pub fn tree_revision(&mut self) -> String {
-        self.look_at_clones();
+    pub fn tree_revision(&self) -> String {
         format!("{}:{}", self.told.opening, self.index.place_count())
-    }
-
-    /// Notes which folders list other clones than when this was last called. A
-    /// clone comes and goes with what is said in notes elsewhere.
-    fn look_at_clones(&mut self) {
-        let clones = self.clone_edges();
-        if clones == self.told.clones {
-            return;
-        }
-        let before = std::mem::replace(&mut self.told.clones, clones);
-        for folder in clone_folders(&before).chain(clone_folders(&self.told.clones)) {
-            self.index.touch(&folder);
-        }
     }
 
     /// The folders that list something else since `since`, or `None` when that
@@ -61,7 +46,6 @@ impl<S: Storage> Vault<S> {
             folders: self.index.folders(),
             children: |folder: &VaultPath| self.index.children(folder),
             same_name: |note: &VaultPath| self.notes_named_as(note),
-            clones: &self.told.clones,
             document_types: &self.types,
         };
         let most = self.index.entries().len() / 2;
@@ -113,17 +97,9 @@ impl<S: Storage> Vault<S> {
             }
             folders.insert(parent);
         }
-        // A clone is listed with its icon and with those that have its name.
-        let clones: HashSet<_> = self.told.clones.values().flatten().collect();
-        let mut cloned = placed.iter().any(|path| clones.contains(path));
         for name in &names {
-            for note in self.notes_with_key(name.clone()) {
-                cloned = cloned || clones.contains(note);
-                folders.extend(note.parent());
-            }
-        }
-        if cloned {
-            folders.extend(clone_folders(&self.told.clones));
+            let notes = self.notes_with_key(name.clone());
+            folders.extend(notes.filter_map(VaultPath::parent));
         }
         // What is listed otherwise at its home is where it is cloned too.
         let shows_other = |target: &VaultPath| {
@@ -161,25 +137,13 @@ impl<S: Storage> Vault<S> {
     }
 }
 
-/// The folders that list clones, at any depth.
-fn clone_folders(
-    clones: &BTreeMap<VaultPath, Vec<VaultPath>>,
-) -> impl Iterator<Item = VaultPath> + '_ {
-    clones
-        .keys()
-        .flat_map(|parent| [Some(parent.clone()), parent.parent()])
-        .flatten()
-}
-
-/// What was told of the tree so far.
+/// Names what was told of the tree so far.
 #[derive(Default)]
 pub(super) struct Told {
     /// Tells this opening of a vault, or its index since that was last built
     /// anew, from any other, by this program or an earlier run of it: a browser
     /// may still have a tree from then.
     opening: String,
-    /// The [`Vault::clone_edges`] when the tree was last asked for.
-    clones: BTreeMap<VaultPath, Vec<VaultPath>>,
 }
 
 impl Told {
@@ -195,7 +159,6 @@ impl Told {
         let started = 0;
         Self {
             opening: format!("{started:x}.{count}"),
-            clones: BTreeMap::new(),
         }
     }
 }

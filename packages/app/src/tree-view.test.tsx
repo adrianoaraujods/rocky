@@ -48,7 +48,7 @@ const parent = (path: string) =>
 const join = (folder: string, name: string) =>
   folder ? `${folder}/${name}` : name
 
-/** A vault in memory: folders end in `/`, and `clones` names extra parents. */
+/** A vault in memory: folders end in `/`, and `clones` names a folder that shows a file too. */
 function memoryVault(
   paths: string[],
   {

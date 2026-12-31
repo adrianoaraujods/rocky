@@ -43,12 +43,11 @@ export interface TreeNode {
   /** Absent for a file. */
   kind?: "folder" | "note"
   /**
-   * True for an extra position, from the settings of the folder that lists it or
-   * from `parents`; absent or false at home. A folder's comes without what is in
-   * it.
+   * True for an extra position, from the settings of the folder that lists it;
+   * absent or false at home. A folder's comes without what is in it.
    */
   clone?: boolean
-  /** The exact folder or note holding this clone; absent at home. */
+  /** The exact folder holding this clone; absent at home. */
   cloneParent?: string
   /**
    * Why the name of this note or folder breaks the note-name rules (it was
@@ -81,11 +80,6 @@ export interface TreeNode {
    * that name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
-  /**
-   * There are more clones under this note than `children` lists: some would be
-   * a clone of a clone too many times over.
-   */
-  cutShort?: boolean
   /** Folders first, then files, each by name ignoring case; absent for none. */
   children?: TreeNode[]
 }
@@ -254,13 +248,6 @@ export interface Heading {
   offset: number
   label: string | null
 }
-
-/** What an entry of `parents` leads to (ADR-0025). */
-export type ParentResolution =
-  | { status: "resolved"; path: string }
-  | { status: "folder"; path: string }
-  | { status: "missing" }
-  | { status: "ambiguous"; candidates: string[] }
 
 /** What a link target points at (ADR-0021). */
 export type LinkResolution =
@@ -612,7 +599,7 @@ impl Vault {
     /// since the revision `since`, or all of it.
     #[wasm_bindgen(unchecked_return_type = "TreeChanges")]
     pub fn tree(&self, since: Option<String>) -> Result<JsValue, JsValue> {
-        let mut vault = self.inner.try_borrow_mut().map_err(|_| busy())?;
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
         serde_wasm_bindgen::to_value(&vault.tree_since(since.as_deref())).map_err(JsValue::from)
     }
 
@@ -1034,8 +1021,7 @@ impl Vault {
     }
 
     /// Removes the clone position of what is at `path` under `parent`, from that
-    /// folder's settings and the note's `parents` property; the file and its
-    /// other positions stay.
+    /// folder's settings; the file and its other positions stay.
     #[wasm_bindgen(js_name = removeClone, unchecked_return_type = "Promise<void>")]
     pub fn remove_clone(&self, path: String, parent: String) -> Promise {
         let inner = Rc::clone(&self.inner);
@@ -1122,17 +1108,6 @@ impl Vault {
         let vault = self.inner.try_borrow().map_err(|_| busy())?;
         vault
             .resolve_link(&from, &target)
-            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-            .map_err(JsValue::from)
-    }
-
-    /// What `target`, an entry of `parents` in the note at `from`, leads to.
-    #[wasm_bindgen(js_name = resolveParent, unchecked_return_type = "ParentResolution")]
-    pub fn resolve_parent(&self, from: String, target: String) -> Result<JsValue, JsValue> {
-        let from = VaultPath::new(&from).map_err(to_js)?;
-        let vault = self.inner.try_borrow().map_err(|_| busy())?;
-        vault
-            .resolve_parent_link(&from, &target)
             .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
             .map_err(JsValue::from)
     }

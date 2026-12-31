@@ -205,7 +205,7 @@ impl OpenVault {
 
     /// Has the tree ready for when it is asked for.
     async fn make_tree(&self) {
-        let Ok(mut vault) = self.turn("tree").await else {
+        let Ok(vault) = self.turn("tree").await else {
             return;
         };
         let changes = vault.tree_since(None);
@@ -220,7 +220,7 @@ impl OpenVault {
     /// What changed in the tree since the revision `since`, or all of it, as
     /// JSON.
     pub async fn tree(&self, since: Option<&str>) -> Result<String> {
-        let mut vault = self.turn("tree").await?;
+        let vault = self.turn("tree").await?;
         // Kept for one answer only: it is large.
         let ready = locked(&self.0.tree).take();
         if let Some(ready) = ready

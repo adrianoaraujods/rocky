@@ -235,8 +235,6 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().restore(...request.args)
       case "resolveLink":
         return open().resolveLink(...request.args)
-      case "resolveParent":
-        return open().resolveParent(...request.args)
       case "linkTarget":
         return open().linkTarget(...request.args)
       case "noteHeadings":

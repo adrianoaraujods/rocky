@@ -26,7 +26,7 @@ function folderNamedAs(path: string): string | undefined {
 }
 
 /** The file with the settings of `folder`. */
-const settingsOf = (folder: string) =>
+export const settingsOf = (folder: string) =>
   folder ? `${folder}/.rocky.json` : ".rocky.json"
 
 /** The write itself landed, whatever `listener` makes of it. */
@@ -157,7 +157,7 @@ export function vaultWrites(): VaultWrites {
         },
         async removeClone(path, parent) {
           await client.removeClone(path, parent)
-          tell({ changed: [path, settingsOf(parent)] })
+          tell({ changed: [settingsOf(parent)] })
         },
         async convertDrawing(path, hash, drawing) {
           try {

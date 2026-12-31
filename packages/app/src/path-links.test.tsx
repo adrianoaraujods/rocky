@@ -131,7 +131,6 @@ function fakeClient(opened: string[]): Client {
     trash: unused,
     addClone: unused,
     removeClone: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,

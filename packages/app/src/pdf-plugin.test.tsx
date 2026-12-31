@@ -137,7 +137,6 @@ function fakeClient(
     trash: unused,
     addClone: unused,
     removeClone: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: async () => [{ text: "Welcome", offset: 0, label: null }],
     search: unused,

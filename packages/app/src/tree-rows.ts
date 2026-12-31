@@ -23,7 +23,7 @@ type Item = Place & {
 export type EntryRow = Item & {
   node: TreeNode
   link?: undefined
-  /** Whether something is listed under it; an empty folder has nothing. */
+  /** Whether something is listed under it; only a folder can have anything. */
   hasChildren: boolean
   /** Whether it can be opened and closed. */
   expandable: boolean
@@ -89,7 +89,7 @@ type Visible = (node: TreeNode) => boolean
 
 /** How deep folders are shown inside each other as clones, and how much of what
  * is in clones is shown in all: a few that show each other would be millions of
- * rows. The core has the same for the clones under notes (`tree.rs`). */
+ * rows. */
 const CLONES_DEEP = 32
 const CLONES_SHOWN = 20_000
 
@@ -289,14 +289,12 @@ export function treeLines(
       const { node } = one
       const isFolder = node.kind === "folder"
       const contents = contentsOf(node, listing)
-      const under = isFolder ? inside(within, node) : within
-      const hasChildren = listsAny(contents, under, listing)
-      const expandable = isFolder || hasChildren
+      const under = inside(within, node)
+      const hasChildren = isFolder && listsAny(contents, under, listing)
       const isOpen =
-        expandable &&
-        (opened === "all" || (opened.get(id) ?? node.open ?? false))
+        isFolder && (opened === "all" || (opened.get(id) ?? node.open ?? false))
       const listedThere = isOpen
-        ? listedIn(contents, isFolder ? node.path : folder, under, listing)
+        ? listedIn(contents, node.path, under, listing)
         : undefined
       const isAwayThere = isAway || isFolderClone(node)
       const cutShort =
@@ -310,7 +308,7 @@ export function treeLines(
         ...place,
         node,
         hasChildren,
-        expandable,
+        expandable: isFolder,
         expanded,
         ...(cutShort && { cutShort }),
       })

@@ -56,7 +56,7 @@ export function propertyKind(
   if (!type) return NESTED
   if (type !== "text" || typeof value !== "string") return TYPE_KINDS[type]
   // YAML has no links of its own: they are text of a certain form.
-  const [piece, more] = propertyPieces(key, value.trim())
+  const [piece, more] = propertyPieces(value.trim())
   return typeof piece === "object" && more === undefined
     ? LINK
     : TYPE_KINDS.text

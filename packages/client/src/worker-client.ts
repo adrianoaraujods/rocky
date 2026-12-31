@@ -95,7 +95,6 @@ export function createWorkerClient(port: Port): Client {
     trashed: () => call("trashed"),
     restore: (path) => call("restore", path),
     resolveLink: (from, target) => call("resolveLink", from, target),
-    resolveParent: (from, target) => call("resolveParent", from, target),
     linkTarget: (from, path) => call("linkTarget", from, path),
     noteHeadings: (path) => call("noteHeadings", path),
     listNotes: () => call("listNotes"),

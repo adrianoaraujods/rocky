@@ -268,47 +268,34 @@ async fn the_tree_shows_the_vault_folder() {
 }
 
 #[tokio::test]
-async fn removing_a_clone_over_http_edits_parents_without_trashing_the_note() {
+async fn removing_a_clone_over_http_leaves_the_note() {
+    let note = "/*---\ntitle: Shared\n---*/\nBody";
     let mut server = Server::signed_in(&[
-        (
-            "Shared.typ",
-            "/*---\ntitle: Shared\nparents: [Plain]\n---*/\nBody",
-        ),
-        ("Plain.typ", "Plain"),
+        ("Shared.typ", note),
+        ("Plain/.rocky.json", r#"{"items":["/Shared.typ"]}"#),
+        ("Plain/Plain.typ", "Plain"),
     ])
     .await;
 
     let before = server.call("tree", json!({})).await.json()["whole"].take();
-    let plain = before["children"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|node| node["name"] == "Plain.typ")
-        .unwrap();
+    let plain = &before["children"][0];
+    assert_eq!(plain["name"], "Plain");
     assert_eq!(plain["children"][0]["path"], "Shared.typ");
     assert_eq!(plain["children"][0]["clone"], true);
-    assert_eq!(plain["children"][0]["cloneParent"], "Plain.typ");
+    assert_eq!(plain["children"][0]["cloneParent"], "Plain");
 
     let removed = server
         .call(
             "removeClone",
-            json!({ "path": "Shared.typ", "parent": "Plain.typ" }),
+            json!({ "path": "Shared.typ", "parent": "Plain" }),
         )
         .await;
 
     assert_eq!(removed.status, StatusCode::OK);
     let text = std::fs::read_to_string(server.vault.path().join("Shared.typ")).unwrap();
-    assert!(text.contains("title: Shared"));
-    assert!(!text.contains("parents:"));
-    assert!(text.ends_with("Body"));
+    assert_eq!(text, note);
     let after = server.call("tree", json!({})).await.json()["whole"].take();
-    let plain = after["children"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|node| node["name"] == "Plain.typ")
-        .unwrap();
-    assert_eq!(plain["children"], Value::Null);
+    assert_eq!(after["children"][0]["children"], Value::Null);
 }
 
 #[tokio::test]

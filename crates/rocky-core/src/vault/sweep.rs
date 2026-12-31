@@ -493,11 +493,7 @@ impl<S: Storage> Vault<S> {
         delta.changed.sort();
         let more_in_tree = first
             && (!self.index.folders().is_empty()
-                || self
-                    .index
-                    .notes()
-                    .values()
-                    .any(|note| !note.parents.is_empty() || note.icon.is_some()));
+                || self.index.notes().values().any(|note| note.icon.is_some()));
         (more_in_tree || !delta.is_empty()).then_some(delta)
     }
 

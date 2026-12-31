@@ -29,14 +29,14 @@ const folder = (path: string, children: TreeNode[]): TreeNode => ({
   children,
 })
 
-const shared = { clone: true, cloneParent: "Plain.typ" }
+const shared = { clone: true, cloneParent: "Plain" }
 const nodes = [
   folder("Archive", []),
   folder("Work", [
     folder("Work/Clients", [note("Work/Clients/Acme.typ")]),
     note("Work/Ideas.typ"),
   ]),
-  note("Plain.typ", { children: [note("Work/Ideas.typ", shared)] }),
+  folder("Plain", [note("Work/Ideas.typ", shared)]),
   note("photo.png", { kind: "file" }),
 ]
 const rows = (opened?: string[]) =>
@@ -60,21 +60,21 @@ describe("treeRows", () => {
       "Work/Clients",
       "Work/Clients/Acme.typ",
       "Work/Ideas.typ",
-      "Plain.typ",
-      "Plain.typ>Work/Ideas.typ",
+      "Plain",
+      "Plain>Work/Ideas.typ",
     ])
   })
 
   it("leaves out what a closed row holds", () => {
-    expect(ids([])).toEqual(["Archive", "Work", "Plain.typ"])
+    expect(ids([])).toEqual(["Archive", "Work", "Plain"])
     // An open row in a closed one stays out of sight.
-    expect(ids(["Work/Clients"])).toEqual(["Archive", "Work", "Plain.typ"])
+    expect(ids(["Work/Clients"])).toEqual(["Archive", "Work", "Plain"])
     expect(ids(["Work"])).toEqual([
       "Archive",
       "Work",
       "Work/Clients",
       "Work/Ideas.typ",
-      "Plain.typ",
+      "Plain",
     ])
   })
 
@@ -86,8 +86,8 @@ describe("treeRows", () => {
     expect(archive.expandable).toBe(true)
   })
 
-  it("lists a note's clones in the folder the note is in", () => {
-    expect(rows().at(-1)?.folder).toBe("")
+  it("lists a clone in the folder that shows it", () => {
+    expect(rows().at(-1)?.folder).toBe("Plain")
   })
 })
 
@@ -114,7 +114,7 @@ describe("treeMove", () => {
     expect(move("Work", "Home")).toEqual({ type: "focus", id: "Archive" })
     expect(move("Work", "End")).toEqual({
       type: "focus",
-      id: "Plain.typ>Work/Ideas.typ",
+      id: "Plain>Work/Ideas.typ",
     })
   })
 
@@ -261,7 +261,7 @@ describe("typeAhead", () => {
 
   it("narrows down as more letters come", () => {
     expect(typeAhead(rows(), "Archive", "arc")?.id).toBe("Archive")
-    expect(typeAhead(rows(), "Archive", "pl")?.id).toBe("Plain.typ")
+    expect(typeAhead(rows(), "Archive", "pl")?.id).toBe("Plain")
     expect(typeAhead(rows(), "Archive", "zz")).toBeUndefined()
   })
 })
@@ -286,7 +286,8 @@ describe("dropping", () => {
     )
     expect(folders["Work/Clients"]).toBe("Work/Clients")
     expect(folders["Work/Clients/Acme.typ"]).toBe("Work/Clients")
-    expect(folders["Plain.typ"]).toBe("")
+    expect(folders["Plain"]).toBe("Plain")
+    expect(folders["Plain>Work/Ideas.typ"]).toBe("Plain")
   })
 })
 

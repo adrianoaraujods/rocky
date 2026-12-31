@@ -160,7 +160,6 @@ function fakeClient(current: WorkspaceSettings = settings) {
     addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     search: unused,
     pendingText: async () => [],
     contentHash: async () => "hash",

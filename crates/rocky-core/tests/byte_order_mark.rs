@@ -121,12 +121,11 @@ async_test! {
         assert_eq!(found[0].matches[0].context, "= Intro");
     }
 
-    async fn updated_links_properties_and_clones_keep_the_mark() {
+    async fn updated_links_and_properties_keep_the_mark() {
         let (mut vault, storage) = vault(&[
-            ("A.typ", "\u{feff}/*---\nparents: [Rome, Milan]\n---*/\n#link(\"Rome\")[é]"),
-            ("B.md", "\u{feff}---\nparents: [Rome, Milan]\n---\n[[Rome]] é\n"),
+            ("A.typ", "\u{feff}/*---\nup: \"[[Rome]]\"\n---*/\n#link(\"Rome\")[é]"),
+            ("B.md", "\u{feff}---\nup: \"[[Rome]]\"\n---\n[[Rome]] é\n"),
             ("Rome.typ", ""),
-            ("Milan.typ", ""),
         ])
         .await;
 
@@ -136,18 +135,13 @@ async_test! {
 
         assert_eq!(
             stored(&storage, "A.typ").await,
-            "\u{feff}/*---\nparents: [Roma, Milan]\n---*/\n#link(\"Roma\")[é]"
+            "\u{feff}/*---\nup: \"[[Roma]]\"\n---*/\n#link(\"Roma\")[é]"
         );
         assert_eq!(
             stored(&storage, "B.md").await,
-            "\u{feff}---\nparents: [Roma, Milan]\n---\n[[Roma.typ]] é\n"
+            "\u{feff}---\nup: \"[[Roma.typ]]\"\n---\n[[Roma.typ]] é\n"
         );
         assert_eq!(vault.rescan().await.unwrap(), None);
-        for note in ["A.typ", "B.md"] {
-            vault.remove_clone(&path(note), &path("Milan.typ")).await.unwrap();
-            let text = stored(&storage, note).await;
-            assert!(text.starts_with('\u{feff}') && text.contains("parents: [Roma]\n"), "{text}");
-        }
         // One without properties gets its header after the mark.
         storage.write(&path("C.typ"), "\u{feff}Text".as_bytes()).await.unwrap();
         vault.rescan().await.unwrap();
@@ -159,16 +153,17 @@ async_test! {
 
     async fn a_note_that_moves_to_have_children_keeps_its_mark() {
         let (mut vault, storage) = vault(&[
-            ("Hub.typ", "\u{feff}/*---\nparents: [./Plain]\n---*/\n"),
+            ("Hub.typ", "\u{feff}#link(\"./Plain\")[é]"),
             ("Plain.typ", ""),
         ])
         .await;
 
-        vault.create_child_note(&path("Hub.typ"), "Garden").await.unwrap();
+        let child = vault.create_child_note(&path("Hub.typ"), "Garden").await.unwrap();
+        vault.apply_link_rewrites(&child.rewrites).await.unwrap();
 
         assert_eq!(
             stored(&storage, "Hub/Hub.typ").await,
-            "\u{feff}/*---\nparents: [Plain]\n---*/\n"
+            "\u{feff}#link(\"Plain\")[é]"
         );
     }
 }

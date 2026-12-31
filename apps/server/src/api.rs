@@ -15,10 +15,10 @@ use axum::routing::{get, post};
 use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
-    DocumentType, FolderChanges, FolderDetails, FolderStorage, Heading, NoteSummary,
-    ParentResolution, PluginFolder, PropertyHiding, PropertyType, PropertyTypes, PropertyUse,
-    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TemplateValues, TrashEntry,
-    TreeChanges, UnreadLinks, Unreadable, Vault, VaultPath,
+    DocumentType, FolderChanges, FolderDetails, FolderStorage, Heading, NoteSummary, PluginFolder,
+    PropertyHiding, PropertyType, PropertyTypes, PropertyUse, ResolvedLink, SearchResult, Settings,
+    SheetBacklink, Snippet, TemplateValues, TrashEntry, TreeChanges, UnreadLinks, Unreadable,
+    Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -132,7 +132,6 @@ pub fn router(state: State) -> Router {
         .route("/vault/changeFolderSettings", post(change_folder_settings))
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/resolveLink", post(resolve_link))
-        .route("/vault/resolveParent", post(resolve_parent))
         .route("/vault/linkTarget", post(link_target))
         .route("/vault/noteHeadings", post(note_headings))
         .route("/vault/listNotes", post(list_notes))
@@ -207,7 +206,7 @@ struct Tree {
 }
 
 async fn tree(Extract(state): Extract<State>, Json(args): Json<Tree>) -> Result<TreeChanges> {
-    let mut vault = state.vault.lock().await;
+    let vault = state.vault.lock().await;
     Ok(Json(vault.tree_since(args.since.as_deref())))
 }
 
@@ -435,19 +434,6 @@ async fn resolve_link(
     Ok(Json(
         vault.resolve_link(&VaultPath::new(&args.from)?, &args.target),
     ))
-}
-
-/// What `target`, an entry of `parents` in the note `from`, leads to
-/// (ADR-0025).
-async fn resolve_parent(
-    Extract(state): Extract<State>,
-    Json(args): Json<ResolveLink>,
-) -> Result<ParentResolution> {
-    let vault = state.vault.lock().await;
-    Ok(Json(vault.resolve_parent_link(
-        &VaultPath::new(&args.from)?,
-        &args.target,
-    )))
 }
 
 #[derive(Deserialize)]
@@ -867,8 +853,7 @@ async fn add_clone(
     Ok(Json(child.into()))
 }
 
-/// Removes a clone position: its entry in the folder's settings or the note's
-/// `parents`.
+/// Removes a clone position: its entry in the folder's settings.
 #[derive(Deserialize)]
 struct RemoveClone {
     path: String,

@@ -2,7 +2,7 @@
 //! the file between a first line `/*---` and a closing line `---*/`, so the
 //! file stays valid Typst. A Markdown note (ADR-0031) keeps the same YAML
 //! between `---` lines instead, and a drawing (ADR-0038) JSON in a `properties`
-//! entry. `title`, `aliases`, `parents`, `cssclasses`
+//! entry. `title`, `aliases`, `icon`, `cssclasses`
 //! and `tags` are reserved properties; every other key is an attribute.
 
 use std::borrow::Cow;
@@ -18,8 +18,7 @@ use crate::markdown::{atx_title, with_line_feeds};
 use crate::{DocumentType, Error, PropertyType, Result, yaml_edit};
 
 /// The keys Rocky gives meaning to. Every other key is an attribute.
-pub const RESERVED_PROPERTIES: [&str; 6] =
-    ["title", "aliases", "icon", "parents", "cssclasses", "tags"];
+pub const RESERVED_PROPERTIES: [&str; 5] = ["title", "aliases", "icon", "cssclasses", "tags"];
 
 /// Where a note keeps its properties, by the note's document type.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -213,11 +212,6 @@ impl Properties {
     /// The `tags` property's strings.
     pub fn tags(&self) -> Vec<&str> {
         self.strings("tags")
-    }
-
-    /// The `parents` property's strings.
-    pub fn parents(&self) -> Vec<&str> {
-        self.strings("parents")
     }
 
     /// The `cssclasses` property's strings.

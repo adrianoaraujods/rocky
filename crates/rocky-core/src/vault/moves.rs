@@ -273,8 +273,8 @@ impl<S: Storage> Vault<S> {
         }
     }
 
-    /// The rewrites of the `wanted` links and `parents` of `note`, at
-    /// `source`, that `moves` would break, given the index `after` them.
+    /// The rewrites of the `wanted` links of `note`, at `source`, that
+    /// `moves` would break, given the index `after` them.
     pub(super) fn broken_links(
         &self,
         source: &VaultPath,
@@ -303,29 +303,21 @@ impl<S: Storage> Vault<S> {
         if link.syntax == LinkSyntax::TypstPath {
             return self.broken_path(source, source_after, link, moves, wanted);
         }
-        let old = self.follow(source, link)?;
+        let old = self.leads_to(source, &link.target)?;
         if !wanted(source, link, &old) {
             return None;
         }
-        let mut old_after = map_through_moves(moves, &old);
-        if matches!(link.syntax, LinkSyntax::Parent(_)) {
-            old_after = after.place(old_after);
-        }
-        if after.follow(source_after, link).as_ref() == Some(&old_after)
+        let old_after = map_through_moves(moves, &old);
+        if after.leads_to(source_after, &link.target).as_ref() == Some(&old_after)
             && !self.loses_name(link, &old, &old_after)
         {
             return None;
         }
-        let new_target = if matches!(link.syntax, LinkSyntax::Parent(_)) {
-            after.parent_target(source_after, &old_after)
-        } else {
-            let mut target = after.link_target_as(source_after, &old_after, link.syntax);
-            if let Some((_, fragment)) = link.target.split_once('#') {
-                target.push('#');
-                target.push_str(fragment);
-            }
-            target
-        };
+        let mut new_target = after.link_target_as(source_after, &old_after, link.syntax);
+        if let Some((_, fragment)) = link.target.split_once('#') {
+            new_target.push('#');
+            new_target.push_str(fragment);
+        }
         Some(LinkRewrite {
             note: source_after.clone(),
             range: link.range.clone(),
@@ -370,10 +362,7 @@ impl<S: Storage> Vault<S> {
         if old == new {
             return false;
         }
-        let mut name = match link.syntax {
-            LinkSyntax::Parent(_) => link.target.as_str(),
-            _ => Target::parse(&link.target).path,
-        };
+        let mut name = Target::parse(&link.target).path;
         while let Some(rest) = ["/", "./", "../"].iter().find_map(|p| name.strip_prefix(p)) {
             name = rest;
         }
@@ -623,7 +612,7 @@ impl<S> Vault<S> {
         for rewrite in rewrites {
             let link = note.targets().find(|link| link.range == rewrite.range)?;
             // It would end, or open, the Typst comment around the properties.
-            if matches!(link.syntax, LinkSyntax::Property(_) | LinkSyntax::Parent(_))
+            if matches!(link.syntax, LinkSyntax::Property(_))
                 && self.header_format(path) == HeaderFormat::Typst
                 && ["/*", "*/"]
                     .iter()
@@ -647,13 +636,6 @@ impl<S> Vault<S> {
                     address(&rewrite.new_target, &written[rewrite.range.clone()], quote)
                 }
                 LinkSyntax::Property(quote) => quote.escape(&rewrite.new_target),
-                LinkSyntax::Parent(quote) => {
-                    let target = &rewrite.new_target;
-                    // No target tells a folder from a note beside it with its
-                    // name.
-                    self.resolve_parent(path, target)?;
-                    quote.escape_value(target)
-                }
             };
             if link.syntax == LinkSyntax::TypstPath
                 && let Some(name) = module_name_to_keep(
@@ -671,15 +653,11 @@ impl<S> Vault<S> {
         let after = NoteIndex::read(path, &text, &self.types);
         let as_expected = after.links.len() == note.links.len()
             && after.paths.len() == note.paths.len()
-            && after.parents.len() == note.parents.len()
             && note.targets().zip(after.targets()).all(|(before, after)| {
                 let rewrite = rewrites
                     .iter()
                     .find(|rewrite| rewrite.range == before.range);
-                // A parent may get the quotes it needs now.
-                let same_syntax =
-                    after.syntax == before.syntax || matches!(before.syntax, LinkSyntax::Parent(_));
-                same_syntax
+                after.syntax == before.syntax
                     && after.target
                         == *rewrite.map_or(&before.target, |rewrite| &rewrite.new_target)
             });
