@@ -224,7 +224,7 @@ export function useAutosave({
   const file = useRef<string | undefined>(undefined)
   const failure = useRef<string | undefined>(undefined)
   // Why edits could not be saved in files that were left for another, by path.
-  const leftUnsaved = useRef(new Map<string, string>())
+  const [leftUnsaved] = useState(() => new Map<string, string>())
   // Texts that the file may have, since the save of them got no answer.
   const maybeWritten = useRef(new Set<string>())
   const writing = useRef<Promise<void>>(Promise.resolve())
@@ -376,7 +376,7 @@ export function useAutosave({
             reason = String(later)
           }
         }
-        leftUnsaved.current.set(path, reason)
+        leftUnsaved.set(path, reason)
         return false
       }
       if (revision.current === savingRevision) pending.current = text
@@ -400,7 +400,7 @@ export function useAutosave({
       if (shared.current) texts?.changed(shared.current, changed)
     }
     return held.current === undefined
-  }, [path, place, settle, texts, foreseen, reached])
+  }, [path, place, settle, texts, foreseen, reached, leftUnsaved])
 
   const save = useCallback(async () => {
     while (await saveOnce());
@@ -715,7 +715,7 @@ export function useAutosave({
   // Closing the owner saves what is left.
   useEffect(() => {
     // Those kept from here on are for the next time the file is left.
-    leftUnsaved.current.delete(path)
+    leftUnsaved.delete(path)
     const { current: own } = shared
     return () => {
       settle(false)
@@ -732,13 +732,13 @@ export function useAutosave({
       const saved = held.current ? held.current.done.then(flush) : flush()
       const outcome = saved.then(() => {
         const error =
-          pathNow.current === path ? saveError() : leftUnsaved.current.get(path)
+          pathNow.current === path ? saveError() : leftUnsaved.get(path)
         if (error !== undefined && own) texts?.left(own, text)
         return error
       })
       live.current.onLeave?.(place(), text, outcome)
     }
-  }, [flush, path, place, refuse, saveError, settle, texts])
+  }, [flush, leftUnsaved, path, place, refuse, saveError, settle, texts])
 
   return {
     ...state,
