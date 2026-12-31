@@ -201,6 +201,7 @@ import {
   WindowControls,
 } from "./window-frame.tsx"
 import { ZoneView } from "./zone-view.tsx"
+import { OpenPages } from "./open-pages.ts"
 import { OpenTexts } from "./open-texts.ts"
 import { OpenViews } from "./open-views.ts"
 import { CarriedViews } from "./windows/carried-views.ts"
@@ -1401,6 +1402,7 @@ export function App({
   } = saves
   const sheetPlaces = useSheetPlaces(openFrames, registerFrame)
   const [openTexts] = useState(() => new OpenTexts())
+  const [openPages] = useState(() => new OpenPages())
   const pdfPlaces = usePdfPlaces(layoutState)
   const { whileMoving: whileMovingHere } = useVaultMoves({
     client,
@@ -2252,6 +2254,7 @@ export function App({
             key={tab.id}
             tabId={tab.id}
             path={file.name}
+            outside={file.path}
             register={registerSelectedFrame}
             plugin={plugin}
             client={selectedFrameClient(
@@ -2632,6 +2635,7 @@ export function App({
       tabMoves={tabMoves.moves}
       tabActions={{ splits: tabSplits }}
       openTexts={openTexts}
+      openPages={openPages}
       frameShortcuts={commands.frameShortcuts}
       keybindings={registry.keybindings}
       pdfPlaces={pdfPlaces}

@@ -32,6 +32,18 @@ export type ShownPdf = {
   goTo(point: PdfPoint): void
 }
 
+/** What a tab has of the PDF at `path`; two tabs may have the same one. */
+type ByTab<T> = { path: string; tabId?: string; of: T }
+
+/** Has `one` in `all` until the returned call. */
+function addTo<T>(all: T[], one: T): () => void {
+  all.push(one)
+  return () => {
+    const at = all.indexOf(one)
+    if (at !== -1) all.splice(at, 1)
+  }
+}
+
 /**
  * Where each open PDF was left, by path: its tab is only there while it shows.
  * Also takes the user to a page of a PDF, now or once its tab has it, and has
@@ -39,15 +51,34 @@ export type ShownPdf = {
  */
 export class PdfPlaces {
   private kept = new Map<string, KeptPdf>()
-  private readonly shown = new Map<string, (page: number) => void>()
+  private readonly shown: ByTab<(page: number) => void>[] = []
   private pending: { path: string; page: number; opened: boolean } | undefined
 
-  private readonly onScreen = new Map<string, ShownPdf>()
+  private readonly onScreen: ByTab<ShownPdf>[] = []
+  private tabInUse: string | undefined
   private readonly listeners = new Set<() => void>()
+
+  /** Of the tabs with the file at `path`, that in use, or else the newest one. */
+  private best<T>(all: readonly ByTab<T>[], path: string): T | undefined {
+    const there = all.filter((one) => one.path === path)
+    const best = there.find(({ tabId }) => tabId === this.tabInUse)
+    return (best ?? there.at(-1))?.of
+  }
+
+  /** The user is in the tab `tabId` now. */
+  inUse(tabId: string | undefined) {
+    if (this.tabInUse === tabId) return
+    this.tabInUse = tabId
+    this.tellChange()
+  }
+
+  private tellChange() {
+    for (const changed of this.listeners) changed()
+  }
 
   /** The PDF at `path`, while a tab shows it and has read it. */
   shownAt(path: string): ShownPdf | undefined {
-    return this.onScreen.get(path)
+    return this.best(this.onScreen, path)
   }
 
   /** Calls `changed` when a PDF comes on screen, changes or goes. */
@@ -56,14 +87,13 @@ export class PdfPlaces {
     return () => this.listeners.delete(changed)
   }
 
-  /** A tab shows `pdf` at `path` from now until the returned call. */
-  show(path: string, pdf: ShownPdf): () => void {
-    this.onScreen.set(path, pdf)
-    for (const changed of this.listeners) changed()
+  /** The tab `tabId` shows `pdf` at `path` from now until the returned call. */
+  show(path: string, pdf: ShownPdf, tabId?: string): () => void {
+    const remove = addTo(this.onScreen, { path, tabId, of: pdf })
+    this.tellChange()
     return () => {
-      if (this.onScreen.get(path) !== pdf) return
-      this.onScreen.delete(path)
-      for (const changed of this.listeners) changed()
+      remove()
+      this.tellChange()
     }
   }
 
@@ -93,17 +123,19 @@ export class PdfPlaces {
       this.pending = undefined
   }
 
-  /** A tab shows the PDF at `path` from now until the returned call. */
-  register(path: string, goTo: (page: number) => void): () => void {
-    this.shown.set(path, goTo)
+  /** The tab `tabId` shows the PDF at `path` from now until the returned call. */
+  register(
+    path: string,
+    goTo: (page: number) => void,
+    tabId?: string,
+  ): () => void {
+    const remove = addTo(this.shown, { path, tabId, of: goTo })
     if (this.pending?.path === path) {
       const { page } = this.pending
       this.pending = undefined
       goTo(page)
     }
-    return () => {
-      if (this.shown.get(path) === goTo) this.shown.delete(path)
-    }
+    return remove
   }
 
   /** `open` tells whether a tab shows the file at `path` now. */
@@ -122,7 +154,7 @@ export class PdfPlaces {
     // A tab that is there goes now, one that still reads the file as it registers.
     if (this.pending !== jump) return
     jump.opened = true
-    const goTo = this.shown.get(path)
+    const goTo = this.best(this.shown, path)
     if (!goTo) return
     drop()
     goTo(page)
@@ -143,6 +175,10 @@ export function usePdfPlaces(layout: LayoutState): PdfPlaces {
           ),
         ),
       ),
+    )
+    const { focusedPanelId } = layout
+    places.inUse(
+      layoutPanels(layout).find(({ id }) => id === focusedPanelId)?.activeTabId,
     )
   }, [places, layout])
   return places

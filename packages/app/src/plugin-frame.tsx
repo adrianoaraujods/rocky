@@ -999,6 +999,8 @@ export function PluginFrame({
       page.abort()
       page = new AbortController()
       flushable.current = false
+      // Those of a page that is opened anew are dropped.
+      if (holding.current) live.current.onNoEdits?.()
       holding.current = false
       for (const request of requests.values()) request.settle()
       takesThings.current = false

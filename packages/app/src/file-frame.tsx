@@ -28,6 +28,7 @@ import {
   type PluginFrameProps,
 } from "./plugin-frame.tsx"
 import { messageOf } from "./tab-state.tsx"
+import { useFileTurn } from "./use-file-turn.tsx"
 
 /** A plugin's page with a file open, as the app reaches it. */
 export type OpenFrame = OpenFrameFile &
@@ -68,6 +69,7 @@ export function FileFrame({
   propertiesHost,
   propertyLinks,
   drawingVault,
+  outside,
   ...frame
 }: Omit<
   PluginFrameProps,
@@ -93,6 +95,8 @@ export function FileFrame({
   propertiesHost?: PropertiesHost
   /** What follows and makes the links in those; no client, no vault to link to. */
   propertyLinks?: Partial<Omit<PropertyLinksOptions, "path">>
+  /** What the shell knows a file outside the vault as. */
+  outside?: string
   /** For a drawing in the vault, which takes files of it. */
   drawingVault?: DrawingVault
 }) {
@@ -182,6 +186,17 @@ export function FileFrame({
     [],
   )
 
+  const fileNow = useCallback(
+    () => (outside === undefined ? file.path() : `outside:${outside}`),
+    [file, outside],
+  )
+  const flushPage = useCallback(async () => saves.current?.flush(), [])
+  const { waits, setEdits, cover } = useFileTurn(container, {
+    file: fileNow,
+    readAgain: showChanged,
+    flush: flushPage,
+  })
+
   useEffect(() => {
     const { path: at, hold, release, moveTo } = file
     register(tabId, {
@@ -223,7 +238,7 @@ export function FileFrame({
 
   return (
     <div ref={container} className="relative size-full">
-      <div inert={blocked} className="size-full">
+      <div inert={blocked || waits} className="size-full">
         <PluginFrame
           {...frame}
           key={page.count}
@@ -231,11 +246,16 @@ export function FileFrame({
           context={{ kind: "file", path: page.path }}
           place={going}
           view={view}
-          onEdit={onEdit}
+          onEdit={() => {
+            setEdits(true)
+            onEdit?.()
+          }}
           registerSaves={(next) => {
             saves.current = next
+            if (!next) setEdits(false)
           }}
           onNoEdits={() => {
+            setEdits(false)
             // A file that cannot be read now leaves the page as it is.
             if (outdated.current) void showChanged().catch(() => {})
           }}
@@ -249,7 +269,8 @@ export function FileFrame({
           onPickPicture={takesFiles ? () => void pick() : undefined}
         />
       </div>
-      {takesFiles && !blocked && (
+      {cover}
+      {takesFiles && !blocked && !waits && (
         <FileDropZone
           onDrop={(dropped, at) => {
             // For the keyboard, and so that this is the panel in use.

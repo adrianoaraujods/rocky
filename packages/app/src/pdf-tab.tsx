@@ -35,7 +35,13 @@ import {
   type PdfLoader,
 } from "./pdf-document.ts"
 import { PdfPageView } from "./pdf-page.tsx"
-import { PdfPlacesContext, type PdfPoint, type PdfScale } from "./pdf-places.ts"
+import {
+  PdfPlacesContext,
+  type PdfPoint,
+  type PdfScale,
+  type ShownPdf,
+} from "./pdf-places.ts"
+import { CarriedViewContext } from "./windows/carried-views.ts"
 import { messageOf, TabError, TabLoading } from "./tab-state.tsx"
 import { TabToolbar, ToolbarButton, ToolbarSeparator } from "./tab-toolbar.tsx"
 
@@ -147,6 +153,7 @@ export function PdfTab({
   load?: PdfLoader
 }) {
   const places = useContext(PdfPlacesContext)
+  const tabId = useContext(CarriedViewContext)?.tabId
   const [loaded, setLoaded] = useState<Loaded>()
   const [scale, setScale] = useState<PdfScale>(
     () => places?.keptAt(file.path)?.scale ?? "shrink",
@@ -367,10 +374,12 @@ export function PdfTab({
   const ready = column !== undefined
   useLayoutEffect(() => {
     if (ready)
-      return places?.register(file.path, (wanted) =>
-        goTo({ page: wanted, part: 0 }),
+      return places?.register(
+        file.path,
+        (wanted) => goTo({ page: wanted, part: 0 }),
+        tabId,
       )
-  }, [ready, places, file.path])
+  }, [ready, places, file.path, tabId])
 
   const position = useEffectEvent(() => {
     const element = scroller.current
@@ -391,7 +400,7 @@ export function PdfTab({
   useLayoutEffect(() => {
     if (!places || (!document && failure === undefined)) return
     let outline: ReturnType<PdfDocument["getOutline"]> | undefined
-    return places.show(file.path, {
+    const pdf: ShownPdf = {
       outline: () =>
         (outline ??= document
           ? document.getOutline()
@@ -403,8 +412,9 @@ export function PdfTab({
         return () => current.delete(changed)
       },
       goTo: (point) => goTo(point),
-    })
-  }, [places, file.path, document, failure])
+    }
+    return places.show(file.path, pdf, tabId)
+  }, [places, file.path, document, failure, tabId])
 
   function onScroll() {
     const element = scroller.current

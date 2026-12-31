@@ -3,6 +3,7 @@ import type { ComponentProps, ReactNode } from "react"
 import { type AppZoom, AppZoomContext } from "./app-zoom.tsx"
 import { FileMenuContext } from "./file-menu.tsx"
 import { NoteIconsProvider } from "./note-icons.tsx"
+import { type OpenPages, OpenPagesContext } from "./open-pages.ts"
 import { type OpenTexts, OpenTextsContext } from "./open-texts.ts"
 import { type PdfPlaces, PdfPlacesContext } from "./pdf-places.ts"
 import { OwnWordsProvider } from "./own-words.tsx"
@@ -29,6 +30,7 @@ export function AppContexts({
   spelling,
   writing,
   openTexts,
+  openPages,
   children,
   ...content
 }: {
@@ -44,6 +46,7 @@ export function AppContexts({
   spelling: ComponentProps<typeof SpellingContext>["value"]
   writing: ComponentProps<typeof WritingContext>["value"]
   openTexts: OpenTexts
+  openPages: OpenPages
   children: ReactNode
 } & ComponentProps<typeof NoteIconsProvider>) {
   return (
@@ -62,9 +65,11 @@ export function AppContexts({
                             <OwnWordsProvider {...content}>
                               <WritingContext value={writing}>
                                 <OpenTextsContext value={openTexts}>
-                                  <TabActionsContext value={tabActions}>
-                                    {children}
-                                  </TabActionsContext>
+                                  <OpenPagesContext value={openPages}>
+                                    <TabActionsContext value={tabActions}>
+                                      {children}
+                                    </TabActionsContext>
+                                  </OpenPagesContext>
                                 </OpenTextsContext>
                               </WritingContext>
                             </OwnWordsProvider>
