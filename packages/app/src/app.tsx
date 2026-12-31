@@ -191,6 +191,7 @@ import { useLinkPicker } from "./use-link-picker.ts"
 import { useOpenPath } from "./use-open-path.ts"
 import { usePhoneLayout } from "./use-phone-layout.ts"
 import { useTabDrag } from "./use-tab-drag.ts"
+import { useTabSplits } from "./use-tab-splits.ts"
 import { openDropped, useTreeDrop } from "./use-tree-drop.ts"
 import {
   TITLE_BAR_HEIGHT,
@@ -200,6 +201,7 @@ import {
   WindowControls,
 } from "./window-frame.tsx"
 import { ZoneView } from "./zone-view.tsx"
+import { OpenTexts } from "./open-texts.ts"
 import { OpenViews } from "./open-views.ts"
 import { CarriedViews } from "./windows/carried-views.ts"
 import { type AppWindows, MAIN } from "./windows/messages.ts"
@@ -314,7 +316,7 @@ const LAYOUT_SAVE_DELAY_MS = 300
 const MANY_CHANGES = 50
 
 /** The built-in plugins whose pages hold links that Rocky opens. */
-const PAGES_WITH_LINKS = new Set(["excalidraw", "spreadsheet"])
+const BUILT_IN_PAGES = new Set(["excalidraw", "spreadsheet"])
 
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
 export function App({
@@ -1398,6 +1400,7 @@ export function App({
     settleSaves,
   } = saves
   const sheetPlaces = useSheetPlaces(openFrames, registerFrame)
+  const [openTexts] = useState(() => new OpenTexts())
   const pdfPlaces = usePdfPlaces(layoutState)
   const { whileMoving: whileMovingHere } = useVaultMoves({
     client,
@@ -1847,6 +1850,21 @@ export function App({
     visit: restoreRun,
     setNotice,
   })
+  const tabSplits = useTabSplits({
+    layout: layoutState,
+    layoutRef,
+    tools: shownTools,
+    narrow,
+    moving,
+    saves,
+    views: carriedViews,
+    sharesFile: ({ content }) =>
+      content.type !== "plugin-file" ||
+      pluginFileView(content, documentView) !== FRAME_VIEW ||
+      BUILT_IN_PAGES.has(content.pluginId),
+    focusAfter,
+    setNotice,
+  })
   const fileMenu = fileMenuActions({
     opensInTab: opensHere,
     openPath,
@@ -2250,7 +2268,7 @@ export function App({
             onEdit={onEdit}
             // A file on its own has no vault to look for notes in.
             onOpenLink={
-              PAGES_WITH_LINKS.has(pluginId)
+              BUILT_IN_PAGES.has(pluginId)
                 ? (link) =>
                     openDrawingLink(link, {
                       follow: () => {},
@@ -2320,7 +2338,7 @@ export function App({
         styleKey={snippetStyleKey}
         onEdit={onEdit}
         onOpenLink={
-          PAGES_WITH_LINKS.has(pluginId)
+          BUILT_IN_PAGES.has(pluginId)
             ? (link) =>
                 openDrawingLink(link, {
                   follow: (target, place, newTab) =>
@@ -2612,6 +2630,8 @@ export function App({
       }
       fileMenu={fileMenu}
       tabMoves={tabMoves.moves}
+      tabActions={{ splits: tabSplits }}
+      openTexts={openTexts}
       frameShortcuts={commands.frameShortcuts}
       keybindings={registry.keybindings}
       pdfPlaces={pdfPlaces}

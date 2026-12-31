@@ -744,8 +744,9 @@ describe("a file opened again right after typing", () => {
     )
     act(() =>
       source.dispatch({
-        changes: { from: 9, to: 14, insert: "LAST" },
-        selection: { anchor: 6 },
+        // The note's edit shows here already.
+        changes: { from: 11, to: 16, insert: "LAST" },
+        selection: { anchor: 8 },
         userEvent: "input.type",
       }),
     )
@@ -821,8 +822,8 @@ describe("a file opened again right after typing", () => {
     )
     await screen.findByText("Saving…")
     act(() => typeAtEnd(source, "source"))
-    // Both saves are now on their way, the source's without the note's edit.
-    await waitFor(() => expect(screen.getAllByText("Saving…")).toHaveLength(2))
+    // Both saves are now on their way, and the source tells of the edits of both.
+    await screen.findByText("Saving…")
     vault.before.writeNote = undefined
     await act(async () => land())
     const both = "NOTE one\ntext\nthree\nsource"

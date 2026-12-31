@@ -102,8 +102,7 @@ export type NoteEditorProps = {
     Pick<
       Autosave,
       | "flush"
-      | "fileText"
-      | "opened"
+      | "discard"
       | "upcoming"
       | "fieldTyped"
       | "refused"

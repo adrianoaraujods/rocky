@@ -215,14 +215,14 @@ function tabNames(container: HTMLElement): string[] {
     .map((tab) => tab.textContent)
 }
 
-/** Moves a tab one place with the items of its context menu. */
-async function moveFromMenu(
+/** Moves a tab one place with its keys. */
+async function moveWithKeys(
   user: ReturnType<typeof userEvent.setup>,
   name: string,
-  to: "left" | "right",
+  to: "Left" | "Right",
 ) {
-  fireEvent.contextMenu(screen.getByRole("tab", { name }))
-  await user.click(await screen.findByRole("menuitem", { name: `Move ${to}` }))
+  act(() => screen.getByRole("tab", { name }).focus())
+  await user.keyboard(`{Control>}{Shift>}{Arrow${to}}{/Shift}{/Control}`)
 }
 
 describe("tabs in the main zone", () => {
@@ -320,7 +320,7 @@ describe("tabs in the main zone", () => {
     expect(tabNames(panels()[0])).toEqual(["Ideas"])
   })
 
-  it("tabs reorder within their panel from their menu", async () => {
+  it("tabs reorder within their panel with the keyboard", async () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
@@ -330,13 +330,13 @@ describe("tabs in the main zone", () => {
     await openInNewTab(user, screen.getByRole("button", { name: "Work" }))
     expect(tabNames(panels()[0])).toEqual(["Ideas", "Plan", "Work"])
 
-    await moveFromMenu(user, "Ideas", "right")
+    await moveWithKeys(user, "Ideas", "Right")
     expect(tabNames(panels()[0])).toEqual(["Plan", "Ideas", "Work"])
 
-    await moveFromMenu(user, "Ideas", "right")
+    await moveWithKeys(user, "Ideas", "Right")
     expect(tabNames(panels()[0])).toEqual(["Plan", "Work", "Ideas"])
 
-    await moveFromMenu(user, "Ideas", "left")
+    await moveWithKeys(user, "Ideas", "Left")
     expect(tabNames(panels()[0])).toEqual(["Plan", "Ideas", "Work"])
   })
 

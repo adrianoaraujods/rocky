@@ -1,6 +1,7 @@
 import { FileChangedError } from "@rocky/client"
 import {
   type RefObject,
+  use,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -9,6 +10,7 @@ import {
 } from "react"
 
 import { unanswered } from "./missed-changes.ts"
+import { type OpenText, OpenTextsContext, type TextSave } from "./open-texts.ts"
 import { type ChangeOf, mergedText } from "./text-merge.ts"
 
 /** How long typing pauses before an edit is saved. */
@@ -94,15 +96,27 @@ export type OpenEditor = {
 }
 
 /** How an editor shows what became of its file. */
-type Taking = {
+export type Taking = {
   takeRewrite: OpenEditor["takeRewrite"]
   /** The file holds `text`, and the editor has no edits of its own. */
   takeFile: (text: string) => void
+  /** Whether the editor is there. */
+  open: () => boolean
+  /**
+   * Shows `text`, typed in another editor of the file, which the undo of this
+   * one leaves alone. False when there is no editor yet.
+   */
+  mirror: (text: string) => boolean
 }
+
+/** The most saves remembered that got no answer. */
+const MOST_SAVES = 50
 
 export type AutosaveOptions = {
   /** The file; another one gets nothing of what is pending for this one. */
   path: string
+  /** The file is not one of the vault. */
+  outside?: boolean
   /**
    * Saves `text`, made on `base`. Rejects with `FileChangedError` when the
    * file holds something else by now: the text is then merged into that.
@@ -125,7 +139,23 @@ export type AutosaveOptions = {
 
 export type Autosave = SaveState &
   Omit<OpenEditor, "name" | "takeRewrite"> & {
+    /** The user changed the text to `text`. */
     edit: (text: string) => void
+    /** Whether the text shown is not the file's, whichever editor is to save it. */
+    differs: () => boolean
+    /**
+     * Whether the file holding `text` is no news to the text shown, which was
+     * made on it: a save of this editor, or of another one of the file, put it
+     * there.
+     */
+    foreseen: (text: string) => boolean
+    /**
+     * The editor has just opened: it goes on from the edits that another one of
+     * the file has yet to save.
+     */
+    joined: () => void
+    /** Drops the edits, in every editor that shows them. Gives the file's text. */
+    discard: () => string | undefined
     /** The file holds `text` now: pending edits, made on another, are dropped. */
     opened: (text: string) => void
     /**
@@ -181,6 +211,7 @@ async function saveMerged(
  */
 export function useAutosave({
   path,
+  outside: outsideVault = false,
   write,
   onEdit,
   onSaved,
@@ -207,6 +238,11 @@ export function useAutosave({
   const field = useRef<() => void>(undefined)
   const [refused, setRefused] = useState<string>()
   const taking = useRef<Taking>(undefined)
+  // The text shown, while the edits in it are another editor's to save.
+  const borrowed = useRef<string>(undefined)
+  const madeOn = useRef<TextSave[]>([])
+  const texts = use(OpenTextsContext)
+  const shared = useRef<OpenText>(undefined)
   const rebase = useRef<Autosave["rebased"]>(nothing)
   const saves = useRef(0)
   const pathNow = useRef(path)
@@ -233,6 +269,49 @@ export function useAutosave({
     [],
   )
 
+  const textNow = useCallback(
+    () =>
+      pending.current ??
+      borrowed.current ??
+      (writes.current > 0 ? lastWritten.current : file.current),
+    [],
+  )
+  const differs = useCallback(
+    () =>
+      pending.current !== undefined ||
+      borrowed.current !== undefined ||
+      writes.current > 0,
+    [],
+  )
+
+  /** The file holds `text`, which a save put there: those before it are over. */
+  const reached = useCallback((text: string): boolean => {
+    const at = madeOn.current.findIndex((made) => made.text === text)
+    if (at === -1) return false
+    madeOn.current = madeOn.current.slice(at + 1)
+    return true
+  }, [])
+
+  const foreseen = useCallback(
+    (text: string) => {
+      const known = differs()
+      if (!reached(text) || !known) return false
+      file.current = text
+      if (borrowed.current === text) borrowed.current = undefined
+      // Nothing else is left to save.
+      if (pending.current === text && writes.current === 0) {
+        revision.current += 1
+        clearTimeout(timer.current)
+        pending.current = undefined
+        failure.current = undefined
+        setState({ status: "idle" })
+        settle(true)
+      }
+      return true
+    },
+    [differs, reached, settle],
+  )
+
   /**
    * Saves what is pending. True when the file had changed, so that the edits,
    * made on the change as well now, are still to be saved.
@@ -250,6 +329,9 @@ export function useAutosave({
     writes.current += 1
     saves.current += 1
     lastWritten.current = text
+    const making: TextSave = { text }
+    shared.current?.takeSaves([making])
+    if (shared.current) texts?.saving(shared.current, making)
     setState({ status: "saving" })
     const { write: put } = live.current
     let changed: string | undefined
@@ -265,12 +347,17 @@ export function useAutosave({
       file.current = text
       failure.current = undefined
       maybeWritten.current.clear()
+      reached(text)
+      if (borrowed.current === text) borrowed.current = undefined
       setState({
         status: pending.current === undefined ? "saved" : "unsaved",
       })
       // One written without a change made meanwhile is only a step: the save
       // with both comes next.
-      if (rebases.current === savingRebases) live.current.onSaved?.(to, text)
+      if (rebases.current === savingRebases) {
+        if (shared.current) texts?.saved(shared.current, text)
+        live.current.onSaved?.(to, text)
+      }
     } catch (cause) {
       if (cause instanceof FileChangedError) changed = cause.text
       // The editor has another file by now, and this is no text of that one.
@@ -280,7 +367,9 @@ export function useAutosave({
         return false
       }
       if (revision.current === savingRevision) pending.current = text
-      if (changed === undefined) {
+      // Another editor has these edits by now, and tells of its own saves.
+      if (borrowed.current !== undefined) setState({ status: "idle" })
+      else if (changed === undefined) {
         failure.current = String(cause)
         if (unanswered(cause)) maybeWritten.current.add(text)
         setState({ status: "failed", error: String(cause) })
@@ -291,11 +380,14 @@ export function useAutosave({
     }
     // A later save, on its way already, finds the change as well.
     if (changed === undefined || writes.current > 0) return false
-    const { current: editor } = taking
-    if (editor) editor.takeRewrite(changed, "edits")
-    else rebase.current(changed, "edits")
+    if (!foreseen(changed)) {
+      const { current: editor } = taking
+      if (editor) editor.takeRewrite(changed, "edits")
+      else rebase.current(changed, "edits")
+      if (shared.current) texts?.changed(shared.current, changed)
+    }
     return held.current === undefined
-  }, [path, place, settle])
+  }, [path, place, settle, texts, foreseen, reached])
 
   const save = useCallback(async () => {
     while (await saveOnce());
@@ -313,15 +405,25 @@ export function useAutosave({
     timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS)
   }, [flush])
 
-  const edit = useCallback(
+  /** Has `text` to save. */
+  const keepEdits = useCallback(
     (text: string) => {
       revision.current += 1
       pending.current = text
+      borrowed.current = undefined
       setState({ status: "unsaved" })
       schedule()
       live.current.onEdit?.()
     },
     [schedule],
+  )
+  const edit = useCallback(
+    (text: string) => {
+      const before = textNow()
+      keepEdits(text)
+      if (shared.current) texts?.edited(shared.current, before, text)
+    },
+    [keepEdits, textNow, texts],
   )
 
   const refuse = useCallback((reason: string | undefined) => {
@@ -368,6 +470,8 @@ export function useAutosave({
       revision.current += 1
       clearTimeout(timer.current)
       pending.current = undefined
+      borrowed.current = undefined
+      madeOn.current = []
       failure.current = undefined
       file.current = text
       setState({ status: "idle" })
@@ -375,6 +479,23 @@ export function useAutosave({
     },
     [settle],
   )
+
+  const joined = useCallback(() => {
+    if (!shared.current || differs()) return
+    const edits = texts?.editsFor(shared.current)
+    if (!edits || !taking.current?.mirror(edits.text)) return
+    file.current = edits.file
+    borrowed.current = edits.text
+  }, [differs, texts])
+
+  const discard = useCallback(() => {
+    const { current: text } = file
+    if (text === undefined) return undefined
+    const before = textNow()
+    opened(text)
+    if (shared.current) texts?.dropped(shared.current, before, text)
+    return text
+  }, [opened, textNow, texts])
 
   const rebased = useCallback(
     (text: string, of: ChangeOf, edited?: string) => {
@@ -385,9 +506,14 @@ export function useAutosave({
       const ours =
         pending.current ??
         (writes.current > 0 ? lastWritten.current : undefined)
-      if (ours !== undefined) edit(edited ?? mergedText(before, ours, text, of))
+      // The editor that has them to save makes the same change to them.
+      if (borrowed.current !== undefined)
+        borrowed.current =
+          edited ?? mergedText(before, borrowed.current, text, of)
+      else if (ours !== undefined)
+        keepEdits(edited ?? mergedText(before, ours, text, of))
     },
-    [edit],
+    [keepEdits],
   )
 
   useLayoutEffect(() => {
@@ -439,19 +565,21 @@ export function useAutosave({
           before[1] !== rebases.current
         )
           continue
-        if (file.current === text) return text
+        if (file.current === text || foreseen(text)) return text
         const { current: editor } = taking
-        const edited = pending.current !== undefined
+        const edited = differs()
         if (edited && editor) editor.takeRewrite(text, "edits")
         else if (edited) rebased(text, "edits")
         else {
           opened(text)
           editor?.takeFile(text)
         }
+        // At once, so that what is typed next in either is typed in both.
+        if (shared.current) texts?.changed(shared.current, text)
         return text
       }
     },
-    [opened, place, rebased],
+    [differs, foreseen, opened, place, rebased, texts],
   )
   const shownBy = useCallback((editor: Taking | undefined) => {
     taking.current = editor
@@ -495,12 +623,73 @@ export function useAutosave({
     [outside],
   )
 
-  const textNow = useCallback(
-    () =>
-      pending.current ??
-      (writes.current > 0 ? lastWritten.current : file.current),
-    [],
-  )
+  useLayoutEffect(() => {
+    if (!texts) return
+    const text: OpenText = {
+      file: () => (outsideVault ? `outside:${place()}` : place()),
+      text: textNow,
+      edits() {
+        if (borrowed.current !== undefined || !taking.current?.open())
+          return undefined
+        const edited = differs() ? textNow() : undefined
+        return edited === undefined || file.current === undefined
+          ? undefined
+          : { text: edited, file: file.current }
+      },
+      borrow(next) {
+        if (!taking.current?.mirror(next)) return false
+        revision.current += 1
+        clearTimeout(timer.current)
+        pending.current = undefined
+        failure.current = undefined
+        borrowed.current = next
+        setState({ status: "idle" })
+        settle(true)
+        return true
+      },
+      saves: () => madeOn.current,
+      takeSaves(theirs) {
+        const known = new Set(madeOn.current)
+        madeOn.current = [
+          ...madeOn.current,
+          ...theirs.filter((one) => !known.has(one)),
+        ].slice(-MOST_SAVES)
+      },
+      saved(next) {
+        if (file.current === next || foreseen(next)) return
+        const { current: editor } = taking
+        // What it borrowed is in the other's text, or its next one.
+        if (borrowed.current !== undefined && editor) {
+          opened(next)
+          editor.mirror(next)
+        } else editor?.takeRewrite(next, "edits")
+      },
+      changed(next) {
+        const { current: editor } = taking
+        // One about to open does so with what the file has by then.
+        if (!editor?.open() || file.current === next) return
+        if (!foreseen(next)) editor.takeRewrite(next, "edits")
+      },
+      dropped(next) {
+        opened(next)
+        taking.current?.mirror(next)
+      },
+      takeOver: keepEdits,
+    }
+    shared.current = text
+    return texts.add(text)
+  }, [
+    texts,
+    outsideVault,
+    place,
+    textNow,
+    differs,
+    foreseen,
+    opened,
+    settle,
+    keepEdits,
+  ])
+
   const unsaved = useCallback(
     () => pending.current !== undefined || writes.current > 0 || outside(),
     [outside],
@@ -515,19 +704,31 @@ export function useAutosave({
       const text =
         pending.current ??
         // Under way: when it fails, nothing else has the text.
-        (writes.current > 0 ? lastWritten.current : undefined)
+        (writes.current > 0 && borrowed.current === undefined
+          ? lastWritten.current
+          : undefined)
       if (text === undefined) return
       clearTimeout(timer.current)
       const saved = held.current ? held.current.done.then(flush) : flush()
-      live.current.onLeave?.(place(), text, saved.then(saveError))
+      const { current: left } = shared
+      const outcome = saved.then(() => {
+        const error = saveError()
+        if (error !== undefined && left) texts?.left(left, text)
+        return error
+      })
+      live.current.onLeave?.(place(), text, outcome)
     },
-    [flush, place, refuse, saveError, settle],
+    [flush, place, refuse, saveError, settle, texts],
   )
 
   return {
     ...state,
     path: place,
     edit,
+    differs,
+    foreseen,
+    joined,
+    discard,
     flush,
     opened,
     rebased,
@@ -558,9 +759,9 @@ export function useOpenEditor(
   saveRef: RefObject<OpenEditor | undefined> | undefined,
   name: string,
   save: Autosave,
-  takeRewrite: OpenEditor["takeRewrite"],
-  takeFile: Taking["takeFile"] = nothing,
+  taking: Taking,
 ) {
+  const { takeRewrite } = taking
   const {
     path,
     flush,
@@ -578,9 +779,9 @@ export function useOpenEditor(
     shownBy,
   } = save
   useEffect(() => {
-    shownBy({ takeRewrite, takeFile })
+    shownBy(taking)
     return () => shownBy(undefined)
-  }, [shownBy, takeRewrite, takeFile])
+  }, [shownBy, taking])
   useEffect(() => {
     if (!saveRef) return
     const editor: OpenEditor = {

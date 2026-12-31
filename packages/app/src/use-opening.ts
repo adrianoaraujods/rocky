@@ -234,8 +234,12 @@ export function useOpening({
             : newTab === "beside"
               ? { type: "showBeside", tabId }
               : { type: "activateTab", panelId: panel?.id ?? "", tabId }
-        const open = panel && { tabId }
-        return { type: "openNote", note: note(), ...open, ...inTab(newTab) }
+        return {
+          type: "openNote",
+          note: note(),
+          tabId: panel && tabId,
+          ...inTab(newTab),
+        }
       }
       const done = await layoutDispatch(action, () => {
         if (!dropped) shown(tabIdOf(opening.path))
@@ -408,10 +412,10 @@ export function useOpening({
         shown: own?.shown,
         // Not when another file has taken the tab's place meanwhile, or shows
         // since it was asked for.
-        wanted: (path) =>
+        wanted: (at) =>
           (own?.wanted() ?? true) &&
           layoutPanels(layoutRef.current).some(({ tabs }) =>
-            tabs.some(({ id }) => id === copy + path),
+            tabs.some(({ id }) => id === copy + at),
           ),
       },
     )

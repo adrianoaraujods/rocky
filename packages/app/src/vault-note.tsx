@@ -15,14 +15,14 @@ import { NoteEditor } from "./note-editor.tsx"
 import { isDrawingPath } from "./paths.ts"
 import { usePropertyLinks } from "./property-links.ts"
 import type { Theme } from "./theme.ts"
-import { mergeFileText, takeFileText } from "./text-change.ts"
-import type { ChangeOf } from "./text-merge.ts"
+import { takeFileText } from "./text-change.ts"
 import {
   type AutosaveOptions,
   type OpenEditor,
   useAutosave,
   useOpenEditor,
 } from "./use-autosave.ts"
+import { useTaking } from "./use-taking.ts"
 import type { PickerRequest } from "./use-link-picker.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 import type { VaultWrites } from "./vault-writes.ts"
@@ -154,21 +154,15 @@ export function VaultNote({
     onSaved,
     onLeave,
   })
-  const {
-    opened,
-    rebased,
-    resume,
-    landed,
-    fileText,
-    unsaved: unsavedNow,
-  } = save
+  const { opened, resume, landed, fileText, differs, joined } = save
   const view = useRef<EditorView | null>(null)
   const reportView = useCallback(
     (next: EditorView | null, path: string) => {
       view.current = next
+      if (next) joined()
       onView?.(next, path)
     },
-    [onView],
+    [onView, joined],
   )
 
   // Without an editor yet, it opens with the text the note then has.
@@ -176,17 +170,8 @@ export function VaultNote({
   useEffect(() => {
     text.current = note.text
   }, [note.text])
-  const takeRewrite = useCallback(
-    (next: string, of: ChangeOf) => {
-      landed(next)
-      const before = fileText()
-      if (before === next) return
-      if (view.current && before !== undefined)
-        rebased(next, of, mergeFileText(view.current, before, next, of))
-      else rebased(next, of)
-    },
-    [fileText, landed, rebased],
-  )
+  const taking = useTaking(view, save)
+  const { takeRewrite } = taking
   const taken = useRef<{ path: string; revision: number }>(undefined)
   useEffect(() => {
     const { current: last } = taken
@@ -195,20 +180,17 @@ export function VaultNote({
     // The text may be the one this editor read or saved itself.
     if (fileText() === text.current) return
     // Read as it was opened again: what was typed since is kept.
-    if (last?.path === note.path && unsavedNow())
+    if (last?.path === note.path && differs())
       return takeRewrite(text.current, "edits")
     opened(text.current)
     if (view.current) takeFileText(view.current, text.current)
-  }, [note.path, revision, fileText, opened, unsavedNow, takeRewrite])
+  }, [note.path, revision, fileText, opened, differs, takeRewrite])
   // An editor that is there has text of its own, perhaps with later edits.
   useEffect(() => {
     if (unsaved !== undefined && !view.current) resume(unsaved)
   }, [unsaved, resume])
   useEffect(() => landed(note.text), [note.text, landed])
-  const takeFile = useCallback((next: string) => {
-    if (view.current) takeFileText(view.current, next)
-  }, [])
-  useOpenEditor(saveRef, note.name, save, takeRewrite, takeFile)
+  useOpenEditor(saveRef, note.name, save, taking)
 
   return (
     <NoteEditor

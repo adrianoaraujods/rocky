@@ -3,11 +3,13 @@ import type { ComponentProps, ReactNode } from "react"
 import { type AppZoom, AppZoomContext } from "./app-zoom.tsx"
 import { FileMenuContext } from "./file-menu.tsx"
 import { NoteIconsProvider } from "./note-icons.tsx"
+import { type OpenTexts, OpenTextsContext } from "./open-texts.ts"
 import { type PdfPlaces, PdfPlacesContext } from "./pdf-places.ts"
 import { OwnWordsProvider } from "./own-words.tsx"
 import { PropertyUsesProvider } from "./property-suggestions.tsx"
 import { PropertyTypesProvider } from "./property-types.tsx"
 import { SpellingContext } from "./spelling.tsx"
+import { type TabActions, TabActionsContext } from "./tab-menu.tsx"
 import { NoteHistoryContext, ShowInTreeContext } from "./tab-toolbar.tsx"
 import { FrameShortcuts, Keybindings } from "./use-shortcuts.ts"
 import { TabMovesContext } from "./windows/use-tab-moves.tsx"
@@ -20,11 +22,13 @@ export function AppContexts({
   showInTree,
   fileMenu,
   tabMoves,
+  tabActions,
   frameShortcuts,
   keybindings,
   pdfPlaces,
   spelling,
   writing,
+  openTexts,
   children,
   ...content
 }: {
@@ -32,12 +36,14 @@ export function AppContexts({
   history: ComponentProps<typeof NoteHistoryContext>["value"]
   showInTree: ComponentProps<typeof ShowInTreeContext>["value"]
   fileMenu: ComponentProps<typeof FileMenuContext>["value"]
+  tabActions: TabActions
   tabMoves: ComponentProps<typeof TabMovesContext>["value"]
   frameShortcuts: readonly string[]
   keybindings: ComponentProps<typeof Keybindings>["value"]
   pdfPlaces: PdfPlaces
   spelling: ComponentProps<typeof SpellingContext>["value"]
   writing: ComponentProps<typeof WritingContext>["value"]
+  openTexts: OpenTexts
   children: ReactNode
 } & ComponentProps<typeof NoteIconsProvider>) {
   return (
@@ -55,7 +61,11 @@ export function AppContexts({
                           <SpellingContext value={spelling}>
                             <OwnWordsProvider {...content}>
                               <WritingContext value={writing}>
-                                {children}
+                                <OpenTextsContext value={openTexts}>
+                                  <TabActionsContext value={tabActions}>
+                                    {children}
+                                  </TabActionsContext>
+                                </OpenTextsContext>
                               </WritingContext>
                             </OwnWordsProvider>
                           </SpellingContext>

@@ -635,12 +635,12 @@ export function openTabOf(state: LayoutState, id: string): Tab | undefined {
   const exact = id === firstTabId(id) ? undefined : tabHolder(state, id)?.tab
   if (exact) return exact
   const panels = layoutPanels(state)
-  const focused = panels.filter((panel) => panel.id === state.focusedPanelId)
+  const inFocus = panels.filter((panel) => panel.id === state.focusedPanelId)
   const has = (tab: Tab | undefined) =>
     tab !== undefined && firstTabId(tab.id) === firstTabId(id)
   return (
-    focused.map(showingIn).find(has) ??
-    focused.flatMap(({ tabs }) => tabs).find(has) ??
+    inFocus.map(showingIn).find(has) ??
+    inFocus.flatMap(({ tabs }) => tabs).find(has) ??
     panels.map(showingIn).find(has) ??
     panels.flatMap(({ tabs }) => tabs).find(has)
   )

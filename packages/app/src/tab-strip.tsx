@@ -1,5 +1,8 @@
 import { Button } from "@rocky/ui/components/button"
-import { ContextMenu, ContextMenuItem } from "@rocky/ui/components/context-menu"
+import {
+  ContextMenu,
+  ContextMenuSections,
+} from "@rocky/ui/components/context-menu"
 import { Tooltip, TooltipProvider } from "@rocky/ui/components/tooltip"
 import { cn } from "@rocky/ui/lib/utils"
 import { PlusIcon, XIcon } from "lucide-react"
@@ -16,7 +19,6 @@ import {
   useState,
 } from "react"
 
-import { ExportPdfItem } from "./file-menu.tsx"
 import {
   type LayoutAction,
   type LayoutState,
@@ -31,8 +33,8 @@ import {
 import { StripArrow } from "./strip-arrow.tsx"
 import { TabIcon } from "./tab-icon.tsx"
 import { tabHint } from "./tab-label.ts"
+import { useTabSections } from "./tab-menu.tsx"
 import { windowDrag } from "./window-frame.tsx"
-import { MoveToWindowItems } from "./windows/use-tab-moves.tsx"
 
 export type TabStripProps = {
   panel: Panel
@@ -126,7 +128,7 @@ export const activeTabElementId = (panelId: string) => `panel-tab-${panelId}`
  * One tab is in the tab order. The arrow keys move among the rest without
  * showing them, Enter shows one, Delete closes it and Ctrl+Shift with an
  * arrow moves it. Right-clicking a tab, Shift+F10, or a finger that holds one
- * without dragging it, lists those actions. A temporary tab is in italics, and a
+ * without dragging it, opens its menu. A temporary tab is in italics, and a
  * double click keeps it.
  */
 export function TabStrip({
@@ -342,7 +344,14 @@ export function TabStrip({
   }
 
   const menuTab = tabs.find((tab) => tab.id === menu?.tabId)
-  const menuIndex = menuTab ? tabs.indexOf(menuTab) : -1
+
+  const menuSections = useTabSections(menuTab, {
+    onKeep: menuTab?.temporary && (() => keep(menuTab)),
+    onClose:
+      menuTab && isClosable(menuTab, mainPanels)
+        ? () => close(menuTab)
+        : undefined,
+  })
 
   return (
     <header
@@ -627,7 +636,7 @@ export function TabStrip({
         </Button>
       )}
       <ContextMenu
-        open={menuTab !== undefined}
+        open={menuSections.some((items) => items.length > 0)}
         onOpenChange={(open) => !open && setMenu(undefined)}
         label={menuTab ? `${tabTitle(menuTab, tools)} tab` : ""}
         anchor={menu?.anchor}
@@ -636,36 +645,7 @@ export function TabStrip({
           (menuFor.current && buttonOf(menuFor.current)) || false
         }
       >
-        {menuTab && (
-          <>
-            {menuTab.temporary && (
-              <ContextMenuItem onClick={() => keep(menuTab)}>
-                Keep open
-              </ContextMenuItem>
-            )}
-            <ContextMenuItem
-              disabled={menuIndex === 0}
-              shortcut={vertical ? "Ctrl+Shift+↑" : "Ctrl+Shift+←"}
-              onClick={() => move(menuTab.id, -1)}
-            >
-              {vertical ? "Move up" : "Move left"}
-            </ContextMenuItem>
-            <ContextMenuItem
-              disabled={menuIndex === tabs.length - 1}
-              shortcut={vertical ? "Ctrl+Shift+↓" : "Ctrl+Shift+→"}
-              onClick={() => move(menuTab.id, 1)}
-            >
-              {vertical ? "Move down" : "Move right"}
-            </ContextMenuItem>
-            <MoveToWindowItems tab={menuTab} />
-            <ExportPdfItem tab={menuTab} />
-            {isClosable(menuTab, mainPanels) && (
-              <ContextMenuItem shortcut="Delete" onClick={() => close(menuTab)}>
-                Close
-              </ContextMenuItem>
-            )}
-          </>
-        )}
+        <ContextMenuSections sections={menuSections} />
       </ContextMenu>
     </header>
   )

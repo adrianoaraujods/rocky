@@ -50,8 +50,8 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
-import { discardEdits, mergeFileText, takeFileText } from "./text-change.ts"
-import type { ChangeOf } from "./text-merge.ts"
+import { discardEdits } from "./text-change.ts"
+import { useTaking } from "./use-taking.ts"
 import {
   type Autosave,
   type OpenEditor,
@@ -208,8 +208,14 @@ export function CodeTab({
     documentExtensionsRef.current = documentExtensions
   }, [read, onText, extra, documentExtensions])
 
-  const save = useAutosave({ path: file.path, write, onEdit, onSaved })
-  const { edit, flush, opened: fileOpened, rebased, fileText: savedText } = save
+  const save = useAutosave({
+    path: file.path,
+    outside: file.outside,
+    write,
+    onEdit,
+    onSaved,
+  })
+  const { edit, flush, opened: fileOpened, joined } = save
   const { upcoming, fieldTyped, reread } = save
   useEffect(() => {
     if (headerSaveRef) headerSaveRef.current = { upcoming, fieldTyped }
@@ -219,26 +225,9 @@ export function CodeTab({
     editRef.current = edit
   }, [edit])
 
-  const takeRewrite = useCallback(
-    (text: string, of: ChangeOf) => {
-      const editor = view.current
-      const before = savedText()
-      if (before === text) return
-      if (editor && before !== undefined)
-        return rebased(text, of, mergeFileText(editor, before, text, of))
-      // A file still being read is read again.
-      rebased(text, of)
-      setAttempt((count) => count + 1)
-    },
-    [view, savedText, rebased],
-  )
-  const takeFile = useCallback(
-    (text: string) => {
-      if (view.current) takeFileText(view.current, text)
-    },
-    [view],
-  )
-  useOpenEditor(saveRef, file.name, save, takeRewrite, takeFile)
+  const readAgain = useCallback(() => setAttempt((count) => count + 1), [])
+  const taking = useTaking(view, save, readAgain)
+  useOpenEditor(saveRef, file.name, save, taking)
 
   const loadedRevision = useRef(revision)
 
@@ -316,7 +305,8 @@ export function CodeTab({
             scrollerRef?.current ?? created.scrollDOM,
             carried.anchor,
           )
-        onTextRef.current?.(doc)
+        joined()
+        onTextRef.current?.(created.state.doc.toString())
         const description = LanguageDescription.matchFilename(
           codeLanguages,
           file.name,
@@ -350,7 +340,16 @@ export function CodeTab({
       created?.destroy()
       view.current = null
     }
-  }, [file.path, file.name, view, prose, attempt, fileOpened, scrollerRef])
+  }, [
+    file.path,
+    file.name,
+    view,
+    prose,
+    attempt,
+    fileOpened,
+    joined,
+    scrollerRef,
+  ])
 
   // A change from outside: take the new text in place, with the edits not
   // saved yet kept.

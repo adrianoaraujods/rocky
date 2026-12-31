@@ -221,19 +221,32 @@ export function useTabSaves({
   }
 
   /**
-   * Saves all that the tab `tabId` has, before it goes to another window. Fails
-   * when an edit is still only here.
+   * The tabs on screen that show the file of the tab `tabId`, that one included:
+   * what is typed in one of them may be another's to save.
+   */
+  function withSameFile(tabId: string): string[] {
+    const fileOf = (id: string) =>
+      shownTabs().get(id)?.editor?.path() ?? openFrames.current.get(id)?.path()
+    const file = fileOf(tabId)
+    return file === undefined
+      ? [tabId]
+      : [...shownTabs().keys()].filter((id) => fileOf(id) === file)
+  }
+
+  /**
+   * Saves all that the tab `tabId` has, before it goes to another window or is
+   * split. Fails when an edit is still only here.
    */
   async function settleTab(tabId: string) {
     while (moving.current) await moving.current.done
-    const editors = editorsOf([tabId])
+    const same = withSameFile(tabId)
+    const editors = editorsOf(same)
     for (const editor of editors) editor.enterField()
-    frameSaves.current.get(tabId)?.enterField?.()
+    for (const id of same) frameSaves.current.get(id)?.enterField?.()
     await Promise.all(editors.map(flushLeaving))
-    const stuck = [
-      ...stuckEditors([tabId]),
-      ...(await flushFrames([tabId])),
-    ].map((tab) => keptText(tab))
+    const stuck = [...stuckEditors(same), ...(await flushFrames(same))].map(
+      (tab) => keptText(tab),
+    )
     const find = () =>
       layoutPanels(layoutRef.current)
         .flatMap((panel) => panel.tabs)
