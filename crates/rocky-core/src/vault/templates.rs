@@ -1,11 +1,20 @@
 //! Making files from templates, the files in the vault's templates folder.
 
 use super::*;
-use crate::template::{self, TemplateValues};
+use crate::template::{self, NoteInEditor, TemplateInsertion, TemplateValues};
+
+/// A file made by [`Vault::create_from_template`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MadeFile {
+    pub path: VaultPath,
+    /// Where a note's template has the cursor, in UTF-16 units of its text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<usize>,
+}
 
 impl<S: Storage> Vault<S> {
     /// Creates a file called `name` in `folder` from the file `template`, and
-    /// returns its path. It has the template's type, and what the template
+    /// returns its path and where the cursor goes. It has the template's type, and what the template
     /// holds, with each `{{ name }}` in it filled in from `values`: in the text
     /// and the properties of a note, the text of a drawing, the cells of a
     /// spreadsheet. A file of another type is copied as it is.
@@ -19,14 +28,8 @@ impl<S: Storage> Vault<S> {
         folder: &VaultPath,
         name: &str,
         values: &TemplateValues,
-    ) -> Result<VaultPath> {
-        match self.index.kind(template) {
-            Some(NodeKind::Note | NodeKind::File) => {}
-            Some(NodeKind::Folder) => {
-                return Err(Error::Storage(format!("\"{template}\" is a folder")));
-            }
-            None => return Err(Error::NotFound(template.clone())),
-        }
+    ) -> Result<MadeFile> {
+        self.check_template(template)?;
         let is_note = self.types.is_note(template);
         let extension = match self.types.extension(template) {
             Some(extension) if is_note => extension,
@@ -39,19 +42,47 @@ impl<S: Storage> Vault<S> {
         if !template::has_marks(template) {
             self.storage.copy(template, &path).await?;
             self.index_unread(&path).await;
-            return Ok(path);
+            return Ok(MadeFile { path, cursor: None });
         }
         let bytes = self.storage.read(template).await?;
         let bytes = bytes.ok_or_else(|| Error::NotFound(template.clone()))?;
-        let filled = template::fill(template, &bytes, &values.titled(name)).map_err(|problem| {
-            Error::InvalidTemplate {
-                template: template.clone(),
-                problem,
-            }
+        let filled = template::fill(template, &bytes, &values.titled(name));
+        let (filled, cursor) = filled.map_err(|problem| Error::InvalidTemplate {
+            template: template.clone(),
+            problem,
         })?;
         self.storage.write(&path, &filled).await?;
         self.index_file(&path, &filled);
-        Ok(path)
+        Ok(MadeFile { path, cursor })
+    }
+
+    /// What puts the note `template` in the one being edited: its text in place
+    /// of the selected text, and its properties merged with the note's. The
+    /// note's own values win, lists get the items they do not have, and other
+    /// keys go last. `{{ title }}` is the note's title.
+    ///
+    /// Changes nothing itself. Fails with [`Error::InvalidTemplate`] as
+    /// [`Vault::create_from_template`] does, and with
+    /// [`Error::InvalidProperties`] when the note's properties cannot take
+    /// those of the template.
+    pub async fn insert_template(
+        &self,
+        template: &VaultPath,
+        note: &NoteInEditor,
+        values: &TemplateValues,
+    ) -> Result<TemplateInsertion> {
+        self.check_template(template)?;
+        let bytes = self.storage.read(template).await?;
+        let bytes = bytes.ok_or_else(|| Error::NotFound(template.clone()))?;
+        template::insert(template, &bytes, note, values)
+    }
+
+    fn check_template(&self, template: &VaultPath) -> Result<()> {
+        match self.index.kind(template) {
+            Some(NodeKind::Note | NodeKind::File) => Ok(()),
+            Some(NodeKind::Folder) => Err(Error::Storage(format!("\"{template}\" is a folder"))),
+            None => Err(Error::NotFound(template.clone())),
+        }
     }
 }
 

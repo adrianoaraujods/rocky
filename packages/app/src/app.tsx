@@ -151,6 +151,7 @@ import {
   JUMP_AGAIN_MS,
   JUMP_WAIT_MS,
   type Jump,
+  putCursorAt,
   scrollToHeading,
   showMatch,
   typingElsewhere,
@@ -169,6 +170,7 @@ import { useVaultMoves } from "./use-vault-moves.ts"
 import { useVaultOpening } from "./use-vault-opening.tsx"
 import { type Opening, updateOpenings, type VaultMove } from "./vault-moves.ts"
 import { useCommands } from "./use-commands.tsx"
+import { useInsertTemplate } from "./insert-template.tsx"
 import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { useEmbedPlugins } from "./use-embed-plugins.ts"
@@ -880,6 +882,11 @@ export function App({
   const focusedMarkdown =
     focusedTab?.content.type === "plugin-file" &&
     focusedTab.content.documentType === "markdown"
+  const focusedText =
+    (focusedTab?.content.type === "note" && focusedTab.id !== SAMPLE_TAB_ID) ||
+    (focusedTab?.content.type === "plugin-file" &&
+      focusedTab.content.documentType === "markdown" &&
+      !focusedTab.content.file.outside)
   const openFilePath = useOpenPath(layoutState)
   // The note "Open note as source" would show raw: the focused panel's note,
   // not the built-in sample, which is no file in the vault.
@@ -1548,6 +1555,14 @@ export function App({
     return open({ path, name }, newTab, own)
   }
 
+  /** Has `jump` made in the note that is about to open. */
+  function waitForEditor(jump: Jump) {
+    pendingJump.current = jump
+    setTimeout(() => {
+      if (pendingJump.current === jump) pendingJump.current = undefined
+    }, JUMP_WAIT_MS)
+  }
+
   /** Opens the note at `path` and goes to a place in it, when given one. */
   async function openAt(
     path: string,
@@ -1669,6 +1684,22 @@ export function App({
     visit: restoreRun,
     setNotice,
   })
+  const templateInserter = useInsertTemplate({
+    client,
+    plugins,
+    settings,
+    saveFile: flushToCopy,
+    setNotice,
+  })
+  /** Asks for a template to put in the focused note. */
+  function insertTemplate() {
+    if (coveredNotes.current.has(focusedPath))
+      setNotice("A template can't be inserted in a drawing.")
+    else
+      withFocusedView((view) =>
+        templateInserter.insertTemplate(view, focusedPath),
+      )
+  }
   const exportPdf = useExportPdf({
     makePdf,
     selectedFiles,
@@ -1760,6 +1791,8 @@ export function App({
     go,
     chooseShortcutFolder,
     insertLink,
+    focusedText,
+    insertTemplate,
     withFocusedView,
     setNotice,
   })
@@ -1891,6 +1924,12 @@ export function App({
               createdNote.current = path
               setContentRevision((revision) => revision + 1)
             }}
+            onCursor={(path, offset) =>
+              waitForEditor({
+                path,
+                visit: (view) => putCursorAt(view, offset),
+              })
+            }
             onOpenInternetShortcut={openShortcut}
             onOpenPluginFile={(file, pluginId, documentType, newTab) =>
               void openPluginFile(file, pluginId, documentType, newTab)
@@ -2688,6 +2727,7 @@ export function App({
             />
           )}
           {commands.palette}
+          {templateInserter.templateDialog}
         </div>
         {narrow && (
           <TabSheet

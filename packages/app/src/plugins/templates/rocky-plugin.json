@@ -15,6 +15,11 @@
         "id": "new-from-template",
         "title": "New from template…",
         "keywords": ["create"]
+      },
+      {
+        "id": "insert-template",
+        "title": "Insert template…",
+        "keywords": ["snippet"]
       }
     ],
     "keybindings": [],

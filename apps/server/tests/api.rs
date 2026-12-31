@@ -599,10 +599,35 @@ async fn a_file_is_made_from_a_template() {
 
     assert_eq!(bad.json()["code"], "InvalidTemplate");
     assert!(bad.json()["message"].as_str().unwrap().contains("line 2"));
-    assert_eq!(made.json(), "Templates/Mon.typ");
+    assert_eq!(made.json(), json!({ "path": "Templates/Mon.typ" }));
     assert_eq!(
         std::fs::read_to_string(server.vault.path().join("Templates/Mon.typ")).unwrap(),
         "= Mon, 2026-03-07T14:05:09"
+    );
+}
+
+#[tokio::test]
+async fn a_template_is_put_in_a_note_that_is_being_edited() {
+    let mut server = Server::signed_in(&[(
+        "Templates/Day.md",
+        "---\na: 1\n---\n{{ title }}{{ cursor }}!",
+    )])
+    .await;
+    let note = json!({ "name": "Mon", "text": "é b", "from": 2, "to": 3 });
+    let args =
+        json!({ "template": "Templates/Day.md", "note": note, "now": "2026-03-07T14:05:09" });
+
+    let insertion = server.call("insertTemplate", args).await;
+
+    assert_eq!(
+        insertion.json(),
+        json!({
+            "changes": [
+                { "from": 0, "to": 0, "insert": "---\na: 1\n---\n" },
+                { "from": 2, "to": 3, "insert": "Mon!" },
+            ],
+            "cursor": 18,
+        })
     );
 }
 

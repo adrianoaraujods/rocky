@@ -63,6 +63,8 @@ export function createWorkerClient(port: Port): Client {
     copyFile: (path) => call("copyFile", path),
     createFromTemplate: (template, folder, name, now) =>
       call("createFromTemplate", template, folder, name, now),
+    insertTemplate: (template, note, now) =>
+      call("insertTemplate", template, note, now),
     createFolder: (folder, name) => call("createFolder", folder, name),
     rename: (path, name) => call("rename", path, name),
     moveTo: (path, folder) => call("moveTo", path, folder),

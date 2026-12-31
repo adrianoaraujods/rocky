@@ -127,6 +127,7 @@ function fakeClient(start: Partial<WorkspaceSettings>) {
     createFile: unused,
     copyFile: unused,
     createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

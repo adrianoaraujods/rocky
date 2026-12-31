@@ -185,6 +185,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().copyFile(...request.args)
       case "createFromTemplate":
         return open().createFromTemplate(...request.args)
+      case "insertTemplate":
+        return open().insertTemplate(...request.args)
       case "createFolder":
         return open().createFolder(...request.args)
       case "rename":

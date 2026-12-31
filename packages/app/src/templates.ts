@@ -11,6 +11,9 @@ export const TEMPLATES_PLUGIN_ID = "templates"
 /** What the command, the menu items and the dialog are called. */
 export const NEW_FROM_TEMPLATE = "New from template…"
 
+/** The same, of the command that puts one in the open note. */
+export const INSERT_TEMPLATE = "Insert template…"
+
 /** Whether files can be made from templates in a vault with these settings. */
 export function offersTemplates(
   plugins: readonly PluginManifest[],
@@ -39,6 +42,12 @@ export type Template = {
 }
 
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1)
+
+/** The extension of the file at `path`, as `.md`; "" for none. */
+export function extensionOf(path: string): string {
+  const name = nameOf(path)
+  return name.slice(stemOf(name).length).toLowerCase()
+}
 
 /** The files in `folder` of `tree`, and in the folders there. */
 export function templatesIn(tree: TreeNode, folder: string): Template[] {
@@ -78,8 +87,7 @@ export function typeOfTemplate(
   plugins: readonly PluginManifest[],
   settings: WorkspaceSettings | undefined,
 ): NewFileType {
-  const stem = stemOf(template.name)
-  const extension = template.name.slice(stem.length).toLowerCase()
+  const extension = extensionOf(template.name)
   const known = newFileTypes(plugins, settings).find((type) =>
     type.extensions.includes(extension),
   )

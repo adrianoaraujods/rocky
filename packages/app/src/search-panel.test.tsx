@@ -127,6 +127,7 @@ function fakeClient(): Client {
     createFile: unused,
     copyFile: unused,
     createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     pendingText: async () => [],
     contentHash: async () => "hash",

@@ -15,10 +15,10 @@ use axum::routing::{get, post};
 use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
-    DocumentType, FolderChanges, FolderDetails, FolderStorage, Heading, NoteSummary, PluginFolder,
-    PropertyHiding, PropertyType, PropertyTypes, PropertyUse, ResolvedLink, SearchResult, Settings,
-    SheetBacklink, Snippet, TemplateValues, TrashEntry, TreeChanges, UnreadLinks, Unreadable,
-    Vault, VaultPath,
+    DocumentType, FolderChanges, FolderDetails, FolderStorage, Heading, MadeFile, NoteInEditor,
+    NoteSummary, PluginFolder, PropertyHiding, PropertyType, PropertyTypes, PropertyUse,
+    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TemplateInsertion,
+    TemplateValues, TrashEntry, TreeChanges, UnreadLinks, Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -127,6 +127,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/createNote", post(create_note))
         .route("/vault/copyFile", post(copy_file))
         .route("/vault/createFromTemplate", post(create_from_template))
+        .route("/vault/insertTemplate", post(insert_template))
         .route("/vault/newNoteTemplate", post(new_note_template))
         .route("/vault/folderSettings", post(folder_settings))
         .route("/vault/changeFolderSettings", post(change_folder_settings))
@@ -325,13 +326,35 @@ struct CreateFromTemplate {
 async fn create_from_template(
     Extract(state): Extract<State>,
     Json(args): Json<CreateFromTemplate>,
-) -> Result<String> {
+) -> Result<MadeFile> {
     let template = VaultPath::new(&args.template)?;
     let folder = VaultPath::new(&args.folder)?;
     let values = TemplateValues::at(&args.now)?;
     let mut vault = state.vault.lock().await;
     let made = vault.create_from_template(&template, &folder, &args.name, &values);
-    Ok(Json(made.await?.as_str().to_owned()))
+    Ok(Json(made.await?))
+}
+
+#[derive(Deserialize)]
+struct InsertTemplate {
+    template: String,
+    note: NoteInEditor,
+    /// As in [`CreateFromTemplate`].
+    now: String,
+}
+
+/// What puts a template in a note that is being edited. It changes nothing.
+async fn insert_template(
+    Extract(state): Extract<State>,
+    Json(args): Json<InsertTemplate>,
+) -> Result<TemplateInsertion> {
+    let template = VaultPath::new(&args.template)?;
+    let values = TemplateValues::at(&args.now)?;
+    let vault = state.vault.lock().await;
+    let insertion = vault
+        .insert_template(&template, &args.note, &values)
+        .await?;
+    Ok(Json(insertion))
 }
 
 #[derive(Deserialize)]
@@ -710,6 +733,8 @@ struct ChildNoteDto {
     path: String,
     parent: String,
     rewrites: Vec<RewriteDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cursor: Option<usize>,
 }
 
 impl From<rocky_core::ChildNote> for ChildNoteDto {
@@ -718,6 +743,7 @@ impl From<rocky_core::ChildNote> for ChildNoteDto {
             path: child.path.to_string(),
             parent: child.parent.to_string(),
             rewrites: child.rewrites.iter().map(RewriteDto::from).collect(),
+            cursor: child.cursor,
         }
     }
 }

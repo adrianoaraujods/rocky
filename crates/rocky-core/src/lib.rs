@@ -22,7 +22,8 @@
 //! - [`extract_headings`] reads a note's headings, and [`match_heading`]
 //!   finds the heading a `#fragment` points at: label first, then text.
 //! - [`Vault::create_from_template`] makes a file from another whose
-//!   `{{ name }}` marks [`TemplateValues`] fill in.
+//!   `{{ name }}` marks [`TemplateValues`] fill in, and
+//!   [`Vault::insert_template`] puts one in a note that is being edited.
 //! - [`Settings`] are the workspace settings, in `.rocky/settings.json`.
 //! - [`FolderSettings`] are what the user chose for a folder, in its
 //!   `.rocky.json` (ADR-0043).
@@ -93,12 +94,12 @@ pub use search::{SearchMatch, SearchResult};
 pub use settings::{LinkTargetStyle, MarkdownLinks, NameCollisions, Settings};
 pub use snippets::Snippet;
 pub use storage::{Changed, Changes, DirEntry, EntryKind, FileVersion, Stat, Storage};
-pub use template::TemplateValues;
+pub use template::{NoteInEditor, TemplateInsertion, TemplateValues, TextChange};
 pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeChanges, TreeNode};
 pub use turn::Turn;
 pub use vault::{
     ChildNote, DrawingConversion, FolderDetails, IndexDelta, InheritedTemplate, LinkRewrite,
-    NoteSummary, PartLink, PropertyTypes, PropertyUse, SheetBacklink, SweepStep, UnreadLinks,
-    Unreadable, ValueUse, Vault, sweep_pause,
+    MadeFile, NoteSummary, PartLink, PropertyTypes, PropertyUse, SheetBacklink, SweepStep,
+    UnreadLinks, Unreadable, ValueUse, Vault, sweep_pause,
 };

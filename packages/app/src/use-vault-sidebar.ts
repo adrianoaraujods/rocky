@@ -1,5 +1,6 @@
 import {
   type ChildNote,
+  type MadeFile,
   ClientError,
   type FolderChanges,
   type LinkRewrite,
@@ -194,6 +195,7 @@ export function useVaultSidebar({
   onOfferProfile,
   onOpenNote,
   onNoteCreated,
+  onCursor,
   onOpenInternetShortcut,
   onOpenPluginFile,
   onBeforeRename,
@@ -1018,7 +1020,8 @@ export function useVaultSidebar({
   }
 
   /** Opens a file made from a template, when Rocky can show it. */
-  function openMade(path: string, note: boolean) {
+  function openMade({ path, cursor }: MadeFile, note: boolean) {
+    if (cursor !== undefined) onCursor?.(path, cursor)
     const name = path.slice(path.lastIndexOf("/") + 1)
     if (!note) {
       const type = documentTypeAt(plugins, path, (id) =>
@@ -1093,8 +1096,10 @@ export function useVaultSidebar({
         const template = await templateFor(asked.folder, asked.type)
         // It was in the vault that was open then.
         if (vaults.current !== count) return
-        const path = await (template === null
-          ? client.createNote(asked.folder, note, asked.type?.id)
+        const { path, cursor }: MadeFile = await (template === null
+          ? client
+              .createNote(asked.folder, note, asked.type?.id)
+              .then((created) => ({ path: created }))
           : client.createFromTemplate(
               template,
               asked.folder,
@@ -1102,7 +1107,7 @@ export function useVaultSidebar({
               localTime(new Date()),
             ))
         onNoteCreated?.(path)
-        if (template !== null) openMade(path, true)
+        if (template !== null) openMade({ path, cursor }, true)
         else if (!openInPlugin(path, true))
           onOpenNote({ path, name: note, text: "" }, true)
         made = { to: path }
@@ -1126,17 +1131,17 @@ export function useVaultSidebar({
         await onBeforeCopy?.(template)
         // It was in the vault that was open then.
         if (vaults.current !== count) return
-        const path = await client.createFromTemplate(
+        const file = await client.createFromTemplate(
           template,
           asked.folder,
           newNoteName(type, name),
           localTime(new Date()),
         )
-        if (type.note) onNoteCreated?.(path)
+        if (type.note) onNoteCreated?.(file.path)
         onCopied?.()
         setError(undefined)
-        openMade(path, type.note)
-        made = { to: path }
+        openMade(file, type.note)
+        made = { to: file.path }
         break
       }
       case "folder":
@@ -1152,7 +1157,7 @@ export function useVaultSidebar({
         const template = await templateFor(asked.parent)
         // It was in the vault that was open then.
         if (vaults.current !== count) return
-        const { path } = await putInside(asked.parent, () =>
+        const { path, cursor } = await putInside(asked.parent, () =>
           template === null
             ? client.createChildNote(asked.parent, name)
             : client.createChildNote(
@@ -1165,7 +1170,7 @@ export function useVaultSidebar({
         // The parent's row may now be its folder's, which starts closed.
         toggleRow(parentFolder(path), true)
         onNoteCreated?.(path)
-        if (template !== null) openMade(path, true)
+        if (template !== null) openMade({ path, cursor }, true)
         else if (!openInPlugin(path, true))
           onOpenNote({ path, name, text: "" }, true)
         made = { to: path }

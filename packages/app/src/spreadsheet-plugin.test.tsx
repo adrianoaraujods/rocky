@@ -69,6 +69,7 @@ function fakeClient(
     },
     copyFile: unused,
     createFromTemplate: unused,
+    insertTemplate: unused,
     async createFile(folderPath, name, text) {
       const path = folderPath ? `${folderPath}/${name}` : name
       if (paths.has(path) || options.taken?.includes(path)) {

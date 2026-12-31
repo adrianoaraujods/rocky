@@ -151,7 +151,7 @@ function memoryVault(
         throw new ClientError("AlreadyExists", `${path} already exists`)
       calls.push(`${template} makes ${path} on ${now}`)
       vault.paths = [...vault.paths, path]
-      return path
+      return { path }
     },
     newNoteTemplate: async (place: string) => vault.templates[place] ?? null,
     async changeFolderSettings(folder: string, changes: FolderChanges) {

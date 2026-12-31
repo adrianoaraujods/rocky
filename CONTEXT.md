@@ -209,7 +209,7 @@ A file or folder whose name starts with a dot, or that is inside such a folder. 
 _Avoid_: Ignored file (an ignore pattern takes a file out of the index)
 
 **Template**:
-Any file in the vault's templates folder (`Templates`, unless the workspace settings name another), used to start a new file or to fill in part of a note. Its marks, `{{ title }}`, `{{ today }}` and `{{ now }}`, are filled in for the new file; `{{ today("DD/MM/YYYY") }}` gives a date another form, and `\{{` is a plain `{{`. It stays what it is: a template that is a note is still a note, opened, searched and linked to, but its properties are not suggested for other notes, and an alias with a mark is no name. Templates are a built-in plugin, on by default.
+Any file in the vault's templates folder (`Templates`, unless the workspace settings name another), used to start a new file or to fill in part of a note. Its marks, `{{ title }}`, `{{ today }}` and `{{ now }}`, are filled in for the new file or the note it is inserted in, and the first `{{ cursor }}` in a note's text is where the cursor goes; `{{ today("DD/MM/YYYY") }}` gives a date another form, and `\{{` is a plain `{{`. **Insert template…** puts one in the open note, of the same type: its text at the cursor, and its properties merged, where the note's own values win and lists are combined. It stays what it is: a template that is a note is still a note, opened, searched and linked to, but its properties are not suggested for other notes, and an alias with a mark is no name. Templates are a built-in plugin, on by default.
 _Avoid_: Profile, Typst template (a Typst file that notes import)
 
 **Template script**:

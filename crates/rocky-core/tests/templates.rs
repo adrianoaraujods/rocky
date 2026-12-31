@@ -7,8 +7,8 @@ mod support;
 mod zip;
 
 use rocky_core::{
-    Error, MemoryStorage, NodeKind, Resolution, Storage as _, TemplateValues, Value, Vault,
-    VaultPath,
+    Error, MemoryStorage, NodeKind, NoteInEditor, Resolution, Storage as _, TemplateInsertion,
+    TemplateValues, Value, Vault, VaultPath,
 };
 use support::async_test;
 use zip::{Zip, changed_parts, part, zip};
@@ -53,7 +53,7 @@ async fn try_filled(
     let stored = vault.storage().read(&plan).await.unwrap();
     match made {
         Ok(made) => {
-            assert_eq!(made, plan);
+            assert_eq!(made.path, plan);
             Ok(stored.unwrap())
         }
         Err(error) => {
@@ -99,7 +99,8 @@ async_test! {
         let made = vault
             .create_from_template(&path("Templates/Meeting.md"), &path("Work"), "Monday", &values())
             .await
-            .unwrap();
+            .unwrap()
+            .path;
 
         assert_eq!(made, path("Work/Monday.md"));
         assert_eq!(vault.kind(&made), Some(NodeKind::Note));
@@ -422,5 +423,132 @@ async_test! {
         settings.enabled_plugins.retain(|id| id != "templates");
         vault.write_settings(settings).await.unwrap();
         assert!(keys(&vault).contains(&"kind".to_owned()));
+    }
+}
+
+/// `text` with `insertion` made in it and `|` where the cursor then is.
+fn made(text: &str, insertion: &TemplateInsertion) -> String {
+    let old: Vec<u16> = text.encode_utf16().collect();
+    let (mut new, mut from) = (Vec::new(), 0);
+    for change in &insertion.changes {
+        new.extend_from_slice(&old[from..change.from]);
+        new.extend(change.insert.encode_utf16());
+        from = change.to;
+    }
+    new.extend_from_slice(&old[from..]);
+    new.insert(insertion.cursor, u16::from(b'|'));
+    String::from_utf16(&new).unwrap()
+}
+
+/// The note `Plan` with the template in place of what is between the first and
+/// the last `|` of `note`, then with `|` at the cursor.
+async fn try_inserted(extension: &str, template: &str, note: &str) -> Result<String, Error> {
+    let at = format!("Templates/T.{extension}");
+    let vault = vault(&[(&at, template.as_bytes())]).await;
+    let units = |text: &str| text.replace('|', "").encode_utf16().count();
+    let editing = NoteInEditor {
+        name: "Plan".into(),
+        text: note.replace('|', ""),
+        from: units(&note[..note.find('|').unwrap()]),
+        to: units(&note[..note.rfind('|').unwrap()]),
+    };
+    let insertion = vault
+        .insert_template(&path(&at), &editing, &values())
+        .await?;
+    Ok(made(&editing.text, &insertion))
+}
+
+async fn inserted(extension: &str, template: &str, note: &str) -> String {
+    try_inserted(extension, template, note).await.unwrap()
+}
+
+async_test! {
+    async fn the_cursor_of_a_new_note_goes_where_the_template_says() {
+        let template = "---\r\nfor: {{ cursor }}\r\n---\r\n\u{1F600} {{ title }} {{ cursor }}a{{ cursor }}b";
+        let mut vault = vault(&[
+            ("Templates/T.md", template.as_bytes()),
+            ("Templates/None.md", b"{{ title }}"),
+            ("Templates/T.csv", b"a{{ cursor }},b"),
+            ("Mine.md", b""),
+        ])
+        .await;
+        let mut make = async |template: &str| {
+            let made = vault.create_from_template(&path(template), &VaultPath::ROOT, "Plan", &values()).await;
+            let made = made.unwrap();
+            let bytes = vault.storage().read(&made.path).await.unwrap().unwrap();
+            vault.trash(&made.path).await.unwrap();
+            (String::from_utf8(bytes).unwrap(), made.cursor)
+        };
+
+        let text = "---\r\nfor:\r\n---\r\n\u{1F600} Plan ab";
+        let before = text.strip_suffix("ab").unwrap().encode_utf16().count();
+        assert_eq!(make("Templates/T.md").await, (text.to_owned(), Some(before)));
+        assert_eq!(make("Templates/None.md").await, ("Plan".to_owned(), None));
+        assert_eq!(make("Templates/T.csv").await, ("a,b".to_owned(), None));
+
+        let (template, values) = (path("Templates/T.md"), values());
+        let child = vault.create_child_note_from(&path("Mine.md"), "Plan", Some((&template, &values))).await;
+        assert_eq!(child.unwrap().cursor, Some(before));
+    }
+
+    async fn a_template_goes_in_at_the_cursor() {
+        for extension in ["typ", "md"] {
+            assert_eq!(inserted(extension, "[{{ title }}]", "a é\u{1F600} | b\n").await, "a é\u{1F600} [Plan]| b\n");
+            assert_eq!(inserted(extension, "x{{ cursor }}y{{ cursor }}z", "a |gone| b").await, "a x|yz b");
+        }
+        assert_eq!(inserted("md", "a\r\n{{ cursor }}b\r\n", "|").await, "a\n|b\n");
+    }
+
+    async fn the_title_is_that_of_the_note_being_edited() {
+        assert_eq!(
+            inserted("md", "{{ title }}", "---\ntitle: The plan\n---\n|").await,
+            "---\ntitle: The plan\n---\nThe plan|"
+        );
+    }
+
+    async fn properties_are_merged_and_the_notes_own_win() {
+        let template = "---\nstatus: new\ntags: [b, c, b]\naliases: Plans\npeople:\n  - Ana\nday: {{ today }}\nempty: 1\nsizes: [1, 2]\nkind: [x]\n---\nBody";
+        let note = "---\n# mine\nstatus:   'old' # keep\ntags: [a,  b]\naliases:\n  - 'P'\nempty:\nsizes: [1.0]\nkind: y\n---\n\nText |";
+        let once = inserted("md", template, note).await;
+        assert_eq!(
+            once,
+            "---\n# mine\nstatus:   'old' # keep\ntags: [a,  b,  c]\naliases:\n  - 'P'\n  - Plans\nempty: 1\nsizes: [1.0, 2]\nkind: y\npeople:\n- Ana\nday: 2026-03-07\n---\n\nText Body|"
+        );
+        assert_eq!(inserted("md", template, &once).await, once.replace("Body|", "BodyBody|"));
+    }
+
+    async fn a_note_without_properties_gets_those_of_the_template() {
+        assert_eq!(
+            inserted("typ", "/*---\ntags: [a]\n---*/\n= {{ title }}\n", "|Text").await,
+            "/*---\ntags:\n- a\n---*/\n= Plan\n|Text"
+        );
+        assert_eq!(
+            inserted("typ", "/*---\ntags: [a]\n---*/\n", "One |two| three").await,
+            "/*---\ntags:\n- a\n---*/\nOne two| three",
+            "with no text to insert, the selected text stays"
+        );
+    }
+
+    async fn the_text_never_goes_in_the_properties() {
+        assert_eq!(inserted("md", "x", "---\na|: 1\n---\nText").await, "---\na: 1\n---\nx|Text");
+        assert_eq!(inserted("md", "x", "|---\na: 1\n---\nText|").await, "---\na: 1\n---\nx|");
+        assert_eq!(inserted("md", "x", "---\na: 1\n---|").await, "---\na: 1\n---\nx|");
+        assert_eq!(inserted("md", "---\nb: 2\n---\nx", "---\na: 1\n---|").await, "---\na: 1\nb: 2\n---\nx|");
+    }
+
+    async fn a_template_that_fails_says_why() {
+        for (extension, template, note, says) in [
+            ("md", "a\n{{ author }}", "|", "line 2: \"{{ author }}\" is not known"),
+            ("md", "---\na: [\n---\nx", "|", "line"),
+            ("md", "---\nexcalidraw-plugin: parsed\n---\nx", "|", "drawing"),
+            ("csv", "a,b", "|", "only a note"),
+            ("typ", "/*---\na: 1\n---*/\n", "/*---\nb: [\n---*/\n|", ""),
+            ("typ", "/*---\na: 1\n---*/\n", "/*---\nb: 1\n|", "never closed"),
+        ] {
+            let error = try_inserted(extension, template, note).await.unwrap_err();
+            assert!(error.to_string().contains(says), "{error}");
+        }
+        // Properties that cannot be read are no reason to refuse mere text.
+        assert_eq!(inserted("md", "x", "---\nb: [\n---\n|").await, "---\nb: [\n---\nx|");
     }
 }

@@ -25,8 +25,8 @@ impl Turn {
         match call {
             "tree" | "readNote" | "readFile" | "openFile" | "showInExplorer" | "writeNote"
             | "writeFile" | "writeFileBytes" | "createNote" | "createFile" | "copyFile"
-            | "createFromTemplate" | "newNoteTemplate" | "folderSettings" | "createFolder"
-            | "readSettings" | "hasSettings" | "listSnippets" | "listPlugins"
+            | "createFromTemplate" | "insertTemplate" | "newNoteTemplate" | "folderSettings"
+            | "createFolder" | "readSettings" | "hasSettings" | "listSnippets" | "listPlugins"
             | "readPluginFile" | "readLayout" | "writeLayout" | "readProperties"
             | "writeProperties" | "exportVault" | "recentVaults" | "removeRecentVault"
             | "lastVault" => Self::Files,

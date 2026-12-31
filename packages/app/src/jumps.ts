@@ -30,6 +30,12 @@ export function scrollToHeading(view: EditorView, fileOffset: number) {
   view.focus()
 }
 
+/** Puts the cursor at a place in the file's text, and shows it. */
+export function putCursorAt(view: EditorView, fileOffset: number) {
+  const anchor = toDocPosition(view.state, fileOffset)
+  view.dispatch({ selection: { anchor }, scrollIntoView: true })
+}
+
 /** Selects a search match and scrolls it into view. */
 export function showMatch(view: EditorView, place: MatchPlace) {
   const { from, to } = matchIn(view.state.doc, place)

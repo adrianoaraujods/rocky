@@ -223,3 +223,125 @@ test("without templates the picker says how to make one, and it is gone with its
   await expect(page.getByRole("menuitem", { name: "Typst note" })).toBeVisible()
   await expect(page.getByRole("menuitem", { name: COMMAND })).toHaveCount(0)
 })
+
+/** Puts the template `name` in the open note, with the command. */
+async function insert(page: Page, name: string) {
+  await page.keyboard.press("Control+p")
+  await page.keyboard.type("Insert template")
+  await page.keyboard.press("Enter")
+  const dialog = page.getByRole("dialog", { name: "Insert template…" })
+  await dialog.getByRole("button", { name }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator(".cm-content")).toBeFocused()
+}
+
+const MEETING =
+  "---\ntags: [meeting, work]\nstatus: new\n---\n## {{ title }}\n- {{ cursor }}\n"
+
+test("a template goes in the open Markdown note, its properties merged, as one step to undo", async ({
+  page,
+}) => {
+  const before =
+    "---\ntags: [work] # mine\nstatus: 'done'\n---\nFirst\n\nReplace me"
+  await start(page, {
+    "Plan.md": before,
+    "Templates/Meeting.md": MEETING,
+    "Templates/Bad.md": "---\nmore: 1\n---\n{{ author }}\n",
+    "Templates/Day.typ": "= Day\n",
+  })
+  const saved = () => readBrowserVault(page, "Plan.md")
+  await sidebar(page).getByRole("treeitem", { name: "Plan" }).click()
+  const editor = page.locator(".cm-content")
+  await editor.getByText("Replace me").click()
+  await page.keyboard.press("End")
+  await page.keyboard.press("Shift+Home")
+
+  // One that fails changes nothing and says why.
+  await insert(page, "Bad")
+  await expect(page.getByText('"{{ author }}" is not known')).toBeVisible()
+  await expect(editor).toContainText("Replace me")
+  expect(await saved()).toBe(before)
+
+  await insert(page, "Meeting")
+  await expect(editor).toContainText("Plan")
+  await expect(page.getByText('"{{ author }}" is not known')).toHaveCount(0)
+  await page.keyboard.type("Typed")
+  const once =
+    "---\ntags: [work, meeting] # mine\nstatus: 'done'\n---\nFirst\n\n## Plan\n- Typed\n"
+  await expect.poll(saved).toBe(once)
+
+  await page.keyboard.press("Control+z")
+  await page.keyboard.press("Control+z")
+  await expect.poll(saved).toBe(before)
+  await page.keyboard.press("Control+Shift+z")
+  await expect.poll(saved).toBe(once.replace("Typed", ""))
+
+  // Redo may select what it brought back.
+  await page.keyboard.press("Control+End")
+  await insert(page, "Meeting")
+  await expect.poll(saved).toBe(once.replace("- Typed\n", "- \n## Plan\n- \n"))
+
+  // Only templates of the note's type are offered.
+  await page.keyboard.press("Control+p")
+  await page.keyboard.type("Insert template")
+  await page.keyboard.press("Enter")
+  const dialog = page.getByRole("dialog", { name: "Insert template…" })
+  await expect(dialog.getByRole("button", { name: "Meeting" })).toBeVisible()
+  await expect(dialog.getByRole("button", { name: "Day" })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(editor).toBeFocused()
+})
+
+test("a Typst note without properties gets those of the template", async ({
+  page,
+}) => {
+  await start(page, {
+    "Plan.typ": "Before\n",
+    "Templates/Day.typ":
+      "/*---\nkind: day\n---*/\n= {{ title }} {{ cursor }}!\n",
+  })
+  await sidebar(page).getByRole("treeitem", { name: "Plan" }).click()
+  await page.locator(".cm-content").click()
+  await page.keyboard.press("Control+End")
+  await insert(page, "Day")
+  await expect
+    .poll(() => readBrowserVault(page, "Plan.typ"))
+    .toBe("/*---\nkind: day\n---*/\nBefore\n= Plan !\n")
+  await page.keyboard.type("x")
+  await expect
+    .poll(() => readBrowserVault(page, "Plan.typ"))
+    .toBe("/*---\nkind: day\n---*/\nBefore\n= Plan x!\n")
+})
+
+test("the cursor of a new note is where its template says", async ({
+  page,
+}) => {
+  await start(page, { "Templates/Meeting.md": MEETING })
+  await newFile(page, COMMAND)
+  await make(page, "Meeting.md", "Monday")
+  await expect(tab(page, "Monday.md")).toBeVisible()
+  await expect(page.locator(".cm-content")).toBeFocused()
+  await page.keyboard.type("First point")
+  await expect
+    .poll(() => readBrowserVault(page, "Monday.md"))
+    .toBe(
+      "---\ntags: [meeting, work]\nstatus: new\n---\n## Monday\n- First point\n",
+    )
+})
+
+test("a template is only inserted in a note edited as text", async ({
+  page,
+}) => {
+  await start(page, {
+    "Board.excalidraw": DRAWING,
+    "Templates/Meeting.md": MEETING,
+  })
+  await sidebar(page).getByRole("treeitem", { name: "Board" }).click()
+  await expect(tab(page, "Board.excalidraw")).toBeVisible()
+  await page.keyboard.press("Control+p")
+  await expect(
+    page
+      .getByRole("dialog", { name: "Command palette" })
+      .getByRole("button", { name: "Insert template…" }),
+  ).toBeDisabled()
+})

@@ -7,6 +7,7 @@
 //!
 //! [`Vault::create_from_template`]: crate::Vault::create_from_template
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -17,8 +18,11 @@ use crate::{Error, VaultPath, spreadsheet, yaml_edit};
 mod date;
 mod drawing;
 mod header;
+mod insert;
 
 pub(crate) use date::LocalTime;
+pub(crate) use insert::insert;
+pub use insert::{NoteInEditor, TemplateInsertion, TextChange};
 
 /// What the marks of a template stand for. `title` is the new file's name
 /// unless it is given here.
@@ -65,6 +69,12 @@ impl TemplateValues {
                 ));
             }
         };
+        if shown == CURSOR {
+            return match format {
+                None => Ok(Value::Null),
+                Some(_) => Err(format!("\"{shown}\" takes no format")),
+            };
+        }
         if let Some(value) = self.values.get(&call.name) {
             return match format {
                 None => Ok(value.clone()),
@@ -77,7 +87,7 @@ impl TemplateValues {
             ("today" | "now", Some(format)) => self.now.format(format)?,
             _ => {
                 let known = self.values.keys().map(String::as_str);
-                let known: Vec<&str> = known.chain(["today", "now"]).collect();
+                let known: Vec<&str> = known.chain(["today", "now", CURSOR]).collect();
                 return Err(format!(
                     "\"{{{{ {shown} }}}}\" is not known; there are {}",
                     known.join(", ")
@@ -99,18 +109,32 @@ impl TemplateValues {
         written: impl Fn(String) -> String,
     ) -> Result<Option<String>, Problem> {
         let marks = marks(text);
-        if marks.is_empty() {
-            return Ok(None);
-        }
-        let mut filled = String::with_capacity(text.len());
+        let filled = self.fill_marks(text, &marks, written)?;
+        Ok((!marks.is_empty()).then_some(filled.text))
+    }
+
+    fn fill_marks(
+        &self,
+        text: &str,
+        marks: &[Mark],
+        written: impl Fn(String) -> String,
+    ) -> Result<Filled, Problem> {
+        let mut filled = Filled {
+            text: String::with_capacity(text.len()),
+            cursor: None,
+        };
         let mut from = 0;
         for mark in marks {
-            filled.push_str(&text[from..mark.range.start]);
-            filled.push_str(&written(as_text(&self.of(&mark)?)));
+            filled.text.push_str(&text[from..mark.range.start]);
+            let value = self.of(mark)?;
+            if matches!(&mark.says, Says::Call(call) if call.name == CURSOR) {
+                filled.cursor.get_or_insert(filled.text.len());
+            }
+            filled.text.push_str(&written(as_text(&value)));
             from = mark.range.end;
         }
-        filled.push_str(&text[from..]);
-        Ok(Some(filled))
+        filled.text.push_str(&text[from..]);
+        Ok(filled)
     }
 
     /// [`fill`](Self::fill), but a text that is one mark and nothing else is
@@ -215,6 +239,9 @@ pub(crate) fn as_text(value: &Value) -> String {
 }
 
 const BRACES: &str = "{{";
+
+/// The mark that leaves nothing but the cursor.
+const CURSOR: &str = "cursor";
 
 /// A `{{ name }}` in a text, or a `\{{`, which stands for plain braces.
 #[derive(Debug, Clone)]
@@ -349,29 +376,58 @@ pub(crate) fn has_marks(path: &VaultPath) -> bool {
     format_of(path).is_some()
 }
 
-/// `bytes`, the template at `path`, filled in. Fails, saying where and why.
+/// A text whose marks were filled in.
+struct Filled {
+    text: String,
+    /// The byte that the first `{{ cursor }}` was at.
+    cursor: Option<usize>,
+}
+
+impl Filled {
+    fn without_cursor(text: String) -> Self {
+        Self { text, cursor: None }
+    }
+}
+
+/// How many UTF-16 units `text` has, as JavaScript counts.
+fn units(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// The text of the template with these `bytes`.
+fn read(bytes: &[u8]) -> Result<Cow<'_, str>, String> {
+    if std::str::from_utf8(bytes).is_err() {
+        return Err("it is not UTF-8 text".into());
+    }
+    Ok(text_of(bytes))
+}
+
+/// `bytes`, the template at `path`, filled in, and where the cursor goes in a
+/// note: in UTF-16 units of its text. Fails, saying where and why.
 pub(crate) fn fill(
     path: &VaultPath,
     bytes: &[u8],
     values: &TemplateValues,
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, Option<usize>), String> {
     let format = match format_of(path) {
-        None => return Ok(bytes.to_vec()),
+        None => return Ok((bytes.to_vec(), None)),
         Some(Format::Sheet) => {
-            return spreadsheet::fill(path, bytes, values).map_err(Problem::into_message);
+            let filled = spreadsheet::fill(path, bytes, values);
+            return Ok((filled.map_err(Problem::into_message)?, None));
         }
         Some(format) => format,
     };
-    if std::str::from_utf8(bytes).is_err() {
-        return Err("it is not UTF-8 text".into());
-    }
-    let text = text_of(bytes);
+    let text = read(bytes)?;
     let filled = match format {
         Format::Note(format) => note(&text, format, values),
-        _ => drawing::fill(&text, values),
+        _ => drawing::fill(&text, values).map(Filled::without_cursor),
     };
     let filled = filled.map_err(|problem| problem.line_of(&text).into_message())?;
-    Ok(bytes_of(&filled, is_marked(bytes)).into_owned())
+    let cursor = filled.cursor.map(|at| units(&filled.text[..at]));
+    Ok((
+        bytes_of(&filled.text, is_marked(bytes)).into_owned(),
+        cursor,
+    ))
 }
 
 /// An Obsidian drawing: Markdown around data that a new text would not match.
@@ -380,26 +436,26 @@ fn is_obsidian_drawing(yaml: &str) -> bool {
     yaml.lines().any(is_key)
 }
 
-fn note(text: &str, format: HeaderFormat, values: &TemplateValues) -> Result<String, Problem> {
+/// A mark in the properties is no place for the cursor: the panel has them.
+fn note(text: &str, format: HeaderFormat, values: &TemplateValues) -> Result<Filled, Problem> {
     let Some(span) = header_span(text, format) else {
-        return Ok(values.fill(text)?.unwrap_or_else(|| text.to_owned()));
+        return values.fill_marks(text, &marks(text), |value| value);
     };
     let yaml = &text[span.yaml.clone()];
     if format == HeaderFormat::Markdown && is_obsidian_drawing(yaml) {
-        return Ok(text.to_owned());
+        return Ok(Filled::without_cursor(text.to_owned()));
     }
     let start = span.yaml.start;
     let header = header::fill(yaml, format, values).map_err(|problem| problem.after(start))?;
     let rest = &text[span.yaml.end..];
     let body = values
-        .fill(rest)
+        .fill_marks(rest, &marks(rest), |value| value)
         .map_err(|problem| problem.after(span.yaml.end))?;
-    Ok([
-        &text[..start],
-        header.as_deref().unwrap_or(yaml),
-        body.as_deref().unwrap_or(rest),
-    ]
-    .concat())
+    let top = [&text[..start], header.as_deref().unwrap_or(yaml)].concat();
+    Ok(Filled {
+        cursor: body.cursor.map(|at| top.len() + at),
+        text: top + &body.text,
+    })
 }
 
 /// `text` with each of `cuts` replaced.

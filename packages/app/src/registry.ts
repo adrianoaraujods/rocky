@@ -68,6 +68,7 @@ export const FIELD_COMMANDS = new Set([
   "new-drawing",
   "new-spreadsheet",
   "new-from-template",
+  "insert-template",
   "copy-file",
   "insert-formula",
   "toggle-source",

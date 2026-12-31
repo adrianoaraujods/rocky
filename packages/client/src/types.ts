@@ -58,10 +58,11 @@ export interface Client {
 
   /**
    * Creates a file named `name` (without its extension) in `folder` from the
-   * file at `template`, and resolves to its path. It is of the template's type
-   * and holds what that does, with each `{{ title }}`, `{{ today }}` and
-   * `{{ now }}` filled in: in the text and properties of a note, the text of a
-   * drawing, the cells of a spreadsheet. `now` is the user's local time,
+   * file at `template`, and resolves to its path and where the cursor goes. It
+   * is of the template's type and holds what that does, with each `{{ title }}`,
+   * `{{ today }}`, `{{ now }}` and `{{ cursor }}` filled in: in the text and
+   * properties of a note, the text of a drawing, the cells of a spreadsheet.
+   * `now` is the user's local time,
    * `2026-12-24T14:30:05`. Fails as `createNote` does, and with
    * `InvalidTemplate` when the template asks for something else, saying what
    * and on which line; then there is no new file.
@@ -71,7 +72,20 @@ export interface Client {
     folder: string,
     name: string,
     now: string,
-  ): Promise<string>
+  ): Promise<MadeFile>
+
+  /**
+   * What puts the note at `template` in `note`, which is being edited: its text
+   * in place of the selected text, and its properties merged with the note's,
+   * whose own values win. `{{ title }}` is the note's title. It writes nothing.
+   * Fails with `InvalidTemplate` as `createFromTemplate` does, and with
+   * `InvalidProperties` when the note's properties cannot take more.
+   */
+  insertTemplate(
+    template: string,
+    note: NoteInEditor,
+    now: string,
+  ): Promise<TemplateInsertion>
 
   /**
    * Saves `bytes`, exactly, as the existing file at `path`, as `writeFile` does text:
@@ -738,6 +752,33 @@ export type ChildNote = {
    * applied — `applyLinkRewrites` applies them. Empty when it stays.
    */
   rewrites: LinkRewrite[]
+  /** As in `MadeFile`, when it was made from a template. */
+  cursor?: number
+}
+
+/** What `createFromTemplate` made. */
+export type MadeFile = {
+  path: string
+  /** Where the template has the cursor, in the file's text; none if nowhere. */
+  cursor?: number
+}
+
+/** A note as its editor has it. */
+export type NoteInEditor = {
+  /** Its title when it has no other. */
+  name: string
+  text: string
+  /** Where the selected text starts and ends; both the cursor without any. */
+  from: number
+  to: number
+}
+
+/** What puts a template in a note. */
+export type TemplateInsertion = {
+  /** In order, with places of the text before any of them. */
+  changes: { from: number; to: number; insert: string }[]
+  /** Where the cursor goes, in the text after them. */
+  cursor: number
 }
 
 /** What `convertDrawing` would do. */

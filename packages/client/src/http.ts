@@ -102,6 +102,7 @@ const ARGS: { [M in Method]: string[] } = {
   createFile: ["folder", "name", "text"],
   copyFile: ["path"],
   createFromTemplate: ["template", "folder", "name", "now"],
+  insertTemplate: ["template", "note", "now"],
   createFolder: ["folder", "name"],
   rename: ["path", "name"],
   moveTo: ["path", "folder"],
@@ -310,6 +311,8 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     copyFile: (path) => call("copyFile", path),
     createFromTemplate: (template, folder, name, now) =>
       call("createFromTemplate", template, folder, name, now),
+    insertTemplate: (template, note, now) =>
+      call("insertTemplate", template, note, now),
     createFolder: (folder, name) => call("createFolder", folder, name),
     rename: (path, name) => call("rename", path, name),
     moveTo: (path, folder) => call("moveTo", path, folder),

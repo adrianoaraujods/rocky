@@ -132,6 +132,7 @@ function fakeClient(saved: string | null = null): [Client, FakeVault] {
     createFile: unused,
     copyFile: unused,
     createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

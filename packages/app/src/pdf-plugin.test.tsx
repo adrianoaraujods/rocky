@@ -156,6 +156,7 @@ function fakeClient(
     createFile: unused,
     copyFile: unused,
     createFromTemplate: unused,
+    insertTemplate: unused,
     writeFile: unused,
     writeFileBytes: unused,
     listPlugins: async () => [],

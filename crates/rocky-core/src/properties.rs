@@ -375,7 +375,7 @@ const NOT_JSON_KEYS_AND_VALUES: &str =
 const NOT_KEYS_AND_VALUES: &str = "properties must be YAML keys and values, such as `title: Ideas`";
 
 /// The line break the first line of `text` ends with.
-fn line_break(text: &str) -> &'static str {
+pub(crate) fn line_break(text: &str) -> &'static str {
     match text.split_once('\n') {
         Some((first, _)) if first.ends_with('\r') => "\r\n",
         _ => "\n",

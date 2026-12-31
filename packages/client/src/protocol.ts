@@ -12,6 +12,8 @@ import type {
   Heading,
   LinkResolution,
   LinkRewrite,
+  MadeFile,
+  NoteInEditor,
   NoteProperties,
   NoteSummary,
   PropertyHiding,
@@ -25,6 +27,7 @@ import type {
   Property,
   SearchResult,
   Snippet,
+  TemplateInsertion,
   Trash,
   VaultDelta,
   VaultRef,
@@ -54,7 +57,11 @@ export type Calls = {
   copyFile: { args: [path: string]; result: string }
   createFromTemplate: {
     args: [template: string, folder: string, name: string, now: string]
-    result: string
+    result: MadeFile
+  }
+  insertTemplate: {
+    args: [template: string, note: NoteInEditor, now: string]
+    result: TemplateInsertion
   }
   createFolder: { args: [folder: string, name: string]; result: string }
   rename: { args: [path: string, name: string]; result: string }

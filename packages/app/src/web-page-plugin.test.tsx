@@ -74,6 +74,7 @@ function fakeClient(options: { enabled?: string[]; layout?: string } = {}) {
     createFile: unused,
     copyFile: unused,
     createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

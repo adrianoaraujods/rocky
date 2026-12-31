@@ -5,10 +5,10 @@
 use std::path::PathBuf;
 
 use rocky_core::{
-    FolderChanges, FolderDetails, FolderStorage, Heading, IndexDelta, NodeKind, NoteSummary,
-    PluginFolder, PropertyHiding, PropertyType, PropertyTypes, PropertyUse, ResolvedLink,
-    SearchResult, Settings, SheetBacklink, Snippet, TemplateValues, TrashEntry, UnreadLinks,
-    Unreadable, Vault, VaultPath,
+    FolderChanges, FolderDetails, FolderStorage, Heading, IndexDelta, MadeFile, NodeKind,
+    NoteInEditor, NoteSummary, PluginFolder, PropertyHiding, PropertyType, PropertyTypes,
+    PropertyUse, ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TemplateInsertion,
+    TemplateValues, TrashEntry, UnreadLinks, Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -186,7 +186,7 @@ pub async fn copy_file(open: tauri::State<'_, OpenVault>, path: String) -> Resul
 
 /// Creates a file named `name` (without its extension) in `folder` from the
 /// file `template`, its `{{ name }}` marks filled in; `now` is the user's local
-/// time, `2026-12-24T14:30:05`. Resolves to its path.
+/// time, `2026-12-24T14:30:05`. Resolves to its path and where the cursor goes.
 #[tauri::command]
 pub async fn create_from_template(
     open: tauri::State<'_, OpenVault>,
@@ -194,12 +194,26 @@ pub async fn create_from_template(
     folder: String,
     name: String,
     now: String,
-) -> Result<String> {
+) -> Result<MadeFile> {
     let mut vault = open.turn("createFromTemplate").await?;
     let (template, folder) = (VaultPath::new(&template)?, VaultPath::new(&folder)?);
     let values = TemplateValues::at(&now)?;
     let made = vault.create_from_template(&template, &folder, &name, &values);
-    Ok(made.await?.as_str().to_owned())
+    Ok(made.await?)
+}
+
+/// What puts the note `template` in `note`, which is being edited; `now` as for
+/// [`create_from_template`]. It changes nothing.
+#[tauri::command]
+pub async fn insert_template(
+    open: tauri::State<'_, OpenVault>,
+    template: String,
+    note: NoteInEditor,
+    now: String,
+) -> Result<TemplateInsertion> {
+    let vault = open.turn("insertTemplate").await?;
+    let (template, values) = (VaultPath::new(&template)?, TemplateValues::at(&now)?);
+    Ok(vault.insert_template(&template, &note, &values).await?)
 }
 
 /// The template that a new note in the folder at `place`, or inside the note
@@ -667,6 +681,8 @@ pub struct ChildNoteDto {
     path: String,
     parent: String,
     rewrites: Vec<RewriteDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cursor: Option<usize>,
 }
 
 impl From<rocky_core::ChildNote> for ChildNoteDto {
@@ -675,6 +691,7 @@ impl From<rocky_core::ChildNote> for ChildNoteDto {
             path: child.path.to_string(),
             parent: child.parent.to_string(),
             rewrites: child.rewrites.iter().map(RewriteDto::from).collect(),
+            cursor: child.cursor,
         }
     }
 }

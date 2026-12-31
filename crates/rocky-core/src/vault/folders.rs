@@ -134,6 +134,7 @@ impl<S: Storage> Vault<S> {
                     path: path.clone(),
                     parent: place.clone(),
                     rewrites: Vec::new(),
+                    cursor: None,
                 })
             }
             FolderInside::New(folder) => {

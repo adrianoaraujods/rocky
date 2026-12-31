@@ -110,6 +110,9 @@ type CommandsHost = Pick<
     openNewTab: () => void
     chooseShortcutFolder: (url: string) => void
     insertLink: () => void
+    /** Whether the focused tab is a note of the vault written as text. */
+    focusedText: boolean
+    insertTemplate: () => void
     withFocusedView: (act: (view: EditorView) => void) => void
     setNotice: (notice: string | undefined) => void
   }
@@ -162,6 +165,8 @@ export function useCommands({
   go,
   chooseShortcutFolder,
   insertLink,
+  focusedText,
+  insertTemplate,
   withFocusedView,
   setNotice,
 }: CommandsHost): {
@@ -296,6 +301,8 @@ export function useCommands({
         }
       case "insert-table":
         return { disabled: !client || !focusedMarkdown }
+      case "insert-template":
+        return { disabled: !client || !focusedText }
       case "toggle-source":
         return { disabled: !hasViewModes(focusedTab) }
       case "toggle-hidden-files":
@@ -503,6 +510,9 @@ export function useCommands({
         break
       case "insert-link":
         insertLink()
+        break
+      case "insert-template":
+        insertTemplate()
         break
       case "insert-table":
         withFocusedView(insertTable)

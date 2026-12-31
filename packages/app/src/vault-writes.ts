@@ -123,9 +123,9 @@ export function vaultWrites(): VaultWrites {
           return path
         },
         async createFromTemplate(...args) {
-          const path = await client.createFromTemplate(...args)
-          tell({ added: [path] })
-          return path
+          const made = await client.createFromTemplate(...args)
+          tell({ added: [made.path] })
+          return made
         },
         async changeFolderSettings(folder, changes) {
           await client.changeFolderSettings(folder, changes)

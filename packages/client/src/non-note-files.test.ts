@@ -92,19 +92,19 @@ it("makes a file from a template through the native command", async () => {
   const calls: { command: string; args?: Record<string, unknown> }[] = []
   const invoke = (async (command: string, args?: Record<string, unknown>) => {
     calls.push({ command, args })
-    return "Work/Monday.typ"
+    return { path: "Work/Monday.typ" }
   }) as Invoke
   const client = createTauriClient(invoke)
   const now = "2026-03-07T14:05:09"
 
-  const path = await client.createFromTemplate(
+  const made = await client.createFromTemplate(
     "Templates/Day.typ",
     "Work",
     "Monday",
     now,
   )
 
-  expect(path).toBe("Work/Monday.typ")
+  expect(made).toEqual({ path: "Work/Monday.typ" })
   expect(calls).toEqual([
     {
       command: "create_from_template",

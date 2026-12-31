@@ -54,6 +54,7 @@ pub(crate) use sweep::spread;
 use sweep::{Due, FOLDERS, Sweep, indexable};
 pub(crate) use sweep::{LISTS, READS};
 pub use sweep::{SweepStep, sweep_pause};
+pub use templates::MadeFile;
 use tree_changes::Told;
 
 /// A note created under a parent by [`Vault::create_child_note`].
@@ -67,6 +68,9 @@ pub struct ChildNote {
     /// The links its parent's move breaks: planned, not applied, as those of
     /// [`Vault::move_rewrites`]. Empty when the parent stays.
     pub rewrites: Vec<LinkRewrite>,
+    /// [`MadeFile::cursor`], when it was made from a template.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<usize>,
 }
 
 /// A folder or file of the vault that Rocky may not or cannot read
@@ -605,11 +609,12 @@ impl<S: Storage> Vault<S> {
                 return self.fill_plain_note(parent, folder, child).await;
             }
         };
-        let path = self.create_child(&folder, name, template).await?;
+        let MadeFile { path, cursor } = self.create_child(&folder, name, template).await?;
         Ok(ChildNote {
             path,
             parent: parent.clone(),
             rewrites: Vec::new(),
+            cursor,
         })
     }
 
@@ -636,13 +641,16 @@ impl<S: Storage> Vault<S> {
         folder: &VaultPath,
         name: &str,
         template: Option<(&VaultPath, &TemplateValues)>,
-    ) -> Result<VaultPath> {
+    ) -> Result<MadeFile> {
         match template {
             Some((template, values)) => {
                 self.create_from_template(template, folder, name, values)
                     .await
             }
-            None => self.create_note(folder, name).await,
+            None => {
+                let path = self.create_note(folder, name).await?;
+                Ok(MadeFile { path, cursor: None })
+            }
         }
     }
 
@@ -690,10 +698,13 @@ impl<S: Storage> Vault<S> {
         // First, so that nothing has moved when there is no room for it.
         let made = match child {
             NewChild::Note { name, template } => self.create_child(&folder, name, template).await,
-            NewChild::Clone(path) => self.show_in(path, &folder).await.map(|()| path.clone()),
+            NewChild::Clone(path) => self.show_in(path, &folder).await.map(|()| MadeFile {
+                path: path.clone(),
+                cursor: None,
+            }),
         };
-        let path = match made {
-            Ok(path) => path,
+        let MadeFile { path, cursor } = match made {
+            Ok(made) => made,
             Err(error) => {
                 if is_new {
                     self.drop_empty(&folder).await?;
@@ -709,6 +720,7 @@ impl<S: Storage> Vault<S> {
             path,
             parent: moved,
             rewrites,
+            cursor,
         })
     }
 

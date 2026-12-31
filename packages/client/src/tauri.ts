@@ -73,6 +73,8 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     copyFile: (path) => call("copy_file", { path }),
     createFromTemplate: (template, folder, name, now) =>
       call("create_from_template", { template, folder, name, now }),
+    insertTemplate: (template, note, now) =>
+      call("insert_template", { template, note, now }),
     createFolder: (folder, name) => call("create_folder", { folder, name }),
     rename: (path, name) => call("rename", { path, name }),
     moveTo: (path, folder) => call("move_to", { path, folder }),

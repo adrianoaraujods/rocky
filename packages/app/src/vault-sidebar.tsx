@@ -178,6 +178,8 @@ export type VaultSidebarProps = {
   onOpenWebLink?: (url: string, system: boolean) => void
   /** A note was made at `path` and is about to open, to be written in. */
   onNoteCreated?: (path: string) => void
+  /** Where the cursor goes in the note at `path`, in its text, once it opens. */
+  onCursor?: (path: string, offset: number) => void
   onOpenInternetShortcut?: (path: string) => Promise<void>
   /** Opens a file through its enabled plugin's document-type contribution. */
   onOpenPluginFile?: (
