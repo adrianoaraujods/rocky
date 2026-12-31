@@ -104,6 +104,18 @@ const marksField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 })
 
+/** The underlined word that all of `from` to `to` is in, if there is one. */
+export function misspelledAt(
+  state: EditorState,
+  { from, to }: TextSpan,
+): TextSpan | undefined {
+  let found: TextSpan | undefined
+  state.field(marksField, false)?.between(from, to, (start, end) => {
+    if (start <= from && to <= end) found = { from: start, to: end }
+  })
+  return found
+}
+
 /**
  * Underlines the words on screen that `checker` calls wrong, but for the one
  * being typed.

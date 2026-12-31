@@ -10,8 +10,7 @@ const OTHER = 1
 const SPACE = 1.2
 
 const letters = (word: string) => [...word.normalize().toLowerCase()]
-const bare = (letter: string) =>
-  letter.normalize("NFD").replace(/\p{M}/gu, "")
+const bare = (letter: string) => letter.normalize("NFD").replace(/\p{M}/gu, "")
 
 /** How far `word` is from what was meant: the mistakes made in it, summed. */
 function distance(word: string, meant: string): number {
@@ -25,7 +24,8 @@ function distance(word: string, meant: string): number {
       const same =
         letter === wanted ? 0 : bare(letter) === bare(wanted) ? ACCENT : OTHER
       const extra = letter === from[i - 1] ? DOUBLED : OTHER
-      const missing = wanted === " " ? SPACE : wanted === to[j - 1] ? DOUBLED : OTHER
+      const missing =
+        wanted === " " ? SPACE : wanted === to[j - 1] ? DOUBLED : OTHER
       const isSwapped = letter === to[j - 1] && wanted === from[i - 1]
       next.push(
         Math.min(
@@ -59,7 +59,7 @@ export function rank(
       place,
       far: distance(word, suggestion),
     }))
-    .sort((one, other) => one.far - other.far || one.place - other.place)
+    .toSorted((one, other) => one.far - other.far || one.place - other.place)
     .slice(0, MOST_SUGGESTIONS)
     .map(({ suggestion }) => suggestion)
 }

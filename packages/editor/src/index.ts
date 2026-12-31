@@ -57,7 +57,12 @@ export {
   rockyCompletions,
 } from "./rocky-completion.ts"
 export { propertiesHeaderEnd } from "./properties.ts"
-export { type ProseReader, type SpellChecker, spelling } from "./spelling.ts"
+export {
+  misspelledAt,
+  type ProseReader,
+  type SpellChecker,
+  spelling,
+} from "./spelling.ts"
 export { TYPST_EDITOR_LINE_HEIGHT, typstTheme } from "./theme.ts"
 export {
   type PreviewMode,

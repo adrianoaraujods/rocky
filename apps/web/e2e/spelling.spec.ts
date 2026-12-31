@@ -6,11 +6,13 @@ import {
   openBrowserVault,
   openKept,
   readBrowserVault,
+  rowAction,
   seedBrowserVault,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 
-// Misspelled words are underlined (issue #150). The first compile loads the
+// Misspelled words are underlined (issue #150), corrected from the note's menu
+// and added to the vault's own words (issue #163). The first compile loads the
 // engine's WASM and fonts.
 test.setTimeout(120_000)
 
@@ -166,4 +168,101 @@ test("without a network the language stays on, and Rocky says so", async ({
   await page.getByRole("button", { name: "Try again" }).click()
   await expect(underlined(page)).toHaveText(["wrod"])
   await expect(notice).toBeHidden()
+})
+
+const menuItems = (page: Page) =>
+  page.getByRole("menu", { name: "Writing" }).getByRole("menuitem")
+
+test("a suggestion takes the place of the word, in its formatting", async ({
+  page,
+  context,
+}) => {
+  await serveDictionaries(context)
+  await open(
+    page,
+    { "Note.md": "The **wrod** has.\n\n| a |\n|---|\n| hsa |\n" },
+    "Note",
+  )
+  await choose(page, ENGLISH, true)
+  await expect(underlined(page)).toHaveText(["wrod"])
+  const saved = () => readBrowserVault(page, "Note.md")
+
+  await underlined(page).click({ button: "right" })
+  await expect(menuItems(page).first()).toHaveText("word")
+  await expect(
+    menuItems(page).filter({ hasText: "Add to dictionary" }),
+  ).toBeVisible()
+  await menuItems(page).first().click()
+  await expect.poll(saved).toContain("The **word** has.")
+  await expect(underlined(page)).toHaveCount(0)
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect.poll(saved).toContain("The **wrod** has.")
+
+  // A right word has the usual menu.
+  await page
+    .getByText("has.")
+    .click({ button: "right", position: { x: 5, y: 8 } })
+  await expect(page.getByRole("menu", { name: "Writing" })).toBeVisible()
+  await expect(
+    menuItems(page).filter({ hasText: "Add to dictionary" }),
+  ).toHaveCount(0)
+  await page.keyboard.press("Escape")
+
+  // In a table, below what the table has.
+  await page.getByRole("cell", { name: "hsa" }).click()
+  const inCell = page.getByRole("table").locator(".cm-misspelled")
+  await expect(inCell).toHaveText("hsa")
+  await inCell.click({ button: "right" })
+  await page.getByRole("menuitem", { name: "has", exact: true }).click()
+  await expect.poll(saved).toContain("| has |")
+})
+
+test("words added are right in every note, and follow the vault's file", async ({
+  page,
+  context,
+}) => {
+  await serveDictionaries(context)
+  await open(
+    page,
+    {
+      "Note.md": "The rockyish wrod.\n",
+      "Other.typ": "Rockyish has a wrod\n",
+      ".rocky/dictionary.txt": "zed\n",
+    },
+    "Note",
+  )
+  await choose(page, ENGLISH, true)
+  await rowAction(page, "Other", "Open to the right")
+  // Every editor there is, with the block of the Typst note being written.
+  await page.locator(".cm-content").nth(1).click()
+  await page.getByRole("button", { name: "Source", exact: true }).last().click()
+  await expect(underlined(page)).toHaveText([
+    "rockyish",
+    "wrod",
+    "Rockyish",
+    "wrod",
+  ])
+
+  await underlined(page).first().click({ button: "right" })
+  await menuItems(page).filter({ hasText: "Add to dictionary" }).click()
+  await expect(underlined(page)).toHaveText(["wrod", "wrod"])
+  const words = () => readBrowserVault(page, ".rocky/dictionary.txt")
+  await expect.poll(words).toBe("rockyish\nzed\n")
+
+  // Another program edits the file.
+  await seedBrowserVault(page, { ".rocky/dictionary.txt": "wrod\nzed\n" })
+  await expect(underlined(page)).toHaveText(["rockyish", "Rockyish"])
+
+  await page.getByRole("button", { name: "Workspace settings" }).click()
+  const settings = page.getByRole("dialog", { name: "Workspace settings" })
+  const list = settings.getByRole("list", { name: "Your words" })
+  await expect(list.getByRole("listitem")).toHaveText([/^wrod/, /^zed/])
+  await settings.getByRole("button", { name: "Remove wrod" }).click()
+  await settings.getByRole("textbox", { name: "Word to add" }).fill("Rockyish")
+  await page.keyboard.press("Enter")
+  await expect(list.getByRole("listitem")).toHaveText([/^Rockyish/, /^zed/])
+  await page.keyboard.press("Escape")
+  // One with a capital is right only as it is written.
+  await expect(underlined(page)).toHaveText(["rockyish", "wrod", "wrod"])
+  expect(await words()).toBe("Rockyish\nzed\n")
 })

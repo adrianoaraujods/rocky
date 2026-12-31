@@ -4,6 +4,7 @@ import { type AppZoom, AppZoomContext } from "./app-zoom.tsx"
 import { FileMenuContext } from "./file-menu.tsx"
 import { NoteIconsProvider } from "./note-icons.tsx"
 import { type PdfPlaces, PdfPlacesContext } from "./pdf-places.ts"
+import { OwnWordsProvider } from "./own-words.tsx"
 import { PropertyUsesProvider } from "./property-suggestions.tsx"
 import { PropertyTypesProvider } from "./property-types.tsx"
 import { SpellingContext } from "./spelling.tsx"
@@ -48,9 +49,11 @@ export function AppContexts({
                     <PropertyTypesProvider {...content}>
                       <PdfPlacesContext value={pdfPlaces}>
                         <SpellingContext value={spelling}>
-                          <WritingContext value={writing}>
-                            {children}
-                          </WritingContext>
+                          <OwnWordsProvider {...content}>
+                            <WritingContext value={writing}>
+                              {children}
+                            </WritingContext>
+                          </OwnWordsProvider>
                         </SpellingContext>
                       </PdfPlacesContext>
                     </PropertyTypesProvider>

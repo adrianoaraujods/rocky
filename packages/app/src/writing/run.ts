@@ -220,6 +220,37 @@ export function runWriting(
   })
 }
 
+/** A word in an editor, as it was when the menu opened. */
+export type Word = {
+  editor: EditorView
+  from: number
+  to: number
+  text: string
+}
+
+/** Puts `by` in place of `word`, as one step to undo. */
+export function replaceWord(
+  { editor, from, to, text }: Word,
+  by: string,
+  tell: RunHost["tell"],
+): void {
+  const { state } = editor
+  if (
+    !editor.dom.isConnected ||
+    state.readOnly ||
+    state.sliceDoc(from, to) !== text
+  ) {
+    tell(`“${text}” was not replaced, as the note changed meanwhile.`)
+    return
+  }
+  make(editor, {
+    changes: [{ from, to, insert: by }],
+    cursor: from + by.length,
+  })
+  editor.focus()
+  tell(undefined)
+}
+
 const nameOf = (command: WritingCommand) =>
   `“${itemOf(command).label.replace("…", "")}”`
 

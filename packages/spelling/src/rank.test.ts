@@ -4,7 +4,10 @@ import { rank } from "./rank.ts"
 
 it("puts missing accents before other mistakes, and those before splits", () => {
   expect(
-    rank("ate", [["a te", "ato", "até"], ["ate one", "ante"]]),
+    rank("ate", [
+      ["a te", "ato", "até"],
+      ["ate one", "ante"],
+    ]),
   ).toEqual(["até", "ato", "ante", "a te", "ate one"])
 })
 

@@ -132,6 +132,24 @@ export function ContextMenuGroup({
   )
 }
 
+/** Items that belong together, without a visible label. */
+export function ContextMenuItems({
+  label,
+  className,
+  children,
+}: {
+  /** What they are, to a screen reader. */
+  label: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <MenuPrimitive.Group aria-label={label} className={className}>
+      {children}
+    </MenuPrimitive.Group>
+  )
+}
+
 export function ContextMenuSeparator() {
   return <MenuPrimitive.Separator className="bg-border -mx-1 my-1 h-px" />
 }

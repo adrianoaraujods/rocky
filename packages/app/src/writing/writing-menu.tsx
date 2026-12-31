@@ -21,6 +21,7 @@ import { type Format, FORMATS, formatOf, subtract } from "./marks.ts"
 import { type MenuAnchor, noteIn, type WritingHost } from "./note-input.ts"
 import { paragraphOf } from "./paragraphs.ts"
 import { readNow } from "./run.ts"
+import { misspelledWord, useSpellingItems } from "./spelling-items.tsx"
 
 /** What the notes and their menu use of the app; it stays the same object. */
 export type Writing = WritingHost & {
@@ -28,6 +29,8 @@ export type Writing = WritingHost & {
   shortcutOf(command: WritingCommand | "insert-template"): string | undefined
   /** Asks for a template; undefined where there are none. */
   insertTemplate(): ((view: EditorView) => void) | undefined
+  /** Says why nothing was done; undefined once something was. */
+  tell(message: string | undefined): void
 }
 
 export const WritingContext = createContext<Writing | undefined>(undefined)
@@ -103,6 +106,8 @@ export function WritingItems({
   view: EditorView
 }) {
   const [read] = useState(() => readSelection(view))
+  const [wrong] = useState(() => misspelledWord(writingEditor(view)))
+  const spelling = useSpellingItems(wrong, writing.tell)
   useEffect(() => {
     const editor = writingEditor(view)
     const release = [view, ...(editor === view ? [] : [editor])].map(holdOpen)
@@ -145,7 +150,10 @@ export function WritingItems({
   if (read.readOnly)
     return (
       <ContextMenuSections
-        sections={[[item("select-all"), item("copy", needsSelection)]]}
+        sections={[
+          spelling,
+          [item("select-all"), item("copy", needsSelection)],
+        ]}
       />
     )
 
@@ -180,6 +188,7 @@ export function WritingItems({
   return (
     <ContextMenuSections
       sections={[
+        spelling,
         [
           item("add-link", { unavailable: read.noFormats }),
           item("add-external-link", { unavailable: read.noFormats }),

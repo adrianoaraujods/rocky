@@ -34,6 +34,8 @@ function fakeSpelling() {
     isReady: () => false,
     isWrong: () => undefined,
     check: async () => {},
+    setWords: () => {},
+    suggest: async () => [],
   }
   return {
     spelling,

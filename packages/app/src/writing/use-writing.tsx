@@ -91,6 +91,7 @@ export function useWriting(host: {
       },
       run: (command, view) =>
         runWriting(command, view, { links, tell, chooseEmbed }),
+      tell,
       openMenu: (view, anchor) => setRequest({ view, anchor }),
       shortcutOf(command) {
         const key = keybindings.current.find(

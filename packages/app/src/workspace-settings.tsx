@@ -11,6 +11,7 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "@rocky/ui/components/tabs"
 import { useEffect, useId, useState } from "react"
 
 import { ZoomSetting } from "./app-zoom.tsx"
+import { OwnWordsSetting } from "./own-words.tsx"
 import {
   BUILT_IN_PLUGINS,
   CORE_PLUGIN_ID,
@@ -145,6 +146,7 @@ export function WorkspaceSettingsPanel({
               ),
             )}
             <SpellingSetting settings={settings} onChange={change} />
+            <OwnWordsSetting />
             <SnippetToggles
               settings={settings}
               snippets={snippets}
