@@ -43,6 +43,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "NotANote",
   "InvalidPath",
   "InvalidProperties",
+  "InvalidWord",
   "Storage",
   "InvalidName",
   "AlreadyExists",
@@ -251,6 +252,12 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().setPropertyType(...request.args)
       case "setPropertyHidden":
         return open().setPropertyHidden(...request.args)
+      case "readDictionary":
+        return open().readDictionary()
+      case "addWord":
+        return open().addWord(...request.args)
+      case "removeWord":
+        return open().removeWord(...request.args)
       case "search":
         return open().search(...request.args)
       case "pendingText":

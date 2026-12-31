@@ -131,6 +131,9 @@ export type Calls = {
     args: [key: string, type: PropertyType | null]
     result: undefined
   }
+  readDictionary: { args: []; result: string[] }
+  addWord: { args: [word: string]; result: undefined }
+  removeWord: { args: [word: string]; result: undefined }
   search: { args: [query: string]; result: SearchResult[] }
   pendingText: { args: [documentType: string]; result: string[] }
   contentHash: { args: [path: string]; result: string | null }

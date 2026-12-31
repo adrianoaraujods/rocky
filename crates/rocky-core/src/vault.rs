@@ -31,6 +31,7 @@ use crate::{
 };
 
 mod convert;
+mod dictionary;
 mod folders;
 mod moves;
 mod property_types;
@@ -141,6 +142,9 @@ pub struct Vault<S> {
     unreadable: BTreeMap<VaultPath, String>,
     /// What those who show the tree were told of it.
     told: Told,
+    /// The hash of the user's own words when the watcher last told of them,
+    /// if there were any; `None` until someone reads them.
+    dictionary: Option<Option<u64>>,
 }
 
 impl<S: Storage> Vault<S> {
@@ -239,6 +243,7 @@ impl<S: Storage> Vault<S> {
             read_early: Mutex::default(),
             unreadable: BTreeMap::new(),
             told: Told::new(),
+            dictionary: None,
         })
     }
 
@@ -1234,7 +1239,9 @@ pub struct IndexDelta {
     /// Paths the index held but storage no longer does: deleted outside
     /// Rocky. A deleted folder is listed with everything inside it.
     pub removed: Vec<VaultPath>,
-    /// Paths whose content changed outside Rocky (notes, by content hash).
+    /// Paths whose content changed outside Rocky (notes, by content hash). The
+    /// user's own words, `.rocky/dictionary.txt`, are told of whoever changed
+    /// them, once they were read ([`Vault::read_dictionary`]).
     pub changed: Vec<VaultPath>,
 }
 

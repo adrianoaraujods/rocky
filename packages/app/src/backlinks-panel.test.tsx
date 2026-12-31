@@ -145,6 +145,9 @@ function fakeClient(): Client {
     propertyTypes: async () => [],
     setPropertyType: async () => {},
     setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
     newNoteTemplate: async () => null,
     folderSettings: async () => ({
       settings: { templates: {} },

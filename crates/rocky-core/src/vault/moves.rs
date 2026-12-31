@@ -405,6 +405,7 @@ impl<S: Storage> Vault<S> {
             read_early: Mutex::default(),
             unreadable: BTreeMap::new(),
             told: Told::default(),
+            dictionary: None,
         }
     }
 

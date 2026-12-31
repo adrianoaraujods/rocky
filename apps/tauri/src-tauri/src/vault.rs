@@ -59,6 +59,7 @@ impl From<rocky_core::Error> for CommandError {
             Error::NotFound(_) => "NotFound",
             Error::NotANote(_) => "NotANote",
             Error::InvalidProperties(_) => "InvalidProperties",
+            Error::InvalidWord(_) => "InvalidWord",
             Error::Storage(_) => "Storage",
             Error::InvalidName { .. } => "InvalidName",
             Error::AlreadyExists(_) => "AlreadyExists",
@@ -504,6 +505,24 @@ pub async fn set_property_hidden(
 ) -> Result<()> {
     let mut vault = open.turn("setPropertyHidden").await?;
     Ok(vault.set_property_hidden(&key, hidden).await?)
+}
+
+/// The words the user added to the vault's spelling (issue #163).
+#[tauri::command]
+pub async fn read_dictionary(open: tauri::State<'_, OpenVault>) -> Result<Vec<String>> {
+    Ok(open.turn("readDictionary").await?.read_dictionary().await?)
+}
+
+/// Adds a word to them.
+#[tauri::command]
+pub async fn add_word(open: tauri::State<'_, OpenVault>, word: String) -> Result<()> {
+    Ok(open.turn("addWord").await?.add_word(&word).await?)
+}
+
+/// Takes a word out of them.
+#[tauri::command]
+pub async fn remove_word(open: tauri::State<'_, OpenVault>, word: String) -> Result<()> {
+    Ok(open.turn("removeWord").await?.remove_word(&word).await?)
 }
 
 /// The notes that link to the note at `path`, sorted by path (issue #65):

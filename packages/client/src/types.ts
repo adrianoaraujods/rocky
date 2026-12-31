@@ -355,6 +355,22 @@ export interface Client {
   setPropertyHidden(key: string, hidden: PropertyHiding | null): Promise<void>
 
   /**
+   * The words the user added to the vault's spelling, from its
+   * `.rocky/dictionary.txt`. Once they were read, `watchVault` has that file
+   * among those changed whenever it changes, by Rocky too.
+   */
+  readDictionary(): Promise<string[]>
+
+  /**
+   * Adds `word` to them as it is written. `InvalidWord`
+   * when it is not one word.
+   */
+  addWord(word: string): Promise<void>
+
+  /** Takes `word` out of them. */
+  removeWord(word: string): Promise<void>
+
+  /**
    * Searches every note's content for `query`, case-insensitively (issue
    * #71). Matching notes are sorted by path and carry each matching line as
    * context. Other files are not searched; an empty query matches nothing.
@@ -1082,6 +1098,8 @@ export type ClientErrorCode =
   | "LinksNotUpdated"
   /** The properties cannot be written into the note. */
   | "InvalidProperties"
+  /** Not one word, to add to the user's own. */
+  | "InvalidWord"
   /** The user did not let Rocky reach the vault's folder. */
   | "PermissionDenied"
   /** The storage behind the vault failed. */

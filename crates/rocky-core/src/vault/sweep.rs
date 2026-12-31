@@ -1,5 +1,6 @@
 //! Finding what changed in the vault outside Rocky, a step at a time.
 
+use super::dictionary::dictionary_path;
 use super::*;
 use crate::contain::contained_async;
 use crate::storage::{Changed, Changes};
@@ -34,10 +35,19 @@ impl<S: Storage> Vault<S> {
     /// meanwhile is left as it is, for the next sweep to look at.
     pub async fn sweep_step(&mut self) -> Result<SweepStep> {
         // Nothing that needs the notes is answered before they are all read.
-        if self.indexed {
+        let step = if self.indexed {
             self.step(LISTS, READS).await
         } else {
             self.step(FIRST_LISTS, FIRST_READS).await
+        }?;
+        match step {
+            // It is not in the index, as nothing in `.rocky/` is.
+            SweepStep::Done(delta) if self.dictionary_changed().await => {
+                let mut delta = delta.unwrap_or_default();
+                delta.changed.insert(0, dictionary_path()?);
+                Ok(SweepStep::Done(Some(delta)))
+            }
+            step => Ok(step),
         }
     }
 

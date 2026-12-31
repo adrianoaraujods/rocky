@@ -1073,6 +1073,22 @@ async fn a_property_is_hidden_until_it_is_shown_again() {
 }
 
 #[tokio::test]
+async fn words_are_added_to_the_vaults_spelling_and_removed() {
+    let mut server = Server::signed_in(&[(".rocky/dictionary.txt", "one\n")]).await;
+    for (method, word, expected) in [
+        ("addWord", "Rocky", json!(["Rocky", "one"])),
+        ("removeWord", "one", json!(["Rocky"])),
+    ] {
+        let done = server.call(method, json!({ "word": word })).await;
+        assert_eq!(done.status, StatusCode::OK);
+        let words = server.call("readDictionary", json!({})).await;
+        assert_eq!(words.json(), expected);
+    }
+    let refused = server.call("addWord", json!({ "word": "two words" })).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn a_folder_is_given_settings_and_new_notes_start_from_its_template() {
     let mut server = Server::signed_in(&[
         ("Work/Sub/A.typ", ""),

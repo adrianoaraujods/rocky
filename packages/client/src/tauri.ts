@@ -30,6 +30,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "NotANote",
   "InvalidPath",
   "InvalidProperties",
+  "InvalidWord",
   "Storage",
   "InvalidName",
   "AlreadyExists",
@@ -115,6 +116,9 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     setPropertyType: (key, type) => call("set_property_type", { key, type }),
     setPropertyHidden: (key, hidden) =>
       call("set_property_hidden", { key, hidden }),
+    readDictionary: () => call("read_dictionary"),
+    addWord: (word) => call("add_word", { word }),
+    removeWord: (word) => call("remove_word", { word }),
     search: (query) => call("search", { query }),
     pendingText: (documentType) => call("pending_text", { documentType }),
     contentHash: (path) => call("content_hash", { path }),

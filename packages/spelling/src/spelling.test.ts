@@ -20,9 +20,9 @@ wasm.initSync({
 })
 
 const files: Record<string, string> = {
-  "en.aff": "SET UTF-8\n",
+  "en.aff": "SET UTF-8\nTRY ntehod'\n",
   "en.dic": "3\nnote\nthe\ndon't\n",
-  "pt.aff": "SET UTF-8\n",
+  "pt.aff": "SET UTF-8\nTRY anot\nMAP 2\nMAP aãAÃ\nMAP cçCÇ\n",
   "pt.dic": "3\nnota\nação\nguarda-chuva\n",
 }
 const file = (url: string) => ({
@@ -167,4 +167,33 @@ it("can turn a language off and on again while it loads", async () => {
   spelling.choose(["en"])
   await settled()
   expect(await wrong("the", "teh")).toEqual(["teh"])
+})
+
+it("takes the user's own words for right, with a capital if they have none", async () => {
+  const { spelling, settled, wrong } = setUp()
+  spelling.choose(["en"])
+  await settled()
+  const words = ["typst", "Typst", "TYPST", "Rocky", "rocky", "ROCKY", "d’água"]
+  expect(await wrong(...words)).toEqual(words)
+
+  const changed = vi.fn<() => void>()
+  spelling.subscribe(changed)
+  // As another program may write them.
+  spelling.setWords(["typst", "Rocky", "d'água".normalize("NFD")])
+  expect(changed).toHaveBeenCalledOnce()
+  expect(await wrong(...words)).toEqual(["rocky", "ROCKY"])
+
+  spelling.setWords([])
+  expect(await wrong(...words)).toEqual(words)
+})
+
+it("suggests what the chosen languages have, the likeliest first", async () => {
+  const { spelling, settled } = setUp()
+  spelling.choose(["en", "pt"])
+  await settled()
+  expect(await spelling.suggest("noet")).toEqual(["note", "nota"])
+  expect(await spelling.suggest("acao")).toEqual(["ação"])
+  expect(await spelling.suggest("Dont")).toContain("Don't")
+  expect(await spelling.suggest("dn’t")).toContain("don’t")
+  expect(await spelling.suggest("xkcdwq")).toEqual([])
 })

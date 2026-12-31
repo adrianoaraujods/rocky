@@ -26,10 +26,10 @@ impl Turn {
             "tree" | "readNote" | "readFile" | "openFile" | "showInExplorer" | "writeNote"
             | "writeFile" | "writeFileBytes" | "createNote" | "createFile" | "copyFile"
             | "createFromTemplate" | "insertTemplate" | "newNoteTemplate" | "folderSettings"
-            | "createFolder" | "readSettings" | "hasSettings" | "listSnippets" | "listPlugins"
-            | "readPluginFile" | "readLayout" | "writeLayout" | "readProperties"
-            | "writeProperties" | "exportVault" | "recentVaults" | "removeRecentVault"
-            | "lastVault" => Self::Files,
+            | "createFolder" | "readDictionary" | "addWord" | "removeWord" | "readSettings"
+            | "hasSettings" | "listSnippets" | "listPlugins" | "readPluginFile" | "readLayout"
+            | "writeLayout" | "readProperties" | "writeProperties" | "exportVault"
+            | "recentVaults" | "removeRecentVault" | "lastVault" => Self::Files,
             "resolveLink" | "resolveParent" | "linkTarget" | "noteHeadings" | "listNotes"
             | "listProperties" | "propertyTypes" | "search" | "pendingText" | "contentHash"
             | "setText" | "clearText" | "backlinks" | "sheetBacklinks" | "unreadLinks"
@@ -57,7 +57,7 @@ mod tests {
         ] {
             assert_eq!(Turn::of(call), Turn::Notes, "{call}");
         }
-        for call in ["tree", "readNote", "writeNote", "readLayout"] {
+        for call in ["tree", "readNote", "writeNote", "readLayout", "addWord"] {
             assert_eq!(Turn::of(call), Turn::Files, "{call}");
         }
     }

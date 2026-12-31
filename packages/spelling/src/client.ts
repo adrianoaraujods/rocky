@@ -1,5 +1,6 @@
 import type { Dictionary } from "./dictionaries.ts"
-import type { Port, Request, Response } from "./protocol.ts"
+import type { Answer, Port, Request, Response } from "./protocol.ts"
+import { rank } from "./rank.ts"
 
 /** How far a chosen language is; `problem` says why it cannot be checked. */
 export type LanguageState = {
@@ -32,6 +33,29 @@ export type Spelling = {
   isWrong(word: string): boolean | undefined
   /** Looks `words` up in the chosen languages, for `isWrong`. */
   check(words: readonly string[]): Promise<void>
+  /**
+   * The user's own words, right in every language. One in lower case is right
+   * with a capital too; one with capitals only as it is written.
+   */
+  setWords(words: readonly string[]): void
+  /** A few words that may have been meant by a wrong one, the likeliest first. */
+  suggest(word: string): Promise<string[]>
+}
+
+/** How the user's own words are compared: phones type another apostrophe. */
+const plain = (word: string) => word.normalize().replaceAll("’", "'")
+
+/** Whether the user's own `words` have `word`. */
+function isOwn(words: ReadonlySet<string>, word: string): boolean {
+  if (words.size === 0) return false
+  const written = plain(word)
+  if (words.has(written)) return true
+  const lower = written.toLowerCase()
+  const [first = ""] = lower
+  const capital = first.toUpperCase() + lower.slice(first.length)
+  return (
+    (written === capital || written === lower.toUpperCase()) && words.has(lower)
+  )
 }
 
 type Chosen = LanguageState & {
@@ -48,11 +72,12 @@ export function createSpelling(
   let nextId = 0
   const pending = new Map<
     number,
-    { resolve: (right?: boolean[]) => void; reject: (error: Error) => void }
+    { resolve: (answer: Answer) => void; reject: (error: Error) => void }
   >()
   const listeners = new Set<() => void>()
   let chosen: Chosen[] = []
   let shown: readonly LanguageState[] = []
+  let own: ReadonlySet<string> = new Set()
 
   function open(): Port {
     const opened = connect()
@@ -60,7 +85,7 @@ export function createSpelling(
       const response = event.data
       const waiting = pending.get(response.id)
       pending.delete(response.id)
-      if (response.ok) waiting?.resolve(response.right)
+      if (response.ok) waiting?.resolve(response)
       else waiting?.reject(new Error(response.error))
     })
     opened.start?.()
@@ -72,7 +97,7 @@ export function createSpelling(
       ? Omit<R, "id">
       : never
     : never
-  function call(request: Call): Promise<boolean[] | undefined> {
+  function call(request: Call): Promise<Answer> {
     const id = nextId++
     port ??= open()
     port.postMessage({ ...request, id })
@@ -141,6 +166,7 @@ export function createSpelling(
     isReady,
     isWrong(word) {
       if (!isReady()) return undefined
+      if (isOwn(own, word)) return false
       const answers = chosen.map(({ right }) => right.get(word))
       if (answers.includes(true)) return false
       return answers.includes(undefined) ? undefined : true
@@ -151,7 +177,7 @@ export function createSpelling(
           const unknown = words.filter((word) => !language.right.has(word))
           if (language.state !== "ready" || unknown.length === 0) return
           try {
-            const right = await call({
+            const { right } = await call({
               method: "check",
               language: language.id,
               words: unknown,
@@ -163,6 +189,30 @@ export function createSpelling(
           }
         }),
       )
+    },
+    setWords(words) {
+      const next = new Set(words.map(plain))
+      if (next.size === own.size && [...next].every((word) => own.has(word)))
+        return
+      own = next
+      for (const listener of listeners) listener()
+    },
+    async suggest(word) {
+      const asked = plain(word)
+      const answers = await Promise.all(
+        chosen
+          .filter(({ state }) => state === "ready")
+          .map(({ id }) =>
+            call({ method: "suggest", language: id, word: asked }),
+          ),
+      )
+      const found = rank(
+        asked,
+        answers.map(({ suggestions }) => suggestions ?? []),
+      )
+      return word.includes("’")
+        ? found.map((one) => one.replaceAll("'", "’"))
+        : found
     },
   }
 }

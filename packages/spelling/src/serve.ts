@@ -1,6 +1,6 @@
 import type * as Wasm from "../wasm/rocky_spelling.js"
 import type { Dictionary } from "./dictionaries.ts"
-import type { Port, Request, Response } from "./protocol.ts"
+import type { Answer, Port, Request, Response } from "./protocol.ts"
 
 /** The files of a dictionary, by which this device keeps it. */
 export type DictionaryFiles = { aff: Uint8Array; dic: Uint8Array }
@@ -56,7 +56,7 @@ export function serveSpelling(port: Port, host: SpellingHost): void {
     return new Speller(text.decode(files.aff), text.decode(files.dic))
   }
 
-  async function answer(request: Request): Promise<boolean[] | undefined> {
+  async function answer(request: Request): Promise<Answer> {
     const { language } = request
     const known = spellers.get(language)
     switch (request.method) {
@@ -70,7 +70,7 @@ export function serveSpelling(port: Port, host: SpellingHost): void {
           if (spellers.get(language) === opening) spellers.delete(language)
           throw error
         }
-        return undefined
+        return {}
       }
       case "unload":
         spellers.delete(language)
@@ -79,11 +79,16 @@ export function serveSpelling(port: Port, host: SpellingHost): void {
           (speller) => speller.free(),
           () => {},
         )
-        return undefined
+        return {}
       case "check": {
         const speller = await known
         if (!speller) throw new Error("its dictionary is not loaded")
-        return request.words.map((word) => speller.has(word))
+        return { right: request.words.map((word) => speller.has(word)) }
+      }
+      case "suggest": {
+        const speller = await known
+        if (!speller) throw new Error("its dictionary is not loaded")
+        return { suggestions: speller.suggest(request.word) }
       }
     }
   }
@@ -92,7 +97,7 @@ export function serveSpelling(port: Port, host: SpellingHost): void {
   port.addEventListener("message", (event: MessageEvent<Request>) => {
     const { id } = event.data
     answer(event.data).then(
-      (right) => reply({ id, ok: true, right }),
+      (given) => reply({ id, ok: true, ...given }),
       (error: unknown) =>
         reply({
           id,

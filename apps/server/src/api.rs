@@ -68,6 +68,7 @@ impl From<rocky_core::Error> for ApiError {
             Error::InvalidPath(_) => (StatusCode::BAD_REQUEST, "InvalidPath"),
             Error::NotFound(_) => (StatusCode::NOT_FOUND, "NotFound"),
             Error::NotANote(_) => (StatusCode::BAD_REQUEST, "NotANote"),
+            Error::InvalidWord(_) => (StatusCode::BAD_REQUEST, "InvalidWord"),
             Error::InvalidProperties(_) => (StatusCode::BAD_REQUEST, "InvalidProperties"),
             Error::Storage(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Storage"),
             Error::InvalidName { .. } => (StatusCode::BAD_REQUEST, "InvalidName"),
@@ -140,6 +141,9 @@ pub fn router(state: State) -> Router {
         .route("/vault/propertyTypes", post(property_types))
         .route("/vault/setPropertyType", post(set_property_type))
         .route("/vault/setPropertyHidden", post(set_property_hidden))
+        .route("/vault/readDictionary", post(read_dictionary))
+        .route("/vault/addWord", post(add_word))
+        .route("/vault/removeWord", post(remove_word))
         .route("/vault/search", post(search))
         .route("/vault/pendingText", post(pending_text))
         .route("/vault/contentHash", post(content_hash))
@@ -607,6 +611,28 @@ async fn set_property_hidden(
 ) -> Result<()> {
     let mut vault = state.vault.lock().await;
     vault.set_property_hidden(&args.key, args.hidden).await?;
+    Ok(Json(()))
+}
+
+/// The words the user added to the vault's spelling (issue #163).
+async fn read_dictionary(Extract(state): Extract<State>) -> Result<Vec<String>> {
+    Ok(Json(state.vault.lock().await.read_dictionary().await?))
+}
+
+#[derive(Deserialize)]
+struct Word {
+    word: String,
+}
+
+/// Adds a word to them.
+async fn add_word(Extract(state): Extract<State>, Json(args): Json<Word>) -> Result<()> {
+    state.vault.lock().await.add_word(&args.word).await?;
+    Ok(Json(()))
+}
+
+/// Takes a word out of them.
+async fn remove_word(Extract(state): Extract<State>, Json(args): Json<Word>) -> Result<()> {
+    state.vault.lock().await.remove_word(&args.word).await?;
     Ok(Json(()))
 }
 

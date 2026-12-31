@@ -3,7 +3,7 @@
 //! a folder picked with the File System Access API (ADR-0019).
 //!
 //! Errors reach JS as `Error`s whose `name` is the `rocky_core::Error`
-//! variant (`NotFound`, `NotANote`, `InvalidPath`, `InvalidProperties`,
+//! variant (`NotFound`, `NotANote`, `InvalidPath`, `InvalidProperties`, `InvalidWord`,
 //! `Storage`, `InvalidName`, `AlreadyExists`, `DuplicateName`,
 //! `UnknownNoteType`, `InvalidTemplate`, `LinksNotUpdated`).
 //!
@@ -1319,6 +1319,40 @@ impl Vault {
         })
     }
 
+    /// The words the user added to the vault's spelling (issue #163), from
+    /// `.rocky/dictionary.txt`.
+    #[wasm_bindgen(js_name = readDictionary, unchecked_return_type = "Promise<string[]>")]
+    pub fn read_dictionary(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let words = vault.read_dictionary().await.map_err(to_js)?;
+            Ok(serde_wasm_bindgen::to_value(&words)?)
+        })
+    }
+
+    /// Adds `word` to them.
+    #[wasm_bindgen(js_name = addWord, unchecked_return_type = "Promise<void>")]
+    pub fn add_word(&self, word: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.add_word(&word).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Takes `word` out of them.
+    #[wasm_bindgen(js_name = removeWord, unchecked_return_type = "Promise<void>")]
+    pub fn remove_word(&self, word: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.remove_word(&word).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     /// The notes that link to the note at `path`, sorted by path (issue
     /// #65): every note whose links resolve to it, however the
     /// target is written. Empty when none do, or when the target is not a
@@ -1480,6 +1514,7 @@ fn to_js(error: rocky_core::Error) -> JsValue {
         rocky_core::Error::InvalidPath(_) => "InvalidPath",
         rocky_core::Error::NotFound(_) => "NotFound",
         rocky_core::Error::NotANote(_) => "NotANote",
+        rocky_core::Error::InvalidWord(_) => "InvalidWord",
         rocky_core::Error::InvalidProperties(_) => "InvalidProperties",
         rocky_core::Error::Storage(_) => "Storage",
         rocky_core::Error::InvalidName { .. } => "InvalidName",
