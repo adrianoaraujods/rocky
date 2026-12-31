@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, LogicalSize, Manager as _, Runtime, Window};
+use tauri::{AppHandle, Emitter as _, LogicalSize, Manager as _, Runtime, Webview, Window};
 
 /// Keep in step with `WindowFrame` in `packages/client/src/window.ts`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,10 +189,12 @@ pub fn choose_window_frame(
         .map_err(|error| error.to_string())
 }
 
-/// Saves the app's scale and gives it to every webview there is.
+/// Saves the app's scale, gives it to every webview there is, and tells the
+/// app's other windows.
 #[tauri::command]
 pub fn set_zoom(
     app: AppHandle,
+    caller: Webview,
     settings: tauri::State<'_, WindowSettings>,
     zoom: f64,
 ) -> Result<(), String> {
@@ -202,6 +204,12 @@ pub fn set_zoom(
     }
     for window in app.windows().into_values() {
         fit_window(&window, zoom).map_err(|error| error.to_string())?;
+    }
+    for label in app.windows().into_keys() {
+        if label != caller.label() {
+            app.emit_to(label, "zoom-changed", zoom)
+                .map_err(|error| error.to_string())?;
+        }
     }
     Ok(())
 }

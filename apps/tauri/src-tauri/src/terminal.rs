@@ -337,18 +337,20 @@ pub struct Terminals(Arc<Inner>);
 #[derive(Default)]
 struct Inner {
     next: AtomicU64,
-    open: Mutex<HashMap<u64, Pty>>,
+    /// Each with the label of the window it is in.
+    open: Mutex<HashMap<u64, (String, Pty)>>,
 }
 
 impl Terminals {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Pty>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u64, (String, Pty)>> {
         // A panic while holding the lock leaves a usable map.
         self.0.open.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Starts a terminal and registers it; resolves to its id.
+    /// Starts a terminal for `window` and registers it; resolves to its id.
     pub fn open(
         &self,
+        window: &str,
         spawn: &Spawn,
         on_data: impl FnMut(&[u8]) + Send + 'static,
         on_exit: impl FnOnce(Option<u32>) + Send + 'static,
@@ -362,14 +364,14 @@ impl Terminals {
             drop(ended);
             on_exit(code);
         })?;
-        self.lock().insert(id, pty);
+        self.lock().insert(id, (window.to_owned(), pty));
         Ok(id)
     }
 
     /// Sends text to terminal `id`, without waiting for its program.
     pub fn write(&self, id: u64, data: &str) -> Result<(), String> {
         match self.lock().get(&id) {
-            Some(pty) => pty.write(data.as_bytes()),
+            Some((_, pty)) => pty.write(data.as_bytes()),
             None => Err(format!("terminal {id} is closed")),
         }
     }
@@ -377,7 +379,7 @@ impl Terminals {
     /// Resizes terminal `id`.
     pub fn resize(&self, id: u64, cols: u16, rows: u16) -> Result<(), String> {
         match self.lock().get(&id) {
-            Some(pty) => pty.resize(cols, rows),
+            Some((_, pty)) => pty.resize(cols, rows),
             None => Err(format!("terminal {id} is closed")),
         }
     }
@@ -390,7 +392,13 @@ impl Terminals {
 
     /// Ends every terminal (the app is quitting).
     pub fn close_all(&self) {
-        let ended: Vec<Pty> = self.lock().drain().map(|(_, pty)| pty).collect();
+        let ended: Vec<_> = self.lock().drain().collect();
+        drop(ended);
+    }
+
+    /// Ends the terminals of `window`, which is gone.
+    pub fn close_of(&self, window: &str) {
+        let ended: Vec<_> = self.lock().extract_if(|_, (of, _)| of == window).collect();
         drop(ended);
     }
 
@@ -415,6 +423,7 @@ struct Exit {
 pub async fn terminal_open(
     open: tauri::State<'_, OpenVault>,
     terminals: tauri::State<'_, Terminals>,
+    window: tauri::Window,
     cwd: String,
     cols: u16,
     rows: u16,
@@ -431,6 +440,7 @@ pub async fn terminal_open(
     };
     let data = events.clone();
     terminals.open(
+        window.label(),
         &spawn,
         move |bytes| {
             // A window that is gone ends the program on its own.
@@ -594,6 +604,7 @@ mod tests {
         let (tx, rx) = channel();
         let id = terminals
             .open(
+                "main",
                 &sh("sleep 60", folder.path()),
                 |_| {},
                 move |code| {
@@ -610,12 +621,38 @@ mod tests {
     }
 
     #[test]
+    fn a_window_that_is_gone_takes_only_its_own_terminals() {
+        let dir = tempfile::tempdir().unwrap();
+        let terminals = Terminals::default();
+        let (exited, exits) = channel();
+        for window in ["main", "window-1"] {
+            let exited = exited.clone();
+            terminals
+                .open(
+                    window,
+                    &sh("cat", dir.path()),
+                    |_| {},
+                    move |_| {
+                        let _ = exited.send(window);
+                    },
+                )
+                .unwrap();
+        }
+
+        terminals.close_of("window-1");
+
+        assert_eq!(exits.recv_timeout(Duration::from_secs(10)), Ok("window-1"));
+        assert_eq!(terminals.count(), 1);
+    }
+
+    #[test]
     fn a_shell_that_exits_by_itself_leaves_the_list() {
         let folder = tempfile::tempdir().expect("temp dir");
         let terminals = Terminals::default();
         let (tx, rx) = channel();
         terminals
             .open(
+                "main",
                 &sh("exit 0", folder.path()),
                 |_| {},
                 move |code| {
@@ -636,6 +673,7 @@ mod tests {
         let script = r#"read line; echo "echo:$line""#;
         let a = terminals
             .open(
+                "main",
                 &sh(script, folder.path()),
                 move |bytes| {
                     let _ = a_tx.send(Event::Data(bytes.to_vec()));
@@ -645,6 +683,7 @@ mod tests {
             .expect("opens");
         let b = terminals
             .open(
+                "main",
                 &sh(script, folder.path()),
                 move |bytes| {
                     let _ = b_tx.send(Event::Data(bytes.to_vec()));
@@ -683,6 +722,7 @@ mod tests {
         let data = tx.clone();
         let id = terminals
             .open(
+                "main",
                 &sh(script, folder),
                 move |bytes| {
                     let _ = data.send(Event::Data(bytes.to_vec()));
@@ -706,6 +746,7 @@ mod tests {
         let (tx, rx) = channel();
         let other = terminals
             .open(
+                "main",
                 &sh(r#"read line; echo "got:$line""#, folder.path()),
                 move |bytes| {
                     let _ = tx.send(Event::Data(bytes.to_vec()));
@@ -759,7 +800,7 @@ mod tests {
         let terminals = Terminals::default();
         let script = "trap '' HUP; stty raw -echo; echo ready; exec sleep 5";
         let (stuck, rx) = open_stuck(&terminals, script, folder.path());
-        let gone = terminals.lock().get(&stuck).expect("open").alive.clone();
+        let gone = terminals.lock().get(&stuck).expect("open").1.alive.clone();
         terminals
             .write(stuck, &"x".repeat(LARGE_PASTE))
             .expect("writes");

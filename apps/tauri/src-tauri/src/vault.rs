@@ -34,6 +34,9 @@ pub enum VaultRef {
 pub struct CommandError {
     code: &'static str,
     message: String,
+    /// What the file holds, for a save refused as it changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
 }
 
 impl CommandError {
@@ -41,6 +44,7 @@ impl CommandError {
         Self {
             code,
             message: message.into(),
+            text: None,
         }
     }
 }
@@ -118,27 +122,59 @@ pub async fn read_note(open: tauri::State<'_, OpenVault>, path: String) -> Resul
     Ok(vault.read_note(&VaultPath::new(&path)?).await?)
 }
 
-/// Saves `text` as the note at `path`, creating it when needed.
+/// Fails when the file at `path` no longer has the text `base` that a save was
+/// made on, and gives the text it has: another window, or another program, saved
+/// it. A file that is gone has nothing to be written over.
+async fn still_on(
+    vault: &Vault<FolderStorage>,
+    path: &VaultPath,
+    base: Option<&str>,
+) -> Result<()> {
+    let Some(base) = base else { return Ok(()) };
+    let Some(bytes) = vault.read_file(path).await? else {
+        return Ok(());
+    };
+    // As the app reads it: a byte order mark is no part of the text.
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    if text == base.as_bytes() {
+        return Ok(());
+    }
+    let text = std::str::from_utf8(text)
+        .map_err(|_| CommandError::new("Storage", format!("\"{path}\" is no longer UTF-8 text")))?;
+    Err(CommandError {
+        text: Some(text.to_owned()),
+        ..CommandError::new("Changed", format!("\"{path}\" changed since it was read"))
+    })
+}
+
+/// Saves `text` as the note at `path`, creating it when needed. With `base`, only
+/// over that text.
 #[tauri::command]
 pub async fn write_note(
     open: tauri::State<'_, OpenVault>,
     path: String,
     text: String,
+    base: Option<String>,
 ) -> Result<()> {
     let mut vault = open.turn("writeNote").await?;
-    Ok(vault.write_note(&VaultPath::new(&path)?, &text).await?)
+    let path = VaultPath::new(&path)?;
+    still_on(&vault, &path, base.as_deref()).await?;
+    Ok(vault.write_note(&path, &text).await?)
 }
 
 /// Saves `text` as the existing file at `path` (issue #92): code and other
-/// text files. Never creates the file.
+/// text files. Never creates the file. With `base`, only over that text.
 #[tauri::command]
 pub async fn write_file(
     open: tauri::State<'_, OpenVault>,
     path: String,
     text: String,
+    base: Option<String>,
 ) -> Result<()> {
     let mut vault = open.turn("writeFile").await?;
-    Ok(vault.write_text(&VaultPath::new(&path)?, &text).await?)
+    let path = VaultPath::new(&path)?;
+    still_on(&vault, &path, base.as_deref()).await?;
+    Ok(vault.write_text(&path, &text).await?)
 }
 
 /// Saves `bytes` (base64: Tauri's raw request bodies do not reach Android) as
@@ -1002,7 +1038,7 @@ pub fn no_vault() -> CommandError {
 mod tests {
     use rocky_core::{Error, FolderStorage, NameProblem, Vault, VaultPath};
 
-    use super::{CommandError, on_device, pick_error_code};
+    use super::{CommandError, on_device, pick_error_code, still_on};
 
     fn code(error: Error) -> &'static str {
         CommandError::from(error).code
@@ -1045,6 +1081,32 @@ mod tests {
             assert_eq!(at(path).unwrap_err().code, "NotFound", "{path}");
         }
         assert!(VaultPath::new("../outside.pdf").is_err());
+    }
+
+    #[test]
+    fn a_save_made_on_an_older_text_is_refused_with_the_newer_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Ideas.typ"), "\u{feff}one\r\n").unwrap();
+        tauri::async_runtime::block_on(async {
+            let vault = Vault::open(FolderStorage::new(dir.path()).unwrap())
+                .await
+                .unwrap();
+            let ideas = VaultPath::new("Ideas.typ").unwrap();
+            // As it was read, byte order mark aside.
+            assert!(still_on(&vault, &ideas, Some("one\r\n")).await.is_ok());
+            // Whoever does not say what it was made on writes all the same.
+            assert!(still_on(&vault, &ideas, None).await.is_ok());
+
+            std::fs::write(dir.path().join("Ideas.typ"), "two").unwrap();
+            let refused = still_on(&vault, &ideas, Some("one\r\n")).await.unwrap_err();
+            assert_eq!(
+                (refused.code, refused.text.as_deref()),
+                ("Changed", Some("two"))
+            );
+
+            std::fs::remove_file(dir.path().join("Ideas.typ")).unwrap();
+            assert!(still_on(&vault, &ideas, Some("one")).await.is_ok());
+        });
     }
 
     #[test]

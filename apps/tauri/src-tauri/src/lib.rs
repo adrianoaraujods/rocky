@@ -28,9 +28,10 @@ mod vault;
 mod web_page;
 #[cfg(desktop)]
 mod window_settings;
+#[cfg(desktop)]
+mod windows;
 
 use tauri::Manager as _;
-use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -65,6 +66,9 @@ pub fn run() {
     {
         builder = builder.manage(web_page::WebPages::default());
         builder = builder.manage(selected_file::SelectedFiles::default());
+        builder = builder
+            .manage(windows::Listening::default())
+            .on_window_event(windows::on_event);
     }
 
     #[cfg(target_os = "macos")]
@@ -195,6 +199,18 @@ pub fn run() {
             window_settings::choose_window_frame,
             #[cfg(desktop)]
             window_settings::set_zoom,
+            #[cfg(desktop)]
+            windows::open_window,
+            #[cfg(desktop)]
+            windows::close_window,
+            #[cfg(desktop)]
+            windows::window_listens,
+            #[cfg(desktop)]
+            windows::other_windows,
+            #[cfg(desktop)]
+            windows::show_window,
+            #[cfg(desktop)]
+            windows::window_place,
         ])
         .setup(move |app| {
             // A launch test leaves the user's recent vaults and window alone.
@@ -211,37 +227,23 @@ pub fn run() {
             }
             app.manage(recent);
 
-            let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
+            let init_script = launch_test.enabled().then(|| launch_test.init_script());
             #[cfg(desktop)]
             {
-                let settings = window_settings::WindowSettings::new(
+                app.manage(window_settings::WindowSettings::new(
                     data_dir.map(|dir| dir.join("window.json")),
-                );
-                window = window
-                    .title("Rocky")
-                    .decorations(settings.decorated())
-                    .inner_size(1000.0, 760.0)
-                    .min_inner_size(
-                        window_settings::SMALLEST.width,
-                        window_settings::SMALLEST.height,
-                    );
-                app.manage(settings);
-            }
-            if launch_test.enabled() {
-                window = window.initialization_script(launch_test.init_script());
-            }
-            let window = window.build()?;
-            #[cfg(target_os = "linux")]
-            page_layer::prepare(window.as_ref())?;
-            // Before the page draws anything, so that nothing jumps.
-            #[cfg(desktop)]
-            {
-                let zoom = app.state::<window_settings::WindowSettings>().zoom();
-                window.set_zoom(zoom)?;
-                window_settings::fit_window(&window.as_ref().window(), zoom)?;
+                ));
+                windows::make(app, windows::MAIN, None, init_script)?;
             }
             #[cfg(not(desktop))]
-            let _ = window;
+            {
+                let mut window =
+                    tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default());
+                if let Some(script) = init_script {
+                    window = window.initialization_script(script);
+                }
+                window.build()?;
+            }
 
             // AppImages and dev builds are not installed, so `rocky:` links
             // are registered with the desktop at startup. A launch test
