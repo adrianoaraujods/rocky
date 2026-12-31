@@ -224,6 +224,10 @@ _Avoid_: Macro, plugin
 A language the vault's notes are checked in, chosen in its workspace settings; none at first. A word is misspelled when no chosen language has it, in the prose of a note only. Each device downloads the language's dictionary once and keeps it in its own data, never in the vault ([ADR-0044](docs/adr/0044-spelling-with-hunspell-dictionaries-in-a-worker.md)).
 _Avoid_: Dictionary (the downloaded files, or the user's own words)
 
+**Own words**:
+The words the user added to the vault's spelling, with **Add to dictionary** in a note's menu or in the workspace settings. They are right in every spelling language: one in lower case with a capital too, one with capitals only as it is written. They are kept in `.rocky/dictionary.txt`, one per line and sorted, so that they follow the vault; another program may edit it.
+_Avoid_: Custom dictionary
+
 **Property type**:
 What a property key holds in the whole vault: checkbox, date, date and time, list, number or text. It is worked out from the notes unless the user chose it, and it never changes what is in a note. The user chooses it in the menu of a property's icon, and it is kept in `.rocky/properties.json`. Without that it is the key's type in Obsidian (`.obsidian/types.json`, which Rocky only reads), else the one most notes use; hidden notes do not count. A value that does not fit is edited as text, with a warning. A reserved property has none.
 _Avoid_: Kind, format

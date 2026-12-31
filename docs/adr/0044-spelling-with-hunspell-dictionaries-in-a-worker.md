@@ -26,9 +26,21 @@ It is not in the vault core. The core runs on the server when the vault is there
 
 Hunspell's own program cuts words at some apostrophes and hyphens; the comparison had it take them whole. British English and European Portuguese agreed on every word too, and Spanish and French on all but two each.
 
-**Suggestions need the `MAP` lines taken out of the dictionary.** With those of the Brazilian one, some words took 9 to 25 seconds: `spellbook` tries every combination of similar letters, and its limit on attempts starts anew at each letter. Without them the right word was still among the suggestions for 277 of 278 mistakes, but for only 157 of 250 words written without several of their accents (`abreviacao`), and it is the first suggestion less often than Hunspell's. Checking does not use those lines, so nothing is taken out yet; the ticket that adds suggestions has to.
+**Suggestions need the `MAP` lines taken out of the dictionary.** With those of the Brazilian one, some words took 9 to 25 seconds: `spellbook` tries every combination of similar letters, and its limit on attempts starts anew at each letter. Without them the right word was still among the suggestions for 277 of 278 mistakes, but for only 157 of 250 words written without several of their accents (`abreviacao`), and it is the first suggestion less often than Hunspell's. Checking does not use those lines.
+
+So Rocky takes the `MAP` lines out and uses them itself: it looks up the word with up to three of its letters replaced by similar ones, and stops after 4,000 words. It leaves out what `spellbook` splits into parts that are no words, and orders the rest by how easily each mistake is made, a missing accent before a wrong letter (`rank.ts`). Measured on the same words, in wasm:
+
+| | Portuguese (Brazil) | Without several accents | English (US) |
+|---|---|---|---|
+| Right word among the five shown | 284 of 289 | 224 of 248 | 297 of 299 |
+| Right word first | 233 | 222 | 249 |
+| Time, median and worst | 33 and 431 ms | 50 and 279 ms | 19 and 47 ms |
 
 Typing in a note of 10,000 lines took as long with two languages on as with none: 11 to 12 ms from key to screen in Markdown, and 5 to 7 ms in Typst (medians, Chromium).
+
+## The user's own words
+
+They are the vault's, in `.rocky/dictionary.txt`, and are compared in `@rocky/spelling`, outside the worker, so a word added is right at once in every open note. The vault core changes one line of the file at a time and leaves the others as they are, in what the file has by then. Nothing in `.rocky/` is in the index, so the watcher looks at this file after each sweep, once someone has read it, and tells of it as of any changed file.
 
 ## Considered Options
 
