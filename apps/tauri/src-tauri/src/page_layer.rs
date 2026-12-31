@@ -3,6 +3,8 @@
 //! has no say in where one is. Here the app is in a `GtkOverlay`, with the
 //! pages laid over it where the app says.
 
+use gtk::gdk::{Cursor, EventType, ModifierType, WindowEdge};
+use gtk::glib::Propagation;
 use gtk::prelude::*;
 use tauri::webview::PlatformWebview;
 use tauri::{LogicalPosition, LogicalSize, Runtime, Webview};
@@ -11,10 +13,10 @@ use tauri::{LogicalPosition, LogicalSize, Runtime, Webview};
 /// takes pages. Moving a webview draws it anew, so this comes before it shows
 /// anything.
 ///
-/// The window then holds the layer, which holds the webview: Tauri resizes a
-/// window without a frame by its webviews' edges only where they are that near
-/// to it. The box new webviews are made in is kept in the layer, unseen, so
-/// that a page is first seen in its place.
+/// The box new webviews are made in is kept in the layer, unseen, so that a
+/// page is first seen in its place. The layer is in a frame of its own to turn
+/// off how Tauri resizes a window by its webviews' edges, which it does only
+/// where they are that near to the window: see [`resize_by_edges`].
 pub fn prepare<R: Runtime>(app: &Webview<R>) -> tauri::Result<()> {
     app.with_webview(|webview| {
         let Some(view) = widget(&webview) else {
@@ -43,8 +45,12 @@ pub fn prepare<R: Runtime>(app: &Webview<R>) -> tauri::Result<()> {
         layer.add(&view);
         layer.add_overlay(&holder);
         holder.hide();
-        window.add(&layer);
+        let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        frame.pack_start(&layer, true, true, 0);
+        window.add(&frame);
+        frame.show();
         layer.show();
+        resize_by_edges(&view);
         view.grab_focus();
     })
 }
@@ -72,8 +78,100 @@ pub fn place<R: Runtime>(
         {
             holder.remove(&view);
             layer.add_overlay(&view);
+            resize_by_edges(&view);
         }
     })
+}
+
+/// How near to its window's edge a pointer resizes it.
+const EDGE: i32 = 5;
+
+/// Has a window without a frame resized by its edges where `view` covers them.
+/// Tauri's own way of it takes every move of the pointer on and beyond an edge
+/// from the page, also while a button is down. The page then knows nothing of a
+/// drag that leaves the window, which one of a tab to another window has to.
+fn resize_by_edges(view: &gtk::Widget) {
+    view.connect_motion_notify_event(|view, event| {
+        let held =
+            ModifierType::BUTTON1_MASK | ModifierType::BUTTON2_MASK | ModifierType::BUTTON3_MASK;
+        if event.state().intersects(held) {
+            return Propagation::Proceed;
+        }
+        let Some((_, edge)) = resized_at(view, event.position()) else {
+            return Propagation::Proceed;
+        };
+        if let Some(own) = view.window() {
+            own.set_cursor(Cursor::from_name(&own.display(), cursor_of(edge)).as_ref());
+        }
+        Propagation::Stop
+    });
+    view.connect_button_press_event(|view, event| {
+        if event.button() != gtk::gdk::BUTTON_PRIMARY {
+            return Propagation::Proceed;
+        }
+        let Some((window, edge)) = resized_at(view, event.position()) else {
+            return Propagation::Proceed;
+        };
+        let (x, y) = event.root();
+        window.begin_resize_drag(edge, 1, x as i32, y as i32, event.time());
+        Propagation::Stop
+    });
+    view.connect_touch_event(|view, event| {
+        if event.event_type() == EventType::TouchBegin
+            && let Some(at) = event.coords()
+            && let Some((x, y)) = event.root_coords()
+            && let Some(device) = event.device()
+            && let Some((window, edge)) = resized_at(view, at)
+            && let Some(window) = window.window()
+        {
+            window.begin_resize_drag_for_device(edge, &device, 0, x as i32, y as i32, event.time());
+        }
+        Propagation::Proceed
+    });
+}
+
+/// The window of `view` and its edge at `at` in `view`, where it is resized
+/// from there.
+fn resized_at(view: &gtk::Widget, (x, y): (f64, f64)) -> Option<(gtk::Window, WindowEdge)> {
+    let window = view.toplevel()?.downcast::<gtk::Window>().ok()?;
+    if window.is_decorated() || !window.is_resizable() || window.is_maximized() {
+        return None;
+    }
+    let at = view.translate_coordinates(&window, x as i32, y as i32)?;
+    let size = (window.allocated_width(), window.allocated_height());
+    Some((window, edge_at(at, size)?))
+}
+
+/// The edge of a window of `size` that `x`, `y` is on.
+fn edge_at((x, y): (i32, i32), (width, height): (i32, i32)) -> Option<WindowEdge> {
+    let (left, right) = (x < EDGE, x >= width - EDGE);
+    let (top, bottom) = (y < EDGE, y >= height - EDGE);
+    Some(match (left, right, top, bottom) {
+        (true, _, true, _) => WindowEdge::NorthWest,
+        (true, _, _, true) => WindowEdge::SouthWest,
+        (true, ..) => WindowEdge::West,
+        (_, true, true, _) => WindowEdge::NorthEast,
+        (_, true, _, true) => WindowEdge::SouthEast,
+        (_, true, ..) => WindowEdge::East,
+        (_, _, true, _) => WindowEdge::North,
+        (_, _, _, true) => WindowEdge::South,
+        _ => return None,
+    })
+}
+
+/// The name CSS and GDK have for the pointer at `edge`.
+fn cursor_of(edge: WindowEdge) -> &'static str {
+    match edge {
+        WindowEdge::NorthWest => "nw-resize",
+        WindowEdge::North => "n-resize",
+        WindowEdge::NorthEast => "ne-resize",
+        WindowEdge::West => "w-resize",
+        WindowEdge::East => "e-resize",
+        WindowEdge::SouthWest => "sw-resize",
+        WindowEdge::South => "s-resize",
+        WindowEdge::SouthEast => "se-resize",
+        _ => "default",
+    }
 }
 
 fn widget<R: Runtime>(webview: &PlatformWebview<R>) -> Option<gtk::Widget> {
@@ -90,4 +188,22 @@ fn parent<T: IsA<gtk::Widget>>(widget: &impl IsA<gtk::Widget>) -> Option<T> {
 #[allow(clippy::cast_possible_truncation)]
 fn pixels(length: f64) -> i32 {
     length.clamp(0.0, 32_767.0) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_has_its_edges_and_corners() {
+        let at = |x, y| edge_at((x, y), (800, 600));
+        assert_eq!(at(400, 300), None);
+        assert_eq!(at(5, 5), None);
+        assert_eq!(at(4, 300), Some(WindowEdge::West));
+        assert_eq!(at(795, 300), Some(WindowEdge::East));
+        assert_eq!(at(400, 0), Some(WindowEdge::North));
+        assert_eq!(at(400, 599), Some(WindowEdge::South));
+        assert_eq!(at(0, 0), Some(WindowEdge::NorthWest));
+        assert_eq!(at(799, 599), Some(WindowEdge::SouthEast));
+    }
 }

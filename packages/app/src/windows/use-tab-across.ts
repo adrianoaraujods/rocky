@@ -39,6 +39,9 @@ const NOTE_GAP = 30
  */
 const LATE_DROP_MS = 1000
 
+/** The `pointerId` that WebKit gives the mouse. */
+const MOUSE = 1
+
 /** The action that opens a tab like `tab` at `at`, to measure where it lands. */
 function openingOf({ id, content }: Tab, at: TabPlace): LayoutAction {
   switch (content.type) {
@@ -52,6 +55,48 @@ function openingOf({ id, content }: Tab, at: TabPlace): LayoutAction {
     default:
       return { type: "openTerminal", tabId: `moved:${id}`, at }
   }
+}
+
+/**
+ * WebKitGTK does not see the button go up at the end of the desktop's drag, and
+ * takes the next press for one more button: a `mousedown` without the
+ * `pointerdown` that starts everything here. This gives it one.
+ */
+function healNextPress(signal: AbortSignal) {
+  const once = new AbortController()
+  const listen = {
+    signal: AbortSignal.any([signal, once.signal]),
+    capture: true,
+  }
+  window.addEventListener("pointerdown", () => once.abort(), listen)
+  window.addEventListener(
+    "mousedown",
+    (event) => {
+      const { clientX, clientY, screenX, screenY, button, buttons } = event
+      const { altKey, ctrlKey, metaKey, shiftKey } = event
+      event.target?.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          pointerId: MOUSE,
+          pointerType: "mouse",
+          isPrimary: true,
+          clientX,
+          clientY,
+          screenX,
+          screenY,
+          button,
+          buttons,
+          altKey,
+          ctrlKey,
+          metaKey,
+          shiftKey,
+        }),
+      )
+    },
+    listen,
+  )
 }
 
 /** Whether `event` is in the window of `body`, or in no window's app. */
@@ -129,6 +174,7 @@ export function useTabAcross(options: {
   useEffect(() => {
     if (!peers) return
     const { host } = peers
+    const listeners = new AbortController()
 
     /** Where `tab` of the window `from` lands at `point`. */
     function resolve(
@@ -282,6 +328,7 @@ export function useTabAcross(options: {
       } finally {
         desktopDrag(undefined, host.name)
         peers?.tell({ type: "tab-drag" })
+        healNextPress(listeners.signal)
       }
       if (outcome === "outside") await release(tab)
     }
@@ -343,7 +390,6 @@ export function useTabAcross(options: {
     parts.current = { across, hear }
 
     // The desktop's drag has the events of the DOM.
-    const listeners = new AbortController()
     const listen = { signal: listeners.signal, capture: true }
     const isHere = (event: Event) =>
       isIn(event, latest.current.windowBody.current)

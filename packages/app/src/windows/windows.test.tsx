@@ -771,4 +771,21 @@ describe("a tab dragged by the desktop, on Wayland", () => {
     expect(windows.map(tabsIn)).toEqual([["Plan.md"], ["Home.md"]])
     expect(shell.beside()).toHaveLength(2)
   })
+
+  it("can be dragged again, though its page never saw the button go up", async () => {
+    const { shell, plan } = await dragging()
+    const at = pointOf({ panel: panelOf(plan), at: "centre" })
+    pointer("drop", plan, at)
+    await shell.endDrag("taken")
+    expect(shell.drags()).toBe(false)
+    const tab = tabIn(plan, /Plan/)
+    const { x, y } = tab.getBoundingClientRect()
+    // WebKit gives no `pointerdown` then.
+    const press = { button: 0, buttons: 1, clientX: x + 10, clientY: y + 10 }
+    const mouse = { ...press, pointerId: 1, pointerType: "mouse" }
+    fireEvent.mouseDown(tab, press)
+    fireEvent.pointerMove(tab, { ...mouse, clientX: x + 20 })
+    fireEvent.pointerMove(tab, { ...mouse, clientX: -5 })
+    await waitFor(() => expect(shell.drags()).toBe(true))
+  })
 })
