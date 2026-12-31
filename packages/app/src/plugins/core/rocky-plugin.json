@@ -60,6 +60,11 @@
         "keywords": ["folder"]
       },
       {
+        "id": "change-icon",
+        "title": "Change the open file's icon",
+        "keywords": ["note", "picture"]
+      },
+      {
         "id": "copy-vault-path",
         "title": "Copy the open file's path from the vault folder",
         "keywords": ["clipboard"]

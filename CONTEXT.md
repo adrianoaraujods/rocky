@@ -151,7 +151,7 @@ Display text for a note, from its `title` property; the note name when absent.
 _Avoid_: Name (the name is the identity)
 
 **Icon**:
-What stands for a note wherever Rocky lists it (file tree, tabs, quick open, search, backlinks), from its `icon` property; its document type's icon when that is absent, empty or not text. One or two characters or one emoji show as they are. Else it is the name of a [Lucide](https://lucide.dev/icons) icon, in any case, as `book-open` or `BookOpen`; `lucide:x` is always the icon. Else the first letters of two words, or the first character. Only what is shown is shortened, never the value.
+What stands for a note wherever Rocky lists it (file tree, tabs, quick open, search, backlinks), from its `icon` property; its document type's icon when that is absent, empty or not text. One or two characters or one emoji show as they are. Else it is the name of a [Lucide](https://lucide.dev/icons) icon, in any case, as `book-open` or `BookOpen`; `lucide:x` is always the icon. Else the first letters of two words, or the first character. Only what is shown is shortened, never the value. **Change icon**, in a file's menu, asks for one of the Lucide icons and writes its name in the property; a file that is not a note has no icon of its own.
 
 **Alias**:
 An extra name, from the `aliases` property, that note links also resolve to when no note or file has it as its name.

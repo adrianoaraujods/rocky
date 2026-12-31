@@ -1075,6 +1075,8 @@ async function openItems(name: string, panelRoom?: boolean) {
         openInTab: (...asked) => void opened.push(asked),
         panelRoom,
         copyVaultPath: () => {},
+        hasIcon: (path) => path.endsWith(".typ"),
+        changeIcon: () => {},
       }}
     >
       <VaultSidebar

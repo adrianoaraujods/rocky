@@ -6,14 +6,11 @@ import { FileTextIcon } from "lucide-react"
 import { type ReactElement, useMemo, useState } from "react"
 
 import { useLucideSet } from "./lucide-icons.ts"
-import { isShortText } from "./note-icon.ts"
+import { valueFor } from "./note-icon.ts"
 import { IconOf, useIconsInUse } from "./note-icons.tsx"
 
 /** How many icons are listed: typing finds the others. */
 const ICONS_SHOWN = 100
-
-/** The `icon` property that shows the icon `name`: `x` alone is a text. */
-const valueFor = (name: string) => (isShortText(name) ? `lucide:${name}` : name)
 
 const plain = (text: string) => text.toLowerCase().replaceAll(/[\s-]/g, "")
 

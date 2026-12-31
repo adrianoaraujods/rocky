@@ -21,6 +21,7 @@ import {
   type FileMenuActions,
   isOpenFileCommand,
   openFileAction,
+  openFileActionFits,
 } from "./file-menu.tsx"
 import type { useHiddenFiles } from "./hidden-files.ts"
 import {
@@ -237,7 +238,12 @@ export function useCommands({
       return appZoom && { disabled: !appZoom.canRun(runs) }
     if (isOpenFileCommand(runs))
       return (
-        openFileAction(fileMenu, runs) && { disabled: !client || !openFilePath }
+        openFileAction(fileMenu, runs) && {
+          disabled:
+            !client ||
+            !openFilePath ||
+            !openFileActionFits(fileMenu, runs, openFilePath),
+        }
       )
     const edge = sidebarCommandEdges.get(runs)
     if (edge) {
@@ -354,7 +360,7 @@ export function useCommands({
       // Its keys leave the palette, or whatever else is open, as it is.
       if (event) return
     }
-    if (isOpenFileCommand(runs) && openFilePath)
+    if (isOpenFileCommand(runs) && openFilePath && !state?.disabled)
       openFileAction(fileMenu, runs)?.(openFilePath)
     extraToolCommand.current = runs.startsWith(newToolPrefix)
     fieldCommand.current = FIELD_COMMANDS.has(runs)

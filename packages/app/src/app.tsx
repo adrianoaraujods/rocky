@@ -172,6 +172,7 @@ import { useMediaQuery } from "./use-media-query.ts"
 import { useEmbedPlugins } from "./use-embed-plugins.ts"
 import { useSheetPlaces } from "./use-sheet-places.ts"
 import { SpellingNotice, useSpellingLanguages } from "./spelling.tsx"
+import { useChangeIcon } from "./change-icon.tsx"
 import { useExportPdf } from "./export-pdf.ts"
 import { fileMenuActions } from "./file-menu.tsx"
 import type { NewTab } from "./new-tab-click.ts"
@@ -1655,6 +1656,15 @@ export function App({
     visit: restoreRun,
     setNotice,
   })
+  const { iconDialog, ...icons } = useChangeIcon({
+    client,
+    typeOf,
+    saveFile: flushFor,
+    whileMoving,
+    rewritten: (path, of) => moving.current?.rewritten.set(path, of),
+    visit: restoreRun,
+    setNotice,
+  })
   const fileMenu = fileMenuActions({
     opensInTab: opensHere,
     openPath,
@@ -1665,6 +1675,7 @@ export function App({
     vault: openVaultRef,
     platform,
     apps,
+    icons,
     exportPdf,
     setNotice,
   })
@@ -2634,6 +2645,7 @@ export function App({
           />
         )}
       </div>
+      {iconDialog}
       <ConvertDrawingDialog {...conversion} />
       <CloseWindowDialog
         reasons={closing?.reasons}

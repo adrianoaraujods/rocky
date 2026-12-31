@@ -97,6 +97,11 @@ export function NoteIconsProvider({
   )
 }
 
+/** The `icon` property of the note at `path`, if it has one. */
+export function useIconOf(path: string): string | undefined {
+  return use(NoteIconsContext).get(path)
+}
+
 /** The `icon` properties in the vault, those that most notes have first. */
 export function useIconsInUse(): string[] {
   const icons = use(NoteIconsContext)

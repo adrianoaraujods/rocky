@@ -20,8 +20,13 @@ function first(text: string, count: number): string[] {
 }
 
 /** Whether `text` is shown as it is, even when an icon has that name. */
-export function isShortText(text: string): boolean {
+function isShortText(text: string): boolean {
   return first(text, 3).length <= 2
+}
+
+/** The `icon` property that shows the icon `name`: `x` alone is a text. */
+export function valueFor(name: string): string {
+  return isShortText(name) ? `lucide:${name}` : name
 }
 
 export function isOneCharacter(text: string): boolean {

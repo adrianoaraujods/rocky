@@ -11,10 +11,12 @@ import {
   FolderInputIcon,
   FileDownIcon,
   FolderSearchIcon,
+  SmilePlusIcon,
   SquarePlusIcon,
 } from "lucide-react"
 import { createContext, type ReactNode, useContext } from "react"
 
+import type { IconActions } from "./change-icon.tsx"
 import { copyPath, systemPaths } from "./copy-path.ts"
 import { canAddPanel, type LayoutState, type Tab } from "./layout.ts"
 import { typstNoteOf } from "./export-pdf.ts"
@@ -25,20 +27,21 @@ import { messageOf } from "./tab-state.tsx"
 import type { Turn } from "./use-opening.ts"
 
 /** What the app does with a file for any menu that has the file's items. */
-export type FileMenuActions = SystemApps & {
-  /** Whether the file at `path` can show in a tab. */
-  opensInTab: (path: string) => boolean
-  /** Opens it in a tab that stays, which gets the focus. */
-  openInTab: (path: string, where: Exclude<NewTab, false>) => void
-  /** Whether there is one more panel's room; undefined where one shows at a time. */
-  panelRoom?: boolean
-  /** Copies the path of a file or folder, as seen from the vault's folder. */
-  copyVaultPath: (path: string) => void
-  /** Copies its path in the system; undefined where the app does not know it. */
-  copySystemPath?: (path: string) => void
-  /** Saves the Typst note in a tab as a PDF; undefined where the app cannot. */
-  exportPdf?: (tab: Tab) => void
-}
+export type FileMenuActions = SystemApps &
+  IconActions & {
+    /** Whether the file at `path` can show in a tab. */
+    opensInTab: (path: string) => boolean
+    /** Opens it in a tab that stays, which gets the focus. */
+    openInTab: (path: string, where: Exclude<NewTab, false>) => void
+    /** Whether there is one more panel's room; undefined where one shows at a time. */
+    panelRoom?: boolean
+    /** Copies the path of a file or folder, as seen from the vault's folder. */
+    copyVaultPath: (path: string) => void
+    /** Copies its path in the system; undefined where the app does not know it. */
+    copySystemPath?: (path: string) => void
+    /** Saves the Typst note in a tab as a PDF; undefined where the app cannot. */
+    exportPdf?: (tab: Tab) => void
+  }
 
 export const FileMenuContext = createContext<FileMenuActions | undefined>(
   undefined,
@@ -50,6 +53,7 @@ const OPEN_FILE_COMMANDS = {
   "copy-system-path": "copySystemPath",
   "open-in-app": "openInApp",
   "show-in-explorer": "showInExplorer",
+  "change-icon": "changeIcon",
 } as const satisfies Record<string, keyof FileMenuActions>
 
 export function isOpenFileCommand(
@@ -66,6 +70,15 @@ export function openFileAction(
   return actions[OPEN_FILE_COMMANDS[runs]]
 }
 
+/** Whether the command `runs` can be done to the file at `path`. */
+export function openFileActionFits(
+  { hasIcon }: FileMenuActions,
+  runs: keyof typeof OPEN_FILE_COMMANDS,
+  path: string,
+): boolean {
+  return runs !== "change-icon" || hasIcon(path)
+}
+
 export function fileMenuActions({
   opensInTab,
   openPath,
@@ -76,6 +89,7 @@ export function fileMenuActions({
   vault,
   platform,
   apps,
+  icons: { hasIcon, changeIcon },
   exportPdf,
   setNotice,
 }: {
@@ -89,12 +103,15 @@ export function fileMenuActions({
   vault: VaultRef | undefined
   platform: PluginPlatform
   apps: SystemApps
+  icons: IconActions
   exportPdf: FileMenuActions["exportPdf"]
   setNotice: Parameters<typeof copyPath>[2]
 }): FileMenuActions {
   const systemPath = systemPaths(vault, platform)
   return {
     ...apps,
+    hasIcon,
+    changeIcon,
     exportPdf,
     opensInTab,
     openInTab(path, where) {
@@ -177,6 +194,33 @@ export function MoveToItem({
       onClick={onClick}
     >
       {folder ? "Move folder to…" : "Move file to…"}
+    </ContextMenuItem>
+  )
+}
+
+/** Asks for another icon for the file at `path`: for files, not folders. */
+export function ChangeIconItem({
+  path,
+  ask = (open) => open(),
+}: {
+  path: string
+  /** Runs what opens the dialog, with what has the focus after it. */
+  ask?: (open: (opener?: HTMLElement) => void) => void
+}) {
+  const actions = useContext(FileMenuContext)
+  if (!actions) return null
+  const { hasIcon, changeIcon } = actions
+  return (
+    <ContextMenuItem
+      icon={<SmilePlusIcon aria-hidden />}
+      unavailable={
+        hasIcon(path)
+          ? undefined
+          : "The icon of this type of file can't be changed"
+      }
+      onClick={() => ask((opener) => changeIcon(path, opener))}
+    >
+      Change icon
     </ContextMenuItem>
   )
 }

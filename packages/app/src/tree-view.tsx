@@ -40,6 +40,7 @@ import {
 import { flushSync } from "react-dom"
 
 import {
+  ChangeIconItem,
   CopyPathItem,
   MakeCopyItem,
   MoveToItem,
@@ -519,6 +520,7 @@ export function TreeView(props: TreeViewProps) {
             ((folder) =>
               askFromMenu((opener) => props.onTemplate?.(folder, opener)))
           }
+          ask={askFromMenu}
           onTrash={props.onTrash}
         />
       </ContextMenu>
@@ -537,6 +539,7 @@ function RowMenu({
   onCopy,
   onMoveTo,
   onTemplate,
+  ask,
   onTrash,
 }: {
   row?: TreeRow
@@ -548,6 +551,8 @@ function RowMenu({
   onCopy: (path: string) => void
   onMoveTo: (node: TreeNode) => void
   onTemplate?: (folder: string) => void
+  /** Runs what opens a dialog, with what has the focus after it. */
+  ask: (open: (opener?: HTMLElement) => void) => void
   onTrash: (node: TreeNode) => void
 }) {
   const { label: renameLabel } = useTreeKey("rename-file")
@@ -607,6 +612,9 @@ function RowMenu({
               onClick={() => onMoveTo(node)}
             />,
           ],
+        node && node.kind !== "folder" && (
+          <ChangeIconItem path={node.path} ask={ask} />
+        ),
         node && <CopyPathItem path={node.path} />,
         systemItems,
         [

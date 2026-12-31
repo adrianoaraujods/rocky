@@ -271,23 +271,23 @@ describe("Tooltip", () => {
   })
 })
 
-describe("A menu item that cannot be used now", () => {
-  const show = () => {
-    const picked = vi.fn<() => void>()
-    render(
-      <ContextMenu open onOpenChange={() => {}} label="File" anchor={undefined}>
-        <ContextMenuItem>Rename</ContextMenuItem>
-        <ContextMenuItem unavailable="It has none" onClick={picked}>
-          Change icon
-        </ContextMenuItem>
-      </ContextMenu>,
-    )
-    return picked
-  }
+const showMenu = () => {
+  const picked = vi.fn<() => void>()
+  render(
+    <ContextMenu open onOpenChange={() => {}} label="File" anchor={undefined}>
+      <ContextMenuItem>Rename</ContextMenuItem>
+      <ContextMenuItem unavailable="It has none" onClick={picked}>
+        Change icon
+      </ContextMenuItem>
+    </ContextMenu>,
+  )
+  return picked
+}
 
+describe("A menu item that cannot be used now", () => {
   it("says why under the pointer, and does nothing", async () => {
     const user = userEvent.setup()
-    const picked = show()
+    const picked = showMenu()
     const item = await screen.findByRole("menuitem", { name: "Change icon" })
     await user.hover(item)
     const reason = await screen.findByRole("tooltip", undefined, {
@@ -300,7 +300,7 @@ describe("A menu item that cannot be used now", () => {
 
   it("is reached with the arrow keys, and says why then", async () => {
     const user = userEvent.setup()
-    const picked = show()
+    const picked = showMenu()
     const item = await screen.findByRole("menuitem", { name: "Change icon" })
     screen.getByRole("menuitem", { name: "Rename" }).focus()
     await user.keyboard("{ArrowDown}")
