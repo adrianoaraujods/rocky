@@ -5,6 +5,8 @@ status: accepted
 # Zones, uniform panels and edge sidebars
 
 > [ADR-0032](0032-ribbon-and-one-row-of-tabs.md) replaces the edge handles with toggles, moves the left sidebar's tabs to a ribbon, and puts the right sidebar's tabs along its top.
+>
+> [ADR-0046](0046-each-window-is-an-app-of-its-own.md) adds windows with only a main zone. Closing the last tab of one closes it, instead of showing a New tab.
 
 The window is laid out in **zones**: one **main zone** in the middle and up to four **sidebars**, one on each edge (left, right, top, bottom). Each zone is tiled with **panels**, and every panel works the same way: any **tab** can go in any panel. A tab holds a file, a web page, a terminal or a **tool** (the file tree, search, backlinks, the outline). Settings and the Trash are dialogs, never tabs.
 

@@ -59,7 +59,7 @@ One open item in a panel: a file (in the vault), a web page, a terminal or a too
 _Avoid_: Document
 
 **New tab**:
-A tab that holds nothing yet and offers what to open. The next thing opened in its panel takes its place. The last tab of a window gives way to one.
+A tab that holds nothing yet and offers what to open. The next thing opened in its panel takes its place. The last tab of the main window gives way to one.
 _Avoid_: Empty panel, empty page, welcome tab
 
 **Temporary tab**:
@@ -79,7 +79,7 @@ A region of a zone with its own tabs. Every panel works the same way: any tab ca
 _Avoid_: Pane, split (a split is the act of dividing a panel), tool panel, sidebar panel
 
 **Zone**:
-A tiled area of the window where panels are split, resized and dragged. The window has one main zone in the middle and up to four sidebars around it.
+A tiled area of the window where panels are split, resized and dragged. The window has one main zone in the middle and up to four sidebars around it; an extra window has only the main zone.
 _Avoid_: Workspace, layout, canvas
 
 **Main zone**:
@@ -93,6 +93,14 @@ _Avoid_: Sidebar panel, pinned panel, dock, drawer (a drawer is how a sidebar sh
 **Ribbon**:
 The strip of icons down the window's left side: the left sidebar's toggle, the tabs of its panels, and the actions on the whole app (command palette, Trash, theme, workspace settings, Switch vault). It stays when the sidebar collapses; on a phone it is in the left sidebar's drawer (ADR-0032).
 _Avoid_: Activity bar, toolbar, rail
+
+**Main window**:
+The window with the ribbon and the sidebars, which opens the vault. Closing it closes Rocky.
+_Avoid_: Parent window, first window
+
+**Extra window**:
+A desktop window beside the main one, on the same vault, with only a main zone. "Open in new window" makes one. It is kept in the vault's layout and closes with its last tab, or with the main window (ADR-0046).
+_Avoid_: Pop-out, popup, child window, secondary window
 
 **Window frame**:
 Who draws the desktop window's title bar and its minimise, maximise and close buttons: hidden (the buttons are at the end of the row of tabs), Rocky's own title bar, or the desktop's. Each device has its own choice, which takes effect when Rocky restarts (ADR-0033).

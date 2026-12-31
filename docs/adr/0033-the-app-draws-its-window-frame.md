@@ -4,6 +4,8 @@ status: accepted
 
 # The app draws its window's frame, unless the user wants the desktop's
 
+> [ADR-0046](0046-each-window-is-an-app-of-its-own.md) adds windows beside the main one. The frame and the zoom are the same for all, and closing the main window asks for the edits of every one.
+
 With the header gone ([ADR-0032](0032-ribbon-and-one-row-of-tabs.md)), the desktop's title bar was the only row left above the tabs. On the desktop, Rocky's window now has no system title bar by default, and the user picks one of three frames, as in Obsidian:
 
 - **Hidden** (default): the tabs are the top of the window. Minimise, maximise and close are in its top right corner, after the sidebar toggles, and what has no button in the top row and the ribbon moves the window. A little room beside the buttons is never filled by tabs, so there is always somewhere to take hold.
