@@ -565,7 +565,10 @@ export function useVaultSidebar({
    */
   async function changeFolder(folder: string, changes: FolderChanges) {
     const count = vaults.current
-    await client.changeFolderSettings(folder, changes)
+    // A tab with the file takes the change, or it would save the old text back.
+    await whileMoving(settingsOf(folder), () =>
+      client.changeFolderSettings(folder, changes),
+    )
     if (vaults.current !== count) return
     onFolderChanged?.()
     setError(undefined)
@@ -684,7 +687,9 @@ export function useVaultSidebar({
       if (vaults.current !== count) return
       setError(undefined)
       const put = () => client.addClone(node.path, place)
-      const { parent } = await (isNote ? putInside(place, put) : put())
+      const { parent } = await (isNote
+        ? putInside(place, put)
+        : whileMoving(settingsOf(place), put))
       if (vaults.current !== count) return
       shownIn = isNote ? parentFolder(parent) : parent
     } catch (cause) {
@@ -864,7 +869,8 @@ export function useVaultSidebar({
     }
     try {
       await onBeforeTrash?.(node.path)
-      await client.trash(node.path)
+      // The settings of the folders that show it name it no more.
+      await whileMoving(node.path, () => client.trash(node.path))
       onTrashed?.(node.path)
       setError(undefined)
     } catch (cause) {

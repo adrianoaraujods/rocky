@@ -21,7 +21,7 @@ import {
 import { vaultPaths } from "./layout-persist.ts"
 import type { missedChanges } from "./missed-changes.ts"
 import type { OpenViews } from "./open-views.ts"
-import { isSpreadsheetPath, mapRenamedPath } from "./paths.ts"
+import { isFolderSettings, isSpreadsheetPath, mapRenamedPath } from "./paths.ts"
 import type { KeptTab } from "./tab-problems.ts"
 import { messageOf } from "./tab-state.tsx"
 import type { ChangeOf } from "./text-merge.ts"
@@ -30,7 +30,7 @@ import type { OpenEditor } from "./use-autosave.ts"
 import type { TabSaves } from "./use-tab-saves.ts"
 import { moveOpenings, type Opening, type VaultMove } from "./vault-moves.ts"
 import type { SidebarActions } from "./vault-sidebar.tsx"
-import { readVaultText } from "./vault-text.ts"
+import { editableText, readVaultText } from "./vault-text.ts"
 import type { vaultWrites } from "./vault-writes.ts"
 
 /** The wait before reading again what could not be; it grows with each try. */
@@ -185,6 +185,23 @@ export function useVaultMoves({
           } catch (cause) {
             unread.add(path)
             setNotice(`${path} could not be read again: ${String(cause)}`)
+          }
+        }),
+    )
+    // The core has the settings of any folder follow what they name, and does
+    // not say which it wrote. One that names nothing any more is gone.
+    await Promise.all(
+      [...shown]
+        .filter((path) => isFolderSettings(path) && !rewritten.has(path))
+        .map(async (path) => {
+          try {
+            const bytes = await client.readFile(path)
+            if (!bytes) return
+            texts.set(path, editableText(bytes, path))
+            rewritten.set(path, "edits")
+          } catch (cause) {
+            unread.add(path)
+            setNotice(`${path} could not be read again: ${messageOf(cause)}`)
           }
         }),
     )

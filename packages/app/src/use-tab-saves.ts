@@ -11,7 +11,12 @@ import {
   type Tab,
   tabTitle,
 } from "./layout.ts"
-import { isDrawingPath, isSpreadsheetPath, mapRenamedPath } from "./paths.ts"
+import {
+  isDrawingPath,
+  isFolderSettings,
+  isSpreadsheetPath,
+  mapRenamedPath,
+} from "./paths.ts"
 import type { FrameSaves } from "./plugin-frame.tsx"
 import type { RegisteredTool } from "./registry.ts"
 import {
@@ -108,7 +113,8 @@ export function useTabSaves({
   /**
    * The editors and pages that renaming, moving or deleting `path` ("" for the
    * whole vault) may change something for: those with a file there, and every
-   * open note, drawing and spreadsheet, since the links in it may be updated.
+   * open note, drawing and spreadsheet, since the links in it may be updated, as
+   * may what the settings of a folder name.
    * `linked` are the pages with one of those that is elsewhere. No other file of
    * the vault is touched.
    */
@@ -120,7 +126,10 @@ export function useTabSaves({
       const { content } = tab
       if (content.type === "plugin-file" && content.file.outside) return []
       const at = editor.path()
-      return /\.(typ|md)$/.test(at) || isSpreadsheetPath(at) || there(at)
+      return /\.(typ|md)$/.test(at) ||
+        isSpreadsheetPath(at) ||
+        isFolderSettings(at) ||
+        there(at)
         ? [editor]
         : []
     })

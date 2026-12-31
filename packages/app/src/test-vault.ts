@@ -8,6 +8,8 @@ import {
 } from "@rocky/client"
 import { act } from "@testing-library/react"
 
+import { settingsOf } from "./vault-writes.ts"
+
 async function unused(): Promise<never> {
   throw new Error("not used by these tests")
 }
@@ -106,7 +108,23 @@ export function memoryVault(files: Record<string, string>) {
             }
           }),
     )
+  /** Has the settings of the folders name what is at `from` at `to`. */
+  const followClones = (from: string, to?: string) => {
+    for (const path of Object.keys(files)) {
+      if (path.split("/").at(-1) !== SETTINGS) continue
+      const clones = clonesIn(files[path])
+      const next = clones.flatMap((clone) =>
+        mapped(clone, from, "") === clone
+          ? [clone]
+          : to === undefined
+            ? []
+            : [mapped(clone, from, to)],
+      )
+      if (next.join() !== clones.join()) files[path] = showing(...next)
+    }
+  }
   const move = (from: string, to: string) => {
+    followClones(from, to)
     for (const path of Object.keys(files)) {
       const next = mapped(path, from, to)
       if (next === path) continue
@@ -287,16 +305,28 @@ export function memoryVault(files: Record<string, string>) {
       inherited: {},
       items: [],
     }),
-    changeFolderSettings: async () => {},
+    async changeFolderSettings(folder, { title }) {
+      await before.changeFolderSettings?.()
+      const path = settingsOf(folder)
+      const settings = JSON.parse(files[path] ?? "{}") as object
+      write(path, `${JSON.stringify({ ...settings, title })}\n`)
+    },
     listNotes: async () =>
       Object.keys(files)
         .filter(isNote)
         .map((path) => ({ path, title: null, aliases: [] })),
     async trash(path) {
+      await before.trash?.()
+      followClones(path)
       for (const at of Object.keys(files))
         if (mapped(at, path, "") !== at) delete files[at]
     },
-    addClone: unused,
+    async addClone(path, place) {
+      await before.addClone?.()
+      const settings = settingsOf(place)
+      write(settings, showing(...clonesIn(files[settings]), path))
+      return { path, parent: place, rewrites: [] }
+    },
     async removeClone(path, parent) {
       await before.removeClone?.()
       const settings = `${parent}/${SETTINGS}`

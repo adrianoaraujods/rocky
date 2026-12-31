@@ -138,6 +138,14 @@ async function start(
 
 const tree = () => within(screen.getByRole("navigation", { name: "Vault" }))
 
+const treeRow = (name: string) => tree().getByRole("button", { name })
+
+/** Picks `item` in the menu of a row of the tree. */
+async function choose(user: User, name: string, item: RegExp) {
+  await user.pointer({ keys: "[MouseRight]", target: treeRow(name) })
+  await user.click(await screen.findByRole("menuitem", { name: item }))
+}
+
 async function openFromTree(user: User, name: string) {
   await openInNewTab(user, await tree().findByRole("button", { name }))
 }
@@ -262,6 +270,77 @@ describe("a clone removed while its folder's settings are open", () => {
     await waitFor(() =>
       expect(vault.files[file]).toBe(`${showing("Ideas.md")} `),
     )
+  })
+})
+
+describe("the settings of a folder, open while Rocky writes them", () => {
+  const file = `Work/${SETTINGS}`
+  const vaultOf = () =>
+    memoryVault({
+      "Home.md": "= Home\n",
+      "Ideas.md": "= Ideas\n",
+      [file]: showing("Home.md"),
+    })
+  const withTitle = `{"items":["/Home.md"],"title":"Mine"}\n`
+
+  it.each<{
+    what: string
+    call: "rename" | "trash" | "addClone" | "changeFolderSettings"
+    made: string
+    run: (user: User) => Promise<void>
+  }>([
+    {
+      what: "a rename",
+      call: "rename",
+      made: showing("House.md"),
+      async run(user) {
+        const [, home] = tree().getAllByRole("button", { name: "Rename Home" })
+        await user.click(home)
+        const field = tree().getByRole("textbox", { name: /New name/ })
+        await user.clear(field)
+        await user.type(field, "House{Enter}")
+      },
+    },
+    {
+      what: "a deletion",
+      call: "trash",
+      made: showing(),
+      run: (user) => user.click(treeRow("Delete Home")),
+    },
+    {
+      what: "Show also in…",
+      call: "addClone",
+      made: showing("Home.md", "Ideas.md"),
+      async run(user) {
+        await choose(user, "Ideas", /^Show also in/)
+        const field = await screen.findByLabelText(/to show Ideas in/)
+        await user.type(field, "Work{Enter}")
+      },
+    },
+    {
+      what: "the settings dialog",
+      call: "changeFolderSettings",
+      made: withTitle,
+      async run(user) {
+        await choose(user, "Work", /^Folder settings/)
+        await user.click(await screen.findByRole("tab", { name: "Settings" }))
+        await user.type(screen.getByLabelText("Title"), "Mine")
+        await user.click(screen.getByRole("button", { name: "Confirm" }))
+      },
+    },
+  ])("take $what, with an edit made meanwhile", async ({ call, made, run }) => {
+    const vault = vaultOf()
+    // The web, whose saves do not say what text they were made on.
+    const { writeFile } = vault.client
+    vault.client.writeFile = (path, text) => writeFile(path, text)
+    const user = await start(vault)
+    const view = await openSettings(user)
+    vault.before[call] = () => typeAtEnd(view, " ")
+
+    await run(user)
+
+    await waitFor(() => expect(view.state.doc.toString()).toBe(`${made} `))
+    await waitFor(() => expect(vault.files[file]).toBe(`${made} `))
   })
 })
 

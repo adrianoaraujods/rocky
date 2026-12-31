@@ -59,6 +59,10 @@ export function isSpreadsheetPath(path: string): boolean {
   return /\.(xlsx|csv)$/i.test(path)
 }
 
+/** Whether `path` is the file with the settings of a folder. */
+export const isFolderSettings = (path: string) =>
+  /(^|\/)\.rocky\.json$/.test(path)
+
 /** `path` as seen from the folder of the file at `from`: `../Work/Ideas.md`. */
 export function relativePath(from: string, path: string): string {
   const folder = from.split("/").slice(0, -1)
