@@ -55,7 +55,7 @@ pub(crate) use sweep::spread;
 use sweep::{Due, FOLDERS, Sweep, indexable};
 pub(crate) use sweep::{LISTS, READS};
 pub use sweep::{SweepStep, sweep_pause};
-pub use templates::MadeFile;
+pub use templates::{MadeFile, ScriptNote};
 use tree_changes::Told;
 
 /// A note created under a parent by [`Vault::create_child_note`].

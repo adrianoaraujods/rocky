@@ -426,6 +426,27 @@ async_test! {
     }
 }
 
+async_test! {
+    async fn a_script_is_told_what_each_note_is_called_and_its_tags() {
+        let vault = vault(&[
+            ("Work/Plan.md", b"---\ntitle: The plan\ntags: [work, 2026, work]\n---\n"),
+            ("Bare.typ", b"= Bare"),
+            ("One.md", b"---\ntags: home\n---\n"),
+            ("Templates/Day.md", b"---\ntitle: \"{{ title }}\"\ntags: [\"{{ tag }}\", day]\n---\n"),
+            (".hidden/Secret.md", b"---\ntags: secret\n---\n"),
+            (".rocky/Own.md", b""),
+            ("Data.csv", b"a,b"),
+        ]).await;
+        let listed = serde_json::to_value(vault.notes_for_script()).unwrap();
+        assert_eq!(listed, serde_json::json!([
+            { "path": "Bare.typ", "name": "Bare", "title": "Bare", "tags": [] },
+            { "path": "One.md", "name": "One", "title": "One", "tags": ["home"] },
+            { "path": "Templates/Day.md", "name": "Day", "title": "Day", "tags": ["day"] },
+            { "path": "Work/Plan.md", "name": "Plan", "title": "The plan", "tags": ["2026", "work"] },
+        ]));
+    }
+}
+
 /// `text` with `insertion` made in it and `|` where the cursor then is.
 fn made(text: &str, insertion: &TemplateInsertion) -> String {
     let old: Vec<u16> = text.encode_utf16().collect();

@@ -100,6 +100,6 @@ pub use tree::{NodeKind, TreeChanges, TreeNode};
 pub use turn::Turn;
 pub use vault::{
     ChildNote, DrawingConversion, FolderDetails, IndexDelta, InheritedTemplate, LinkRewrite,
-    MadeFile, NoteSummary, PartLink, PropertyTypes, PropertyUse, SheetBacklink, SweepStep,
-    UnreadLinks, Unreadable, ValueUse, Vault, sweep_pause,
+    MadeFile, NoteSummary, PartLink, PropertyTypes, PropertyUse, ScriptNote, SheetBacklink,
+    SweepStep, UnreadLinks, Unreadable, ValueUse, Vault, sweep_pause,
 };

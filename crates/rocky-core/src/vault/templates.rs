@@ -12,7 +12,41 @@ pub struct MadeFile {
     pub cursor: Option<usize>,
 }
 
+/// A note as a template's script is told of it ([`Vault::notes_for_script`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ScriptNote {
+    pub path: VaultPath,
+    /// Its file name without the extension.
+    pub name: String,
+    /// Its `title` property, else its name.
+    pub title: String,
+    /// Each once, sorted.
+    pub tags: Vec<String>,
+}
+
 impl<S: Storage> Vault<S> {
+    /// The notes for a template's script (ADR-0042), sorted by path: those that
+    /// [`list_notes`](Self::list_notes) has. It reads no files.
+    pub fn notes_for_script(&self) -> Vec<ScriptNote> {
+        let notes = self.index.notes().iter();
+        notes
+            .filter(|(path, _)| self.offers(path))
+            .map(|(path, note)| {
+                let name = self.types.note_name(path).unwrap_or(path.name());
+                let tags = note.properties.iter().filter(|one| one.key == "tags");
+                let is_filled = |tag: &&String| !self.is_unfilled(path, tag);
+                ScriptNote {
+                    path: path.clone(),
+                    name: name.to_owned(),
+                    title: self.title_of(path, note).unwrap_or_else(|| name.to_owned()),
+                    tags: tags
+                        .flat_map(|tags| tags.values.iter().filter(is_filled).cloned())
+                        .collect(),
+                }
+            })
+            .collect()
+    }
+
     /// Creates a file called `name` in `folder` from the file `template`, and
     /// returns its path and where the cursor goes. It has the template's type, and what the template
     /// holds, with each `{{ name }}` in it filled in from `values`: in the text
