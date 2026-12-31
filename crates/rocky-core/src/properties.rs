@@ -266,9 +266,10 @@ impl Properties {
 
     /// `text` with its header holding these properties: added at the top
     /// when the note has none, removed when nothing is left in it. Only what
-    /// changed is written: every other entry keeps its text and its place,
-    /// new properties go last, and comments are never lost (one beside a
-    /// removed property stays, on its own line). The rest of the text is kept
+    /// changed is written: every other entry keeps its text, one that has
+    /// another place in the order moves there with its text and the comments
+    /// above it, and comments are never lost (one beside a removed property
+    /// stays, on its own line). The rest of the text is kept
     /// byte for byte. Markdown frontmatter left with only comments that would
     /// read as headings gets a `{}`, YAML for no properties, which goes once
     /// there is one.

@@ -377,6 +377,20 @@ async_test! {
         assert_eq!(edited(&plain, "title", None), plain);
     }
 
+    async fn a_property_can_be_moved() {
+        let before = drawing("{\n    \"b\": 1.50,\n    \"a\": [1e3]\n  }", &["null"]);
+        let mut entries: Vec<_> = NoteHeader::parse_as(&before, HeaderFormat::Drawing)
+            .properties()
+            .entries()
+            .map(|(key, value)| (key.to_owned(), value.clone()))
+            .collect();
+        entries.reverse();
+        assert_eq!(
+            Properties::from_entries(entries).write_as(&before, HeaderFormat::Drawing).unwrap(),
+            drawing("{\n    \"a\": [1e3],\n    \"b\": 1.50\n  }", &["null"])
+        );
+    }
+
     async fn an_edit_keeps_the_properties_around_it_as_they_are_written() {
         let before = drawing("{ \"b\": 1.50,\n  \"2024\": [1e3, null], \"a\": {\"x\":  1} }", &[]);
         let after = edited(&before, "a", Some(Value::Bool(true)));

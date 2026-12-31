@@ -327,8 +327,12 @@ impl<'a> Drawing<'a> {
     /// keys and values. Those that are the same keep their text.
     pub fn with_properties(&self, properties: &Properties) -> String {
         let old = self.properties().unwrap_or_default();
-        let kept = |(key, value): (&str, &Value)| old.get(key).is_some_and(|old| same(old, value));
-        if properties.entries().count() == old.entries().count() && properties.entries().all(kept) {
+        let kept = |((key, value), (name, old)): ((&str, &Value), (&str, &Value))| {
+            key == name && same(old, value)
+        };
+        if properties.entries().count() == old.entries().count()
+            && properties.entries().zip(old.entries()).all(kept)
+        {
             return self.text.to_owned();
         }
         let place = self.entries.position(KEY);

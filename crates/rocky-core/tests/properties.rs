@@ -223,6 +223,13 @@ mod in_place {
             read.properties().entries().count(),
             properties.entries().count()
         );
+        assert!(
+            read.properties()
+                .entries()
+                .map(|(key, _)| key)
+                .eq(properties.entries().map(|(key, _)| key)),
+            "the order in {written}"
+        );
         for (key, value) in properties.entries() {
             assert_eq!(
                 read.properties().get(key),
@@ -565,6 +572,133 @@ notes: |
             "a: &x 1 # why\nb: *x\n",
             |p| p.set("b", Value::Integer(3)),
             "a: &x 1 # why\nb: 3\n",
+        );
+    }
+
+    /// Puts the property `key` before `next`, or last.
+    fn place(properties: &mut Properties, key: &str, next: Option<&str>) {
+        let mut entries: Vec<(String, Value)> = properties
+            .entries()
+            .map(|(key, value)| (key.to_owned(), value.clone()))
+            .collect();
+        let from = entries.iter().position(|(name, _)| name == key).unwrap();
+        let moved = entries.remove(from);
+        let to = next.map_or(entries.len(), |next| {
+            entries.iter().position(|(name, _)| name == next).unwrap()
+        });
+        entries.insert(to, moved);
+        *properties = Properties::from_entries(entries);
+    }
+
+    #[track_caller]
+    fn check_move(before: &str, key: &str, next: Option<&str>, after: &str) {
+        check(before, |p| place(p, key, next), after);
+    }
+
+    #[test]
+    fn a_moved_property_takes_its_text_and_its_comments_along() {
+        const DATE: &str = "# Set by hand\ndate:   2026-01-05\n";
+        check_move(
+            YAML,
+            "date",
+            Some("title"),
+            &YAML
+                .replace(DATE, "")
+                .replace("# About", &format!("{DATE}# About")),
+        );
+        check_move(
+            YAML,
+            "date",
+            None,
+            &YAML
+                .replace(DATE, "")
+                .replace("# last", &format!("{DATE}# last")),
+        );
+        const NOTES: &str = "notes: |\n  # not a comment\n  two\n";
+        check_move(
+            YAML,
+            "notes",
+            Some("tags"),
+            &YAML
+                .replace(NOTES, "")
+                .replace("tags:", &format!("{NOTES}tags:")),
+        );
+        // What is indented below a property is its own, as a list's items are.
+        check_move(
+            "a:\n  # why\n  - 1 # one\n  # - 2\n# of b\nb: x\n",
+            "b",
+            Some("a"),
+            "# of b\nb: x\na:\n  # why\n  - 1 # one\n  # - 2\n",
+        );
+        check_move(
+            "a:\n- 1\n- 2\nb:\nc: 3\n",
+            "a",
+            None,
+            "b:\nc: 3\na:\n- 1\n- 2\n",
+        );
+    }
+
+    #[test]
+    fn comments_and_blank_lines_on_their_own_stay_when_a_property_moves() {
+        check_move(
+            "# This note\n\na: 1\nb: 2\n\n# Dates\n\nc: 3\nd: 4\n\n# end\n",
+            "a",
+            None,
+            "# This note\n\nb: 2\n\n# Dates\n\nc: 3\nd: 4\na: 1\n\n# end\n",
+        );
+        // These blank lines are part of the text.
+        check_move(
+            "a: |+\n  x\n\n\nb: 2\nc: 3\n",
+            "a",
+            None,
+            "b: 2\nc: 3\na: |+\n  x\n\n\n",
+        );
+        check_move(
+            "a: |+\n  x\n\n\nb: 2\nc: 3\n",
+            "c",
+            Some("a"),
+            "c: 3\na: |+\n  x\n\n\nb: 2\n",
+        );
+    }
+
+    #[test]
+    fn a_property_can_move_and_others_change_in_one_write() {
+        check(
+            "a: 1 # one\nb: 'x'\nc: 3\n",
+            |p| {
+                place(p, "c", Some("a"));
+                p.set("b", text("z"));
+                p.set("d", Value::Bool(true));
+                p.remove("a");
+            },
+            "c: 3\n# one\nb: z\nd: true\n",
+        );
+    }
+
+    #[test]
+    fn a_move_that_would_change_what_the_header_says_is_refused() {
+        for (yaml, key, next) in [
+            // The anchor would come after its use, or another one between them.
+            ("a: &x 1\nb: *x\n", "a", None),
+            ("a: &x 1\nb: *x\nc: &x 2\n", "c", Some("b")),
+            // It would have to be written anew.
+            ("{a: 1, b: 2}\n", "b", Some("a")),
+            ("? a\n: 1\nb: 2\n", "b", Some("a")),
+        ] {
+            for note in FORMATS {
+                let result = write(yaml, note, "\n", |p| place(p, key, next));
+                assert!(
+                    matches!(result, Err(Error::InvalidProperties(_))),
+                    "{yaml}: {result:?}"
+                );
+            }
+        }
+        // One that no use depends on moves.
+        check_move(
+            "a: &x 1\nb: *x\nc: 3\n",
+            "b",
+            None,
+            "a: &x 1\nc: 3\nb: *x\n",
         );
     }
 }
