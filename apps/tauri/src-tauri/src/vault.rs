@@ -223,7 +223,8 @@ pub async fn copy_file(open: tauri::State<'_, OpenVault>, path: String) -> Resul
 
 /// Creates a file named `name` (without its extension) in `folder` from the
 /// file `template`, its `{{ name }}` marks filled in; `now` is the user's local
-/// time, `2026-12-24T14:30:05`. Resolves to its path and where the cursor goes.
+/// time, `2026-12-24T14:30:05`, and `values` the JSON object that the template's
+/// script printed. Resolves to its path and where the cursor goes.
 #[tauri::command]
 pub async fn create_from_template(
     open: tauri::State<'_, OpenVault>,
@@ -231,25 +232,36 @@ pub async fn create_from_template(
     folder: String,
     name: String,
     now: String,
+    values: Option<String>,
 ) -> Result<MadeFile> {
     let mut vault = open.turn("createFromTemplate").await?;
     let (template, folder) = (VaultPath::new(&template)?, VaultPath::new(&folder)?);
-    let values = TemplateValues::at(&now)?;
+    let values = template_values(&now, values.as_deref())?;
     let made = vault.create_from_template(&template, &folder, &name, &values);
     Ok(made.await?)
 }
 
-/// What puts the note `template` in `note`, which is being edited; `now` as for
-/// [`create_from_template`]. It changes nothing.
+fn template_values(now: &str, printed: Option<&str>) -> Result<TemplateValues> {
+    let values = TemplateValues::at(now)?;
+    Ok(match printed {
+        Some(json) => values.with_json(json)?,
+        None => values,
+    })
+}
+
+/// What puts the note `template` in `note`, which is being edited; `now` and
+/// `values` as for [`create_from_template`]. It changes nothing.
 #[tauri::command]
 pub async fn insert_template(
     open: tauri::State<'_, OpenVault>,
     template: String,
     note: NoteInEditor,
     now: String,
+    values: Option<String>,
 ) -> Result<TemplateInsertion> {
     let vault = open.turn("insertTemplate").await?;
-    let (template, values) = (VaultPath::new(&template)?, TemplateValues::at(&now)?);
+    let template = VaultPath::new(&template)?;
+    let values = template_values(&now, values.as_deref())?;
     Ok(vault.insert_template(&template, &note, &values).await?)
 }
 
@@ -671,7 +683,7 @@ pub async fn show_in_explorer(open: tauri::State<'_, OpenVault>, path: String) -
 
 /// Where what is at `path` is on the device. Only what the open vault lists:
 /// ignored paths and paths outside the vault never reach the system's programs.
-fn on_device(vault: &Vault<FolderStorage>, path: &VaultPath) -> Result<PathBuf> {
+pub fn on_device(vault: &Vault<FolderStorage>, path: &VaultPath) -> Result<PathBuf> {
     if vault.kind(path).is_none() {
         return Err(CommandError::new(
             "NotFound",
@@ -827,13 +839,14 @@ pub async fn create_child_note(
     name: String,
     template: Option<String>,
     now: Option<String>,
+    values: Option<String>,
 ) -> Result<ChildNoteDto> {
     let mut vault = open.turn("createChildNote").await?;
     let parent = VaultPath::new(&parent)?;
     let template = match template {
         Some(template) => Some((
             VaultPath::new(&template)?,
-            TemplateValues::at(&now.unwrap_or_default())?,
+            template_values(&now.unwrap_or_default(), values.as_deref())?,
         )),
         None => None,
     };

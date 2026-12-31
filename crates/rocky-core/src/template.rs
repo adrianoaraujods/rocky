@@ -50,6 +50,15 @@ impl TemplateValues {
         self
     }
 
+    /// These, and each entry of `json`, an object that a template's script
+    /// printed (ADR-0042). Fails when it is anything else.
+    pub fn with_json(mut self, json: &str) -> crate::Result<Self> {
+        let printed: BTreeMap<String, Value> = serde_json::from_str(json)
+            .map_err(|error| Error::Storage(format!("it is not a JSON object ({error})")))?;
+        self.values.extend(printed);
+        Ok(self)
+    }
+
     /// These, with `title` when they have none.
     pub(crate) fn titled(&self, title: &str) -> Self {
         let mut values = self.clone();

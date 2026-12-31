@@ -12,6 +12,7 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
 };
 
+use crate::template_scripts::TemplateScripts;
 use crate::terminal::Terminals;
 use crate::window_settings::{self, WindowSettings};
 
@@ -184,6 +185,7 @@ pub fn on_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     }
     app.state::<Listening>().remove(window.label());
     app.state::<Terminals>().close_of(window.label());
+    app.state::<TemplateScripts>().stop_of(window.label());
     if window.label() == MAIN {
         for (label, other) in app.windows() {
             if label != MAIN {

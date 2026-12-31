@@ -39,7 +39,12 @@ tempfile = "=3.27.0"
 # The version portable-pty uses.
 filedescriptor = "=0.8.3"
 portable-pty = "=0.9.0"
+sha2 = "=0.11.3"
 tauri-plugin-single-instance = { version = "=3.0.0-alpha.3", features = ["deep-link"] }
+
+# To end a script with the programs it started (`template_scripts.rs`).
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", features = ["process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # To put the links in the PDFs that WebKitGTK makes (`print_page.rs`).

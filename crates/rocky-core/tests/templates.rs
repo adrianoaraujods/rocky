@@ -552,3 +552,25 @@ async_test! {
         assert_eq!(inserted("md", "x", "---\nb: [\n---\n|").await, "---\nb: [\n---\nx|");
     }
 }
+
+async_test! {
+    async fn a_scripts_values_keep_their_type_where_a_mark_is_all_there_is() {
+        let values = values()
+            .with_json(
+                r#"{"people": ["Ana", "Zé: 2"], "id": 9007199254740993, "ratio": 1.0, "done": false, "title": "Mine", "none": null, "code": "{{ today }}"}"#,
+            )
+            .unwrap();
+        let template = "---\npeople: {{ people }}\nid: {{ id }}\nratio: {{ ratio }}\ndone: {{ done }}\n---\n# {{ title }}: {{ people }} {{ id }} {{ code }}{{ none }}\n";
+        assert_eq!(
+            filled_with("md", template, &values).await,
+            "---\npeople: [Ana, \"Zé: 2\"]\nid: 9007199254740993\nratio: 1.0\ndone: false\n---\n# Mine: Ana, Zé: 2 9007199254740993 {{ today }}\n"
+        );
+    }
+}
+
+#[test]
+fn only_a_json_object_gives_values() {
+    for json in ["", "[1]", "3", "{} {}", "{"] {
+        assert!(values().with_json(json).is_err(), "{json}");
+    }
+}

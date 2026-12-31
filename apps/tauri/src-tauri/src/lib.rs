@@ -24,6 +24,8 @@ mod system_apps;
 #[cfg(desktop)]
 mod tab_drag;
 #[cfg(desktop)]
+mod template_scripts;
+#[cfg(desktop)]
 mod terminal;
 mod vault;
 #[cfg(desktop)]
@@ -176,6 +178,16 @@ pub fn run() {
             #[cfg(desktop)]
             terminal::terminal_take,
             #[cfg(desktop)]
+            template_scripts::script_commands,
+            #[cfg(desktop)]
+            template_scripts::set_script_commands,
+            #[cfg(desktop)]
+            template_scripts::run_template_script,
+            #[cfg(desktop)]
+            template_scripts::cancel_template_script,
+            #[cfg(desktop)]
+            template_scripts::approve_template_script,
+            #[cfg(desktop)]
             web_page::web_page_open,
             #[cfg(desktop)]
             web_page::web_page_set_bounds,
@@ -242,6 +254,11 @@ pub fn run() {
             let init_script = launch_test.enabled().then(|| launch_test.init_script());
             #[cfg(desktop)]
             {
+                app.manage(template_scripts::TemplateScripts::new(
+                    data_dir
+                        .as_ref()
+                        .map(|dir| dir.join("template-scripts.json")),
+                ));
                 app.manage(window_settings::WindowSettings::new(
                     data_dir.map(|dir| dir.join("window.json")),
                 ));
@@ -272,14 +289,15 @@ pub fn run() {
         .runtime(tauri_runtime_wry::Wry::default())
         .build(tauri::generate_context!())
         .expect("error while building the Rocky shell");
-    app.run(move |_app, event| {
+    app.run(move |app, event| {
         // Quitting ends every shell, rather than leaving them to notice
-        // their terminal went away.
+        // their terminal went away, and every script of a template.
         #[cfg(desktop)]
         if matches!(event, tauri::RunEvent::Exit) {
             terminals.close_all();
+            app.state::<template_scripts::TemplateScripts>().stop_all();
         }
         #[cfg(not(desktop))]
-        let _ = event;
+        let _ = (app, event);
     });
 }
