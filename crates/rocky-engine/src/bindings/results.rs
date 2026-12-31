@@ -45,6 +45,10 @@ pub struct CheckResult {
 #[cfg(feature = "pdf")]
 #[derive(Tsify, Serialize, Deserialize)]
 pub struct RenderPdfResult {
+    /// None when the note has an error. Rocky: a `Uint8Array`, not an array of
+    /// numbers.
+    #[serde(with = "serde_bytes")]
+    #[tsify(type = "Uint8Array | undefined")]
     pub bytes: Option<Vec<u8>>,
     pub diagnostics: Vec<TypstDiagnostic>,
     pub requests: Vec<TypstRequest>,

@@ -27,7 +27,7 @@ use crate::bindings::RenderPdfResult;
 use crate::{
     bindings::{CheckResult, CompilePagedResult, TypstDiagnostic, TypstFileId},
     source::{
-        FrameText, FrameTextFrame, RenderTarget, SynthLayout, sync_source_state,
+        FrameText, FrameTextFrame, RenderTarget, SourceMap, SynthLayout, sync_source_state,
         sync_source_state_with_layout,
     },
     state::{RenderContext, TypstState},
@@ -235,8 +235,8 @@ impl TypstState {
     }
 
     /// SVG export of the paged document: one entry per page, or a single
-    /// merged document. Uses the PDF page geometry so the sheets match the
-    /// PDF export. The caller sets the page width through `resize`.
+    /// merged document, in the document style. The caller sets the page width
+    /// through `resize`.
     /// `preserve_lines` keeps the editor's wrapped block layout.
     #[wasm_bindgen(js_name = "renderSvg")]
     pub fn render_svg(
@@ -257,8 +257,6 @@ impl TypstState {
         );
 
         let mut ctx = self.render_context(id).unwrap();
-        // Same render source as the PDF export so the SVG sheets and the PDF
-        // agree on page geometry and repaired delimiters.
         let (document, diagnostics) = compile_export_document(&mut ctx);
 
         let pages = match document {
@@ -285,46 +283,44 @@ impl TypstState {
         .into_ts()?)
     }
 
-    /// PDF publishing, compiled only when the `pdf` cargo feature is on.
-    /// Returns the PDF bytes plus diagnostics. The caller saves the bytes
-    /// wherever it exports to.
+    /// The note as a PDF, compiled only when the `pdf` cargo feature is on.
+    ///
+    /// Rocky: this is what plain Typst makes of the file, so the text is
+    /// compiled as it is: no prelude with the preview's theme, fonts and page,
+    /// and no repair of what is not closed. With an error there are no bytes.
     #[cfg(feature = "pdf")]
     #[wasm_bindgen(js_name = "renderPdf")]
     pub fn render_pdf(
         &mut self,
         id: &TypstFileId,
         text: &str,
-        prelude: &str,
-        preserve_lines: Option<bool>,
     ) -> Result<Ts<RenderPdfResult>, JsError> {
         use typst_pdf::{PdfOptions, pdf};
 
-        sync_source_state_with_layout(
-            id,
-            text,
-            prelude,
-            RenderTarget::Pdf,
-            SynthLayout::document(preserve_lines.unwrap_or(false)),
-            self,
-        );
+        let ctx = self.render_context(id).unwrap();
+        // In the note's own place, where its relative paths start and where a
+        // file that imports it finds it. The next sync builds the synth anew.
+        ctx.world.insert_source(ctx.note.synth_id, text.to_string());
+        ctx.world.insert_source(ctx.note.raw_id, text.to_string());
+        ctx.note.index_map = SourceMap::identity(text.len());
+        ctx.note.last_sync = None;
+        ctx.note.bump_source_revision();
+        ctx.world.main_id = Some(ctx.note.synth_id);
 
-        let mut ctx = self.render_context(id).unwrap();
-        // Exports get the delimiter repair too. They compile the render source.
-        let (document, mut diagnostics) = compile_export_document(&mut ctx);
-
-        let bytes = match document {
-            Some(document) => match pdf(&document, &PdfOptions::default()) {
-                Ok(pdf) => Some(pdf),
-                Err(source_diagnostics) => {
-                    diagnostics.extend(TypstDiagnostic::from_diagnostics(
-                        source_diagnostics,
-                        ctx.note,
-                        ctx.world,
-                    ));
-                    None
-                }
-            },
-            None => None,
+        let compiled = compile::<PagedDocument>(ctx.world);
+        let mut diagnostics =
+            TypstDiagnostic::from_diagnostics(compiled.warnings, ctx.note, ctx.world).into_vec();
+        let exported = compiled
+            .output
+            .and_then(|document| pdf(&document, &PdfOptions::default()));
+        let bytes = match exported {
+            Ok(bytes) => Some(bytes),
+            Err(errors) => {
+                diagnostics.extend(TypstDiagnostic::from_diagnostics(
+                    errors, ctx.note, ctx.world,
+                ));
+                None
+            }
         };
 
         Ok(RenderPdfResult {
@@ -335,7 +331,7 @@ impl TypstState {
         .into_ts()?)
     }
 
-    /// False when the shipped wasm build omits the pdf feature (the default).
+    /// False when the build omits the pdf feature, which is on by default.
     #[wasm_bindgen(js_name = "pdfAvailable")]
     #[must_use]
     pub fn pdf_available(&self) -> bool {
@@ -370,7 +366,7 @@ fn check_paged_ctx(ctx: &mut RenderContext<'_>) -> Vec<TypstDiagnostic> {
 }
 
 /// Compiles the render source for an export and returns the document plus
-/// diagnostics. SVG and PDF exports share page geometry and delimiter repair.
+/// diagnostics.
 fn compile_export_document(
     ctx: &mut RenderContext<'_>,
 ) -> (Option<PagedDocument>, Vec<TypstDiagnostic>) {

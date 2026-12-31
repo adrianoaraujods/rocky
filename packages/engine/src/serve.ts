@@ -24,6 +24,8 @@ export type EngineModule = Pick<
 export type EngineAssets = {
   module: EngineModule
   fonts: Uint8Array[]
+  /** Reads the fonts Typst comes with, which only a PDF needs. */
+  typstFonts?: () => Promise<Uint8Array[]>
 }
 
 /** The engine's own state: one `TypstState` plus the ids of open notes. */
@@ -39,7 +41,7 @@ class EngineHost {
   constructor(module: EngineModule, fonts: Uint8Array[]) {
     this.module = module
     this.state = new module.TypstState()
-    for (const font of fonts) this.state.installFont(font)
+    this.installFonts(fonts)
   }
 
   compile({
@@ -95,6 +97,37 @@ class EngineHost {
       ],
       files: result.files,
     }
+  }
+
+  /** The note as plain Typst has it; the theme and width are not for it. */
+  renderPdf({
+    path,
+    text,
+  }: Calls["renderPdf"]["args"]): Calls["renderPdf"]["result"] {
+    const { bytes, diagnostics, requests } = this.state.renderPdf(
+      this.note(path).id,
+      text,
+    )
+    return {
+      pdf: bytes ?? null,
+      errors: diagnostics
+        .filter(({ severity }) => severity === "error")
+        .map(({ message, file, line, range }) => {
+          if (file !== undefined) return { message, file, line }
+          // One that is nowhere in the note is said to be all of it.
+          return range.start === 0 && range.end === text.length
+            ? { message }
+            : { message, line: text.slice(0, range.start).split("\n").length }
+        }),
+      requests: [
+        ...requests.map(toFileRequest),
+        ...this.fontRequests(diagnostics),
+      ],
+    }
+  }
+
+  installFonts(fonts: Uint8Array[]): void {
+    for (const font of fonts) this.state.installFont(font)
   }
 
   highlight({ path, text }: Calls["highlight"]["args"]): Highlight[] {
@@ -297,12 +330,15 @@ export function serveEngine(
   port: Port,
   load: () => Promise<EngineAssets>,
 ): void {
+  let assets: Promise<EngineAssets> | undefined
   let host: Promise<EngineHost> | undefined
   let takePanic: EngineModule["takePanicGlobal"] | undefined
+  let typstFonts: Promise<void> | undefined
   let queue: Promise<unknown> = Promise.resolve()
 
   const handle = async (request: Request): Promise<unknown> => {
-    host ??= load().then(({ module, fonts }) => {
+    assets ??= load()
+    host ??= assets.then(({ module, fonts }) => {
       takePanic = module.takePanicGlobal
       return new EngineHost(module, fonts)
     })
@@ -310,6 +346,12 @@ export function serveEngine(
     switch (request.method) {
       case "compile":
         return engine.compile(request.args)
+      case "renderPdf":
+        typstFonts ??= assets
+          .then((loaded) => loaded.typstFonts?.() ?? [])
+          .then((fonts) => engine.installFonts(fonts))
+        await typstFonts
+        return engine.renderPdf(request.args)
       case "highlight":
         return engine.highlight(request.args)
       case "complete":

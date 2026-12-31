@@ -30,6 +30,15 @@ const fontUrls = [
   mathBold,
 ]
 
+// Read by the first PDF only.
+const typstFontUrls = Object.values(
+  import.meta.glob<string>("../wasm/fonts/*.{ttf,otf}", {
+    query: "?url",
+    import: "default",
+    eager: true,
+  }),
+)
+
 async function fetchBytes(url: string): Promise<Uint8Array> {
   const response = await fetch(url)
   if (!response.ok) throw new Error(`Could not load ${url}: ${response.status}`)
@@ -41,5 +50,9 @@ serveEngine(self, async () => {
     init({ module_or_path: wasmUrl }),
     ...fontUrls.map(fetchBytes),
   ])
-  return { module: wasm, fonts }
+  return {
+    module: wasm,
+    fonts,
+    typstFonts: () => Promise.all(typstFontUrls.map(fetchBytes)),
+  }
 })

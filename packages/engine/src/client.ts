@@ -7,6 +7,9 @@ import type {
   EngineOptions,
   FileContents,
   FileRequest,
+  NoteText,
+  PdfExporter,
+  PdfResult,
 } from "./types.ts"
 
 /**
@@ -26,8 +29,34 @@ const MAX_REQUEST_ROUNDS = 16
  */
 export function createEngine(
   connect: () => Port,
-  options: EngineOptions = {},
+  options?: EngineOptions,
 ): Engine {
+  return openEngine(connect, options)
+}
+
+/**
+ * Makes PDFs, each in an engine of its own that `connect` opens and that goes
+ * away after it. However long one takes, the notes on screen go on compiling,
+ * and the memory it took is given back.
+ */
+export function createPdfExporter(
+  connect: () => Port,
+  options?: EngineOptions,
+): PdfExporter {
+  return async (note) => {
+    const engine = openEngine(connect, options)
+    try {
+      return await engine.renderPdf(note)
+    } finally {
+      engine.dispose()
+    }
+  }
+}
+
+function openEngine(
+  connect: () => Port,
+  options: EngineOptions = {},
+): Engine & { renderPdf(note: NoteText): Promise<PdfResult> } {
   let nextId = 0
   let disposed = false
   const pending = new Map<
@@ -154,6 +183,34 @@ export function createEngine(
     )
   }
 
+  /** Does `work` for the note at `path` until it has the files it asks for. */
+  async function withFiles<R extends { requests: FileRequest[] }>(
+    path: string,
+    work: () => Promise<R>,
+  ): Promise<R> {
+    let result = await work()
+    // A file the host could not provide is asked for again by the next
+    // compile. Ask the host once per call, then give up on it. An engine that
+    // replaced a crashed one has no files, so it may ask again.
+    const asked = new Set<string>()
+    for (
+      let round = 0;
+      options.readFile && round < MAX_REQUEST_ROUNDS;
+      round++
+    ) {
+      const fresh = result.requests.filter((request) => {
+        const key = `${crashes}:${requestKey(request)}`
+        if (asked.has(key)) return false
+        asked.add(key)
+        return true
+      })
+      if (fresh.length === 0) break
+      await provide(path, fresh)
+      result = await work()
+    }
+    return result
+  }
+
   return {
     async compile({ path, text, width, knownFrames }) {
       const args = {
@@ -163,28 +220,18 @@ export function createEngine(
         knownFrames: knownFrames ? [...knownFrames] : [],
       }
       const vault = vaults
-      let result = await compileOnce(args, vault)
-      // A file the host could not provide is asked for again by the next
-      // compile. Ask the host once per compile call, then give up on it. An
-      // engine that replaced a crashed one has no files, so it may ask again.
-      const asked = new Set<string>()
-      for (
-        let round = 0;
-        options.readFile && round < MAX_REQUEST_ROUNDS;
-        round++
-      ) {
-        const fresh = result.requests.filter((request) => {
-          const key = `${crashes}:${requestKey(request)}`
-          if (asked.has(key)) return false
-          asked.add(key)
-          return true
-        })
-        if (fresh.length === 0) break
-        await provide(path, fresh)
-        result = await compileOnce(args, vault)
-      }
-      const { frames, defs, diagnostics }: CompileResult = result
+      const { frames, defs, diagnostics }: CompileResult = await withFiles(
+        path,
+        () => compileOnce(args, vault),
+      )
       return { frames, defs, diagnostics }
+    },
+
+    async renderPdf({ path, text }) {
+      const { pdf, errors } = await withFiles(path, () =>
+        call("renderPdf", { path, text }),
+      )
+      return pdf ? { pdf } : { errors }
     },
 
     highlight: (note) => call("highlight", note),

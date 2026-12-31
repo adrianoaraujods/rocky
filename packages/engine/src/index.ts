@@ -3,7 +3,7 @@
  * async API (ADR-0015). Web apps get a Worker-backed engine from
  * `@rocky/engine/web`.
  */
-export { createEngine } from "./client.ts"
+export { createEngine, createPdfExporter } from "./client.ts"
 export {
   createPackageReader,
   type PackageCache,
@@ -31,4 +31,7 @@ export type {
   NoteInput,
   NotePosition,
   NoteText,
+  PdfError,
+  PdfExporter,
+  PdfResult,
 } from "./types.ts"

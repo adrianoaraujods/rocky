@@ -12,6 +12,7 @@ import type {
   HoverDoc,
   NotePosition,
   NoteText,
+  PdfError,
 } from "./types.ts"
 
 /** A file the host fetched in answer to a `FileRequest`. */
@@ -41,6 +42,15 @@ export type Calls = {
     result: Completions | null
   }
   hover: { args: NotePosition & { side: -1 | 1 }; result: HoverDoc | null }
+  renderPdf: {
+    args: NoteText
+    result: {
+      /** `null` when there are errors. */
+      pdf: Uint8Array | null
+      errors: PdfError[]
+      requests: FileRequest[]
+    }
+  }
   configure: { args: Partial<EngineConfig>; result: undefined }
   provide: { args: ProvidedFile[]; result: undefined }
   invalidate: { args: string[]; result: undefined }
