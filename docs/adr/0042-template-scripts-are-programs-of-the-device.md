@@ -17,6 +17,10 @@ Such a program can do whatever the user can. Rocky does not try to limit it: the
 
 ## Consequences
 
+- An approval is the hash of a script's extension and text, kept in the app's data. The extension counts because another program can read the same text as something else.
+- Only the script itself is shown and approved. Files that it loads, such as a module next to it, are not, and the question says so: what a program loads cannot be told without running it.
+- The shell reads the script right before it starts the program, which reads the file again. A script replaced in that moment would run as it is then.
+- A script that is stopped ends with the programs it started, but not with one that made a process group of its own.
 - Scripts work only on the desktop, and need their language installed.
 - The API only reads. This is a promise about the API, not about scripts.
 - `/ask` answers when the user does. It keeps the connection alive meanwhile, because some clients give up on a silent one.
