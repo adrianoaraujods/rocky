@@ -68,9 +68,6 @@ mod native {
         for note in 0..notes {
             let mut text =
                 format!("/*---\ntitle: Title of {note}\naliases: [alias-{note}]\ntags: [bench]\n");
-            if note % 50 == 7 {
-                let _ = writeln!(text, "parents: [Note {}]", note / 2);
-            }
             text.push_str("---*/\n#import \"../../lib.typ\"\n#lib.helper[x]\n");
             if note % 2 == 0 {
                 let _ = writeln!(text, "#image(\"Note {note}.typ.png\")\n");
@@ -88,7 +85,12 @@ mod native {
             }
             let path = root.join(note_path(note));
             fs::create_dir_all(path.parent().expect("a folder")).expect("make a folder");
-            fs::write(path, text).expect("write a note");
+            fs::write(&path, text).expect("write a note");
+            // Each folder shows a note of another one.
+            if note % FOLDER == 7 {
+                let settings = format!("{{\"items\":[\"/{}\"]}}", note_path(note / 2));
+                fs::write(path.with_file_name(".rocky.json"), settings).expect("write settings");
+            }
             if note % 2 == 0 {
                 let path = root.join(format!("{}.png", note_path(note)));
                 fs::write(path, image).expect("write an image");

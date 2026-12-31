@@ -104,17 +104,25 @@ function noteFolder(note) {
   return `Notes/Area ${topic % 23}/${nameAt(topic)} ${topic}`
 }
 
+// One in five is a Typst note, where there are many.
+const isTypst = (note) => values.shape === "notes" && note % 5 === 4
+const notePath = (note) =>
+  `${noteFolder(note)}/${noteName(note)}${isTypst(note) ? ".typ" : ".md"}`
+
 for (let note = 0; note < own; note++) {
-  // One in five is a Typst note, where there are many.
-  const typst = values.shape === "notes" && note % 5 === 4
+  const typst = isTypst(note)
   const yaml = [
     `title: ${words(3)}`,
     `aliases: [alias ${note}]`,
     `tags: [${nameAt(note % 7)}, ${nameAt(note % 11)}]`,
     `created: 2026-0${1 + (note % 9)}-1${note % 10}`,
-    // A clone position under another note.
-    ...(note % 200 === 7 ? [`parents: ["[[${noteName(below(own))}]]"]`] : []),
   ].join("\n")
+  // Its folder shows another note too.
+  if (note % 200 === 7)
+    write(
+      `${noteFolder(note)}/.rocky.json`,
+      JSON.stringify({ items: [`/${notePath(below(own))}`] }),
+    )
   const sections = Array.from({ length: 1 + below(5) }, (_, section) => {
     const target = noteName(below(own))
     const image = random() < 0.2 ? mediaName(below(media)) : undefined
@@ -123,7 +131,7 @@ for (let note = 0; note < own; note++) {
       : `## Section ${section}\n\n${words(60)}. See [[${target}]] and [[${noteName(below(own))}|${words(2)}]].\n${image ? `\n![[${image}]]\n` : ""}`
   }).join("\n")
   write(
-    `${noteFolder(note)}/${noteName(note)}${typst ? ".typ" : ".md"}`,
+    notePath(note),
     typst
       ? `/*---\n${yaml}\n---*/\n${sections}`
       : `---\n${yaml}\n---\n${sections}`,
