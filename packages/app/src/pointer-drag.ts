@@ -39,26 +39,26 @@ export type PointerDrag = {
   drop: (held: boolean, at: Point) => void
 }
 
-function swallow(event: MouseEvent) {
-  event.preventDefault()
-  event.stopPropagation()
-}
-
 /**
  * Keeps the click that ends a drag from also activating what was dragged,
  * however the drag ended: Escape leaves the button down, and its click comes
- * later.
+ * later. Each drag has listeners of its own, as the next one can start before
+ * this one's timer has run.
  */
 function swallowNextClick() {
-  const stop = () => {
-    window.removeEventListener("click", swallow, true)
-    window.removeEventListener("pointerup", released, true)
-    window.removeEventListener("pointerdown", stop, true)
-  }
-  const released = () => setTimeout(stop, 0)
-  window.addEventListener("click", swallow, true)
-  window.addEventListener("pointerup", released, true)
-  window.addEventListener("pointerdown", stop, true)
+  const listeners = new AbortController()
+  const stop = () => listeners.abort()
+  const listen = { signal: listeners.signal, capture: true }
+  window.addEventListener(
+    "click",
+    (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+    },
+    listen,
+  )
+  window.addEventListener("pointerup", () => setTimeout(stop, 0), listen)
+  window.addEventListener("pointerdown", stop, listen)
 }
 
 /**
