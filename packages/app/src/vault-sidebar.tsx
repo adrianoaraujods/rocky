@@ -252,6 +252,8 @@ export type VaultSidebarProps = {
   /** The open vault's settings were read or changed (the `[[` picker habit
    * and link targets reach the editor through them). */
   onSettingsChanged?: (settings: WorkspaceSettings) => void
+  /** What reads each file tree of the vault again, for the others to call. */
+  trees?: Set<() => void>
   /** The open vault's settings, when someone else keeps them up to date. */
   settings?: WorkspaceSettings
   /** Whether the tree lists hidden files. */

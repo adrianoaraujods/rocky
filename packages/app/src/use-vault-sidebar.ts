@@ -226,6 +226,7 @@ export function useVaultSidebar({
   settings: givenSettings,
   showHidden = false,
   treeShown,
+  trees,
   onProblem,
 }: VaultSidebarProps) {
   const { valuesFor } = use(TemplateScriptsContext)
@@ -463,13 +464,31 @@ export function useVaultSidebar({
     [client],
   )
 
-  const refreshTree = useCallback(async () => {
+  const readTree = useCallback(async () => {
     const tree = await client.tree()
     // What other programs change is mostly what files hold, and not the tree.
     setVault((open) => (!open || open.tree === tree ? open : { ...open, tree }))
     setTreeState("ready")
     return tree
   }, [client])
+
+  // For what other trees show of the vault.
+  const own = useRef<() => void>(undefined)
+  useEffect(() => {
+    if (!trees) return
+    const read = () => {
+      // One that fails leaves the tree as it is, for the next.
+      readTree().catch(() => {})
+    }
+    own.current = read
+    trees.add(read)
+    return () => void trees.delete(read)
+  }, [trees, readTree])
+  /** Reads the tree after a change, and has the others do so too. */
+  const refreshTree = useCallback(() => {
+    trees?.forEach((read) => read !== own.current && read())
+    return readTree()
+  }, [readTree, trees])
 
   /** Reads the tree again after it could not be read. */
   const retryTree = useCallback(() => {
@@ -807,9 +826,9 @@ export function useVaultSidebar({
     if (!vault || !client.watchVault) return
     return client.watchVault(() => {
       // One that fails leaves the tree as it is, for the next.
-      refreshTree().catch(() => {})
+      readTree().catch(() => {})
     })
-  }, [client, vault, refreshTree])
+  }, [client, vault, readTree])
 
   /** Runs the pending rename or move (issue #67), rewriting links when the
    * user chose to update them. Closing the dialog leaves it unrun. */

@@ -273,6 +273,30 @@ describe("a clone removed while its folder's settings are open", () => {
   })
 })
 
+it("a change made in one file tree shows in the others", async () => {
+  const vault = memoryVault({ "Home.md": "", "Work/Ideas.md": "" })
+  const user = await start(vault)
+  await command(user, /^New file tree/)
+  const panel = within(screen.getByRole("region", { name: "Panel 1" }))
+  const other = within(await panel.findByRole("navigation", { name: "Vault" }))
+  await other.findByRole("button", { name: "Home" })
+  const [first] = screen
+    .getAllByRole("navigation", { name: "Vault" })
+    .map((element) => within(element))
+    .filter((one) => one.queryByRole("button", { name: "Delete Home" }))
+
+  await user.click(first.getByRole("button", { name: "Delete Home" }))
+
+  await waitFor(() =>
+    expect(other.queryByRole("button", { name: "Home" })).toBeNull(),
+  )
+  // And the other way round.
+  await user.click(other.getByRole("button", { name: "Delete Work" }))
+  await waitFor(() =>
+    expect(first.queryByRole("button", { name: "Work" })).toBeNull(),
+  )
+})
+
 describe("the settings of a folder, open while Rocky writes them", () => {
   const file = `Work/${SETTINGS}`
   const vaultOf = () =>

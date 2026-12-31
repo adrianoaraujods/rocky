@@ -1411,6 +1411,7 @@ export function App({
   const sheetPlaces = useSheetPlaces(openFrames, registerFrame)
   const [openTexts] = useState(() => new OpenTexts())
   const [openPages] = useState(() => new OpenPages())
+  const [fileTrees] = useState(() => new Set<() => void>())
   const pdfPlaces = usePdfPlaces(layoutState)
   const { whileMoving: whileMovingHere } = useVaultMoves({
     client,
@@ -2123,6 +2124,7 @@ export function App({
             treeShown={() => active && zoneShows(tab.id)}
             onProblem={setNotice}
             actionsRef={tab.content.permanent ? sidebarActions : undefined}
+            trees={fileTrees}
             onSettingsChanged={
               tab.content.permanent ? settingsChanged : undefined
             }
