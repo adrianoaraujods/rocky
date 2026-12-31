@@ -41,7 +41,7 @@ impl Bench {
             dir,
         };
         let more = [(".py", "python3"), (".sh", "bash")];
-        let mut commands = bench.scripts.commands();
+        let mut commands = bench.scripts.commands().unwrap();
         commands.extend(more.map(|(key, value)| (key.to_owned(), value.to_owned())));
         bench.scripts.set_commands(commands).unwrap();
         bench
@@ -111,7 +111,7 @@ fn node_python_and_bash_get_the_note_and_give_values() {
 #[test]
 fn a_script_gets_its_path_last_in_its_folder_and_the_whole_input() {
     let bench = Bench::new();
-    let mut commands = bench.scripts.commands();
+    let mut commands = bench.scripts.commands().unwrap();
     commands.insert(".sh".into(), "bash --norc \"-u\"".into());
     bench.scripts.set_commands(commands).unwrap();
     let text = "read -r got; printf '{\"got\": %s, \"in\": \"%s\", \"me\": \"%s\"}' \"$got\" \"$PWD\" \"$0\"";
@@ -168,7 +168,7 @@ fn nothing_runs_before_it_is_approved_nor_after_it_changed() {
 }
 
 #[test]
-fn an_approval_is_of_this_device_only_and_a_broken_file_approves_nothing() {
+fn an_approval_is_of_this_device_only() {
     let bench = Bench::new();
     let script = bench.write("A.mjs", "console.log('{}')");
     bench.approve(&script);
@@ -176,7 +176,6 @@ fn an_approval_is_of_this_device_only_and_a_broken_file_approves_nothing() {
 
     let other = tempfile::tempdir().unwrap();
     fs::create_dir(other.path().join("data")).unwrap();
-    fs::write(other.path().join("data/scripts.json"), r#"{"approved": 1}"#).unwrap();
     let outcome =
         Bench::device(other.path()).run(&Run::default(), &script, &input(), LIMIT, &host());
     assert!(matches!(outcome, Ok(Outcome::Ask { .. })), "{outcome:?}");
@@ -186,16 +185,17 @@ fn an_approval_is_of_this_device_only_and_a_broken_file_approves_nothing() {
 fn an_approval_that_cannot_be_saved_is_none() {
     let bench = Bench::new();
     let script = bench.write("A.mjs", "console.log('{}')");
-    // The file's place is a folder.
-    let scripts =
-        TemplateScripts::with_path(Some(bench.folder()), || std::env::var_os("PATH").unwrap());
+    // Nothing can be written: a folder is in the way.
+    let other = tempfile::tempdir().unwrap();
+    fs::create_dir_all(other.path().join("data/scripts.json.new")).unwrap();
+    let scripts = Bench::device(other.path());
     let Ok(Outcome::Ask { approval, .. }) =
         scripts.run(&Run::default(), &script, &input(), LIMIT, &host())
     else {
         panic!("it did not ask");
     };
     assert!(scripts.approve(approval.clone()).is_err());
-    assert!(!scripts.is_approved(&approval));
+    assert_eq!(scripts.is_approved(&approval), Ok(false));
 }
 
 #[test]
@@ -335,7 +335,7 @@ fn much_is_printed_and_nothing_is_read() {
 #[test]
 fn commands_are_kept_on_the_device_and_checked() {
     let bench = Bench::new();
-    let commands = Bench::device(bench.dir.path()).commands();
+    let commands = Bench::device(bench.dir.path()).commands().unwrap();
     assert_eq!(commands[".js"], "node");
     assert_eq!(commands[".sh"], "bash");
     for (extension, command) in [
@@ -433,3 +433,31 @@ fn a_script_is_a_file_of_a_vault_that_has_them_turned_on() {
 }
 
 mod api;
+
+#[test]
+fn choices_that_cannot_be_read_are_told_of_and_kept() {
+    let bench = Bench::new();
+    let script = bench.write("A.sh", TRACE);
+    bench.approve(&script);
+    let file = bench.dir.path().join("data/scripts.json");
+    let whole = fs::read(&file).unwrap();
+    // Nothing else is left beside it.
+    assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
+
+    // Cut short, as a full disk or an older Rocky left it.
+    let cut = &whole[..whole.len() / 2];
+    fs::write(&file, cut).unwrap();
+    let scripts = Bench::device(bench.dir.path());
+    let error = scripts.commands().unwrap_err();
+    assert!(error.contains("scripts.json can't be read"), "{error}");
+    assert!(scripts.approve("other".into()).is_err());
+    assert!(scripts.set_commands(BTreeMap::new()).is_err());
+    let run = scripts.run(&Run::default(), &script, &input(), LIMIT, &host());
+    assert!(run.unwrap_err().contains("can't be read"));
+    assert_eq!(fs::read(&file).unwrap(), cut);
+
+    // Put right, it counts without another start.
+    fs::write(&file, &whole).unwrap();
+    assert!(scripts.commands().unwrap().contains_key(".sh"));
+    values(scripts.run(&Run::default(), &script, &input(), LIMIT, &host()));
+}

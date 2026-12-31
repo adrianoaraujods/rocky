@@ -256,7 +256,8 @@ pub struct TemplateScripts(Arc<Inner>);
 struct Inner {
     /// Where the choices are saved; `None` keeps them in memory (launch tests).
     file: Option<PathBuf>,
-    saved: Mutex<Saved>,
+    /// `None` until the file could be read.
+    saved: Mutex<Option<Saved>>,
     /// By the window's label and its number for the run.
     running: Mutex<HashMap<(String, u64), Arc<Run>>>,
     /// Every run there was.
@@ -268,8 +269,9 @@ struct Inner {
 }
 
 impl TemplateScripts {
-    /// The choices saved in `file`. A missing or unreadable file is the default,
-    /// which approves nothing.
+    /// The choices saved in `file`. A missing file is the default, which approves
+    /// nothing. One that cannot be read is an error of what needs it, and is not
+    /// written over.
     pub fn new(file: Option<PathBuf>) -> Self {
         Self::with_path(file, login_path)
     }
@@ -278,14 +280,9 @@ impl TemplateScripts {
         file: Option<PathBuf>,
         ask_path: impl Fn() -> OsString + Send + Sync + 'static,
     ) -> Self {
-        let saved = file
-            .as_ref()
-            .and_then(|file| fs::read(file).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
         Self(Arc::new(Inner {
             file,
-            saved: Mutex::new(saved),
+            saved: Mutex::default(),
             running: Mutex::default(),
             begun: Mutex::default(),
             ask_path: Box::new(ask_path),
@@ -293,27 +290,38 @@ impl TemplateScripts {
         }))
     }
 
+    /// The choices in `slot`, read from the file when they were not yet.
+    fn known<'a>(&self, slot: &'a mut Option<Saved>) -> Result<&'a mut Saved, String> {
+        let saved = match (slot.take(), &self.0.file) {
+            (Some(saved), _) => saved,
+            (None, None) => Saved::default(),
+            (None, Some(file)) => read_saved(file).map_err(|error| {
+                format!(
+                    "the commands and approvals of scripts in {} can't be read ({error}). Correct that file, or delete it to start anew",
+                    file.display()
+                )
+            })?,
+        };
+        Ok(slot.insert(saved))
+    }
+
     /// Saves the choices as `change` leaves them. What cannot be saved is not
     /// taken.
     fn save(&self, change: impl FnOnce(&mut Saved)) -> Result<(), String> {
-        let mut saved = lock(&self.0.saved);
+        let mut slot = lock(&self.0.saved);
+        let saved = self.known(&mut slot)?;
         let mut next = saved.clone();
         change(&mut next);
         if let Some(file) = &self.0.file {
-            let write = || {
-                if let Some(parent) = file.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                fs::write(file, serde_json::to_vec_pretty(&next)?)
-            };
-            write().map_err(|error| error.to_string())?;
+            write_saved(file, &next).map_err(|error| error.to_string())?;
         }
         *saved = next;
         Ok(())
     }
 
-    fn commands(&self) -> BTreeMap<String, String> {
-        lock(&self.0.saved).commands.clone()
+    fn commands(&self) -> Result<BTreeMap<String, String>, String> {
+        let mut slot = lock(&self.0.saved);
+        Ok(self.known(&mut slot)?.commands.clone())
     }
 
     fn set_commands(&self, commands: BTreeMap<String, String>) -> Result<(), String> {
@@ -338,8 +346,9 @@ impl TemplateScripts {
         })
     }
 
-    fn is_approved(&self, approval: &str) -> bool {
-        lock(&self.0.saved).approved.contains(approval)
+    fn is_approved(&self, approval: &str) -> Result<bool, String> {
+        let mut slot = lock(&self.0.saved);
+        Ok(self.known(&mut slot)?.approved.contains(approval))
     }
 
     /// The program and arguments of `command`, and the PATH it was found in.
@@ -377,12 +386,13 @@ impl TemplateScripts {
     ) -> Result<Outcome, String> {
         let name = script.file_name().unwrap_or_default().to_string_lossy();
         let extension = extension_of(&name);
-        let Some(command) = self.commands().remove(&extension) else {
+        let failed = |error: String| format!("{name} can't run: {error}.");
+        let mut commands = self.commands().map_err(failed)?;
+        let Some(command) = commands.remove(&extension) else {
             return Err(format!(
                 "{name} can't run: no program is set for {extension} scripts on this device. Choose one in the settings."
             ));
         };
-        let failed = |error: String| format!("{name} can't run: {error}.");
         let (program, args, path) = self.find(&command).map_err(failed)?;
         let folder = script
             .parent()
@@ -405,7 +415,7 @@ impl TemplateScripts {
         // to be what the program reads.
         let text = read_script(script).map_err(failed)?;
         let approval = approval(&extension, &text);
-        if !self.is_approved(&approval) {
+        if !self.is_approved(&approval).map_err(failed)? {
             return Ok(Outcome::Ask {
                 text,
                 approval,
@@ -536,6 +546,36 @@ impl TemplateScripts {
     pub fn stop_all(&self) {
         self.stop_those(|_| true);
     }
+}
+
+/// The choices in `file`; the default when there is none.
+fn read_saved(file: &Path) -> std::io::Result<Saved> {
+    match fs::read(file) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Saved::default()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Writes `saved` in `file` whole or not at all, whenever Rocky or the device
+/// stops.
+fn write_saved(file: &Path, saved: &Saved) -> std::io::Result<()> {
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut temporary = file.as_os_str().to_owned();
+    temporary.push(".new");
+    let temporary = PathBuf::from(temporary);
+    let write = || {
+        let mut new = fs::File::create(&temporary)?;
+        new.write_all(&serde_json::to_vec_pretty(saved)?)?;
+        new.sync_all()?;
+        drop(new);
+        fs::rename(&temporary, file)
+    };
+    write().inspect_err(|_| {
+        let _ = fs::remove_file(&temporary);
+    })
 }
 
 /// What stands for a script that the user approved: its text, and its extension
@@ -763,7 +803,9 @@ async fn script_at(open: &OpenVault, script: &str) -> Result<(PathBuf, PathBuf),
 
 /// Which program runs the scripts of each extension on this device.
 #[tauri::command]
-pub fn script_commands(scripts: tauri::State<'_, TemplateScripts>) -> BTreeMap<String, String> {
+pub fn script_commands(
+    scripts: tauri::State<'_, TemplateScripts>,
+) -> Result<BTreeMap<String, String>, String> {
     scripts.commands()
 }
 
