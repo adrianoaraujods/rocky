@@ -66,7 +66,7 @@ test("a type chosen in one note holds in the others, and only its file changes",
   for (const [path, text] of Object.entries(files))
     expect(await readBrowserVault(page, path)).toBe(text)
 
-  // Edited, it is still text; and the type is there after a restart.
+  // Edited, it is still text.
   const code = panel.getByRole("combobox", { name: "code", exact: true })
   await code.fill("2026-12-31")
   await code.press("Enter")
