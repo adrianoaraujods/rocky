@@ -66,7 +66,7 @@ impl Default for Saved {
     fn default() -> Self {
         let node = |extension: &str| (extension.to_owned(), "node".to_owned());
         Self {
-            commands: [".js", ".mjs"].map(|extension| node(extension)).into(),
+            commands: [".js", ".mjs"].map(node).into(),
             approved: BTreeSet::new(),
         }
     }
@@ -699,6 +699,19 @@ fn path_of_shell(shell: &Path, limit: Duration) -> Option<OsString> {
     is_path.then(|| OsString::from_vec(path.to_vec()))
 }
 
+/// Where the script at `script` of the open vault is on the device. Fails while
+/// the vault has scripts turned off.
+async fn script_at(open: &OpenVault, script: &str) -> Result<PathBuf, String> {
+    let said = |error: crate::vault::CommandError| error.to_string();
+    let vault = open.turn("runTemplateScript").await.map_err(said)?;
+    let on = &vault.settings().enabled_plugins;
+    if !on.iter().any(|id| id == PLUGIN) {
+        return Err("Template scripts are turned off in this vault.".into());
+    }
+    let path = VaultPath::new(script).map_err(|error| error.to_string())?;
+    crate::vault::on_device(&vault, &path).map_err(said)
+}
+
 /// Which program runs the scripts of each extension on this device.
 #[tauri::command]
 pub fn script_commands(scripts: tauri::State<'_, TemplateScripts>) -> BTreeMap<String, String> {
@@ -729,22 +742,7 @@ pub async fn run_template_script(
     // From here on, so that it can be cancelled while it waits.
     let running = scripts.begin(&label, run);
     let result = async {
-        let full = {
-            let vault = open
-                .turn("runTemplateScript")
-                .await
-                .map_err(|error| error.to_string())?;
-            let is_on = vault
-                .settings()
-                .enabled_plugins
-                .iter()
-                .any(|id| id == PLUGIN);
-            if !is_on {
-                return Err("Template scripts are turned off in this vault.".to_owned());
-            }
-            let path = VaultPath::new(&script).map_err(|error| error.to_string())?;
-            crate::vault::on_device(&vault, &path).map_err(|error| error.to_string())?
-        };
+        let full = script_at(&open, &script).await?;
         let scripts = scripts.clone();
         tauri::async_runtime::spawn_blocking(move || scripts.run(&running, &full, &input, LIMIT))
             .await

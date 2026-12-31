@@ -379,3 +379,31 @@ fn an_appimages_own_folders_are_taken_out() {
     assert_eq!(cleaned("/tmp/.mount_x/usr/lib"), Some("".into()));
     assert_eq!(cleaned("/usr/lib"), None);
 }
+
+#[test]
+fn a_script_is_a_file_of_a_vault_that_has_them_turned_on() {
+    tauri::async_runtime::block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(".rocky")).unwrap();
+        fs::write(dir.path().join("A.js"), "").unwrap();
+        fs::write(dir.path().join(".rocky/B.js"), "").unwrap();
+        let settings = dir.path().join(".rocky/settings.json");
+        let at = async |script: &str| {
+            let open = OpenVault::default();
+            open.open(dir.path(), |_: &rocky_core::IndexDelta| true)
+                .await
+                .unwrap();
+            script_at(&open, script).await
+        };
+        for off in ["", r#"{"enabledPlugins": ["templates"]}"#] {
+            fs::write(&settings, off).unwrap();
+            let error = at("A.js").await.unwrap_err();
+            assert!(error.contains("turned off"), "{error}");
+        }
+        fs::write(&settings, r#"{"enabledPlugins": ["template-scripts"]}"#).unwrap();
+        assert!(at("A.js").await.unwrap().ends_with("A.js"));
+        for outside in ["../A.js", "/etc/passwd", ".rocky/B.js", "Gone.js"] {
+            assert!(at(outside).await.is_err(), "{outside}");
+        }
+    });
+}
