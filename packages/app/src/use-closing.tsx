@@ -100,7 +100,7 @@ export function useClosing({
     } finally {
       closing.current = false
     }
-    if (await mayLose(reasons, "Rocky")) await close()
+    if (await mayLose(reasons, isMain ? "Rocky" : "this window")) await close()
   }
   const closeWindow = () => void leave(async () => appWindow?.close())
   const onAsk = useEffectEvent(closeWindow)

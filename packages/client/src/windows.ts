@@ -21,9 +21,6 @@ export interface WindowPlace {
   maximized: boolean
 }
 
-/** The name of the window with the sidebars. */
-export const MAIN_WINDOW = "main"
-
 export interface WindowsHost {
   /** This window's name. */
   readonly name: string
