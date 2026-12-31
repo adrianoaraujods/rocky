@@ -393,7 +393,9 @@ export function PanelView({
                   file={active.content.file}
                   revision={active.content.revision}
                   read={(path) => readVaultText(client, path)}
-                  write={(path, text) => client.writeFile(path, text)}
+                  write={(path, text, base) =>
+                    client.writeFile(path, text, base)
+                  }
                   saveRef={saveSlot}
                   onEdit={keep}
                   onSaved={(path, text) => onFileSaved?.(path, text, source)}

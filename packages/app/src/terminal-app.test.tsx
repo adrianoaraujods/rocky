@@ -320,6 +320,7 @@ describe("terminal tabs in the app (issue #99)", () => {
       frame: "native",
       zoom: 1,
       setZoom,
+      watchZoom: () => () => {},
       watchClose: () => () => {},
     } as Partial<WindowHost> as WindowHost
     renderApp({ host, appWindow })

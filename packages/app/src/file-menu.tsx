@@ -5,6 +5,7 @@ import {
 } from "@rocky/ui/components/context-menu"
 import {
   AppWindowIcon,
+  AppWindowMacIcon,
   ClipboardCopyIcon,
   Columns2Icon,
   CopyPlusIcon,
@@ -36,6 +37,8 @@ export type FileMenuActions = SystemApps &
     openInTab: (path: string, where: Exclude<NewTab, false>) => void
     /** Whether there is one more panel's room; undefined where one shows at a time. */
     panelRoom?: boolean
+    /** Opens it in a new window; undefined where there is one window only. */
+    openInWindow?: (path: string) => void
     /** Copies the path of a file or folder, as seen from the vault's folder. */
     copyVaultPath: (path: string) => void
     /** Copies its path in the system; undefined where the app does not know it. */
@@ -50,6 +53,7 @@ export const FileMenuContext = createContext<FileMenuActions | undefined>(
 
 /** The commands that do one of these actions to the open file. */
 const OPEN_FILE_COMMANDS = {
+  "open-in-new-window": "openInWindow",
   "copy-vault-path": "copyVaultPath",
   "copy-system-path": "copySystemPath",
   "open-in-app": "openInApp",
@@ -73,11 +77,12 @@ export function openFileAction(
 
 /** Whether the command `runs` can be done to the file at `path`. */
 export function openFileActionFits(
-  { hasIcon }: FileMenuActions,
+  { hasIcon, opensInTab }: FileMenuActions,
   runs: keyof typeof OPEN_FILE_COMMANDS,
   path: string,
 ): boolean {
-  return runs !== "change-icon" || hasIcon(path)
+  if (runs === "change-icon") return hasIcon(path)
+  return runs !== "open-in-new-window" || opensInTab(path)
 }
 
 export function fileMenuActions({
@@ -92,6 +97,7 @@ export function fileMenuActions({
   apps,
   icons: { hasIcon, changeIcon },
   exportPdf,
+  openInWindow,
   setNotice,
 }: {
   opensInTab: (path: string) => boolean
@@ -106,6 +112,7 @@ export function fileMenuActions({
   apps: SystemApps
   icons: IconActions
   exportPdf: FileMenuActions["exportPdf"]
+  openInWindow: FileMenuActions["openInWindow"]
   setNotice: Parameters<typeof copyPath>[2]
 }): FileMenuActions {
   const systemPath = systemPaths(vault, platform)
@@ -125,6 +132,7 @@ export function fileMenuActions({
         setNotice(`${path} could not be opened: ${messageOf(cause)}`),
       )
     },
+    openInWindow,
     panelRoom: narrow ? undefined : canAddPanel(layout),
     copyVaultPath: (path) => void copyPath(path, path, setNotice),
     copySystemPath:
@@ -141,7 +149,7 @@ export function fileMenuActions({
 export function useOpenItems(path: string | undefined): ReactNode[] {
   const actions = useContext(FileMenuContext)
   if (!actions || path === undefined || !actions.opensInTab(path)) return []
-  const { openInTab, panelRoom } = actions
+  const { openInTab, panelRoom, openInWindow } = actions
   return [
     <ContextMenuItem
       key="new-tab"
@@ -160,6 +168,15 @@ export function useOpenItems(path: string | undefined): ReactNode[] {
         onClick={() => openInTab(path, "beside")}
       >
         Open to the right
+      </ContextMenuItem>
+    ),
+    openInWindow && (
+      <ContextMenuItem
+        key="window"
+        icon={<AppWindowMacIcon aria-hidden />}
+        onClick={() => openInWindow(path)}
+      >
+        Open in new window
       </ContextMenuItem>
     ),
   ]

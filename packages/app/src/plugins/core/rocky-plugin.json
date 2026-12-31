@@ -255,6 +255,11 @@
         "keywords": ["clipboard", "absolute", "full"]
       },
       {
+        "id": "open-in-new-window",
+        "title": "Open the open file in a new window",
+        "keywords": ["pop out", "separate", "detach"]
+      },
+      {
         "id": "open-in-app",
         "title": "Open the open file in its default app",
         "keywords": ["system", "external", "program"]

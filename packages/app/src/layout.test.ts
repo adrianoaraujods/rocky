@@ -429,14 +429,15 @@ describe("layout state", () => {
     expect(tabs(state)).toEqual(["A.typ"])
   })
 
-  it("updateNoteText takes a note's new text in, without moving focus", () => {
+  it("noteRewritten takes a note's new text in, without moving focus", () => {
     let state = open(initialLayout(), note("Ideas.typ", "old"))
     state = open(state, note("Plan.typ", "p"))
 
     state = layout(state, {
-      type: "updateNoteText",
+      type: "noteRewritten",
       path: "Ideas.typ",
       text: "changed outside",
+      of: "edits",
     })
 
     expect(noteAt(state, 0).text).toBe("changed outside")
@@ -547,13 +548,6 @@ describe("layout state", () => {
     expect(revision()).toBe(0)
     state = open(state, note("Ideas.typ", "other"))
     expect(revision()).toBe(1)
-    state = layout(state, {
-      type: "updateNoteText",
-      path: "Ideas.typ",
-      text: "again",
-    })
-    expect(revision()).toBe(2)
-    expect(noteAt(state, 0).text).toBe("again")
   })
 
   it("closeAllTabs leaves the main zone one New tab", () => {

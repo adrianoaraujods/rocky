@@ -149,12 +149,19 @@ export function VaultNote({
   )
   const save = useAutosave({
     path: note.path,
-    write: (path, text) => client.writeNote(path, text),
+    write: (path, text, base) => client.writeNote(path, text, base),
     onEdit,
     onSaved,
     onLeave,
   })
-  const { opened, rebased, resume, landed, fileText } = save
+  const {
+    opened,
+    rebased,
+    resume,
+    landed,
+    fileText,
+    unsaved: unsavedNow,
+  } = save
   const view = useRef<EditorView | null>(null)
   const reportView = useCallback(
     (next: EditorView | null, path: string) => {
@@ -169,21 +176,6 @@ export function VaultNote({
   useEffect(() => {
     text.current = note.text
   }, [note.text])
-  const taken = useRef<string>(undefined)
-  useEffect(() => {
-    const next = `${revision} ${note.path}`
-    if (taken.current === next) return
-    taken.current = next
-    // The text may be the one this editor read or saved itself.
-    if (fileText() === text.current) return
-    opened(text.current)
-    if (view.current) takeFileText(view.current, text.current)
-  }, [note.path, revision, fileText, opened])
-  // An editor that is there has text of its own, perhaps with later edits.
-  useEffect(() => {
-    if (unsaved !== undefined && !view.current) resume(unsaved)
-  }, [unsaved, resume])
-  useEffect(() => landed(note.text), [note.text, landed])
   const takeRewrite = useCallback(
     (next: string, of: ChangeOf) => {
       landed(next)
@@ -195,7 +187,28 @@ export function VaultNote({
     },
     [fileText, landed, rebased],
   )
-  useOpenEditor(saveRef, note.name, save, takeRewrite)
+  const taken = useRef<{ path: string; revision: number }>(undefined)
+  useEffect(() => {
+    const { current: last } = taken
+    if (last?.path === note.path && last.revision === revision) return
+    taken.current = { path: note.path, revision }
+    // The text may be the one this editor read or saved itself.
+    if (fileText() === text.current) return
+    // Read as it was opened again: what was typed since is kept.
+    if (last?.path === note.path && unsavedNow())
+      return takeRewrite(text.current, "edits")
+    opened(text.current)
+    if (view.current) takeFileText(view.current, text.current)
+  }, [note.path, revision, fileText, opened, unsavedNow, takeRewrite])
+  // An editor that is there has text of its own, perhaps with later edits.
+  useEffect(() => {
+    if (unsaved !== undefined && !view.current) resume(unsaved)
+  }, [unsaved, resume])
+  useEffect(() => landed(note.text), [note.text, landed])
+  const takeFile = useCallback((next: string) => {
+    if (view.current) takeFileText(view.current, next)
+  }, [])
+  useOpenEditor(saveRef, note.name, save, takeRewrite, takeFile)
 
   return (
     <NoteEditor

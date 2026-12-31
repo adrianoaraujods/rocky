@@ -14,6 +14,7 @@ import {
   type Client,
   ClientError,
   type ClientErrorCode,
+  FileChangedError,
   type TerminalHost,
   type VaultDelta,
   type VaultRef,
@@ -65,8 +66,8 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     openVault: (vault) => call("open_vault", { vault }),
     tree: treeReader((since) => call("vault_tree", { since })),
     readNote: (path) => call("read_note", { path }),
-    writeNote: (path, text) => call("write_note", { path, text }),
-    writeFile: (path, text) => call("write_file", { path, text }),
+    writeNote: (path, text, base) => call("write_note", { path, text, base }),
+    writeFile: (path, text, base) => call("write_file", { path, text, base }),
     createNote: (folder, name, documentType) =>
       call("create_note", { folder, name, documentType }),
     writeFileBytes: (path, bytes) =>
@@ -246,10 +247,16 @@ export async function pickFolderVault(
   }
 }
 
-/** The shell rejects with `{ code, message }` (`CommandError`). */
+/** The shell rejects with `{ code, message, text? }` (`CommandError`). */
 function toClientError(error: unknown): ClientError {
   if (typeof error === "object" && error !== null && "message" in error) {
-    const { code, message } = error as { code?: unknown; message: unknown }
+    const { code, message, text } = error as {
+      code?: unknown
+      message: unknown
+      text?: unknown
+    }
+    if (code === "Changed" && typeof text === "string")
+      return new FileChangedError(text)
     return new ClientError(
       typeof code === "string" && CODES.has(code)
         ? (code as ClientErrorCode)

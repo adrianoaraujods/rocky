@@ -26,8 +26,22 @@ async function setup() {
       return () => void resized.delete(handler)
     },
   }
-  const host = await createTauriWindow(invoke as never, window)
-  return { host, window, invoke, state, resized, closing }
+  const zooms: ((event: { payload: unknown }) => void)[] = []
+  const host = await createTauriWindow(invoke as never, window, {
+    async listen(_event, handler) {
+      zooms.push(handler)
+      return () => {}
+    },
+  })
+  return {
+    rezoom: (payload: number) => zooms.forEach((tell) => tell({ payload })),
+    host,
+    window,
+    invoke,
+    state,
+    resized,
+    closing,
+  }
 }
 
 describe("createTauriWindow", () => {
@@ -39,6 +53,15 @@ describe("createTauriWindow", () => {
     })
     expect(host.frame).toBe("hidden")
     expect(host.nextFrame).toBe("native")
+  })
+
+  it("has the zoom another window gave the app", async () => {
+    const { host, rezoom } = await setup()
+    const onChange = vi.fn<(zoom: number) => void>()
+    host.watchZoom(onChange)
+    rezoom(1.5)
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(1.5)
+    expect(host.zoom).toBe(1.5)
   })
 
   it("does not take a choice the shell could not save", async () => {

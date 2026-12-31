@@ -64,7 +64,9 @@ describe("CodeTab", () => {
 
     typeAtEnd(viewOf(container), "c\nd")
 
-    await waitFor(() => expect(write).toHaveBeenCalledWith(file.path, after))
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith(file.path, after, expect.any(String)),
+    )
   })
 
   it("does not take a CRLF file read again for a changed one", async () => {
@@ -106,7 +108,11 @@ describe("CodeTab", () => {
     undo(viewOf(container))
     typeAtEnd(viewOf(container), "c")
     await waitFor(() =>
-      expect(write).toHaveBeenCalledWith(file.path, "a\r\nb\r\nc"),
+      expect(write).toHaveBeenCalledWith(
+        file.path,
+        "a\r\nb\r\nc",
+        expect.any(String),
+      ),
     )
   })
 
@@ -150,6 +156,7 @@ describe("CodeTab", () => {
     expect(write).toHaveBeenCalledExactlyOnceWith(
       "src/main.rs",
       "fn main() {}\n// done\n",
+      "fn main() {}\n",
     )
     expect(onSaved).toHaveBeenCalledWith(
       "src/main.rs",
@@ -170,7 +177,28 @@ describe("CodeTab", () => {
     act(() => typeAtEnd(viewOf(view.container), "b"))
     view.unmount()
 
-    await waitFor(() => expect(write).toHaveBeenCalledWith("src/main.rs", "ab"))
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith("src/main.rs", "ab", "a"),
+    )
+  })
+
+  it("keeps edits not saved yet as the file changes outside the tab", async () => {
+    let disk = "one\ntwo\n"
+    const props = {
+      file,
+      read: async () => disk,
+      write: async (_path: string, text: string) => {
+        disk = text
+      },
+    }
+    const { container, rerender } = render(<CodeTab {...props} />)
+    await waitFor(() => expect(viewOf(container)).toBeTruthy())
+    const view = viewOf(container)
+    act(() => view.dispatch({ changes: { from: 0, insert: "typed " } }))
+    disk = "one\ntwo there\n"
+    rerender(<CodeTab {...props} revision={1} />)
+    await waitFor(() => expect(disk).toBe("typed one\ntwo there\n"))
+    expect(view.state.doc.toString()).toBe("typed one\ntwo there\n")
   })
 
   it("reloads the text when the file changed outside the tab, without saving it back", async () => {
@@ -270,7 +298,7 @@ describe("CodeTab", () => {
     )
     fireEvent.click(screen.getByRole("button", { name: "Try again" }))
     expect(await screen.findByText("Saved")).toBeTruthy()
-    expect(write).toHaveBeenLastCalledWith("src/main.rs", "ab")
+    expect(write).toHaveBeenLastCalledWith("src/main.rs", "ab", "a")
     expect(screen.queryByRole("alert")).toBeNull()
   })
 })

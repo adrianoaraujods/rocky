@@ -77,10 +77,10 @@ export function missedChanges(): MissedChanges {
     ownSave: (path, text) => tried.get(path)?.has(text) ?? false,
     through(client) {
       const writes: Partial<Client> = {
-        writeNote: (path, text) =>
-          write(path, text, () => client.writeNote(path, text)),
-        writeFile: (path, text) =>
-          write(path, text, () => client.writeFile(path, text)),
+        writeNote: (path, text, base) =>
+          write(path, text, () => client.writeNote(path, text, base)),
+        writeFile: (path, text, base) =>
+          write(path, text, () => client.writeFile(path, text, base)),
         async writeFileBytes(path, bytes) {
           refuseIfMissed(path)
           await client.writeFileBytes(path, bytes)

@@ -504,7 +504,7 @@ export function MarkdownTab({
         file={file}
         revision={revision}
         read={(path) => readVaultText(client, path, file.name)}
-        write={(path, text) => client.writeFile(path, text)}
+        write={(path, text, base) => client.writeFile(path, text, base)}
         saveRef={saveRef}
         onEdit={onEdit}
         onSaved={onSaved}

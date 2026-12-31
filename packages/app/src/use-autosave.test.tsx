@@ -1,5 +1,7 @@
 import { act, renderHook } from "@testing-library/react"
 import { expect, it, vi } from "vitest"
+import { FileChangedError } from "@rocky/client"
+
 import { useAutosave } from "./use-autosave.ts"
 
 type Write = (path: string, text: string) => Promise<void>
@@ -16,7 +18,7 @@ it("retries an edit after a failed save", async () => {
   expect(result.current.saveError()).toContain("denied")
   await act(async () => result.current.flush())
   expect(write).toHaveBeenCalledTimes(2)
-  expect(write).toHaveBeenLastCalledWith("a.md", "unsaved text")
+  expect(write).toHaveBeenLastCalledWith("a.md", "unsaved text", undefined)
   expect(result.current.status).toBe("saved")
   expect(result.current.saveError()).toBeUndefined()
 })
@@ -33,7 +35,7 @@ it("saves nothing while it is held, and then where the file is", async () => {
   act(() => result.current.moveTo("b.md"))
   act(() => result.current.release())
   unmount()
-  expect(write).toHaveBeenCalledExactlyOnceWith("b.md", "text")
+  expect(write).toHaveBeenCalledExactlyOnceWith("b.md", "text", undefined)
 })
 
 it("waits, as it is held, for the save under way", async () => {
@@ -78,5 +80,116 @@ it("an owner that unmounts while held saves where the file goes", async () => {
   save.rebased("[[B]]", "links")
   save.release()
   expect(await onLeave.mock.calls[0][2]).toBeUndefined()
-  expect(write).toHaveBeenCalledExactlyOnceWith("b.md", "[[B]] text")
+  expect(write).toHaveBeenCalledExactlyOnceWith("b.md", "[[B]] text", "[[B]]")
+})
+
+/** A file that refuses a save made on anything but the text it has. */
+function sharedFile(text: string) {
+  const file = { text }
+  const write = vi.fn<
+    (path: string, text: string, base?: string) => Promise<void>
+  >(async (_path, next, base) => {
+    if (base !== undefined && base !== file.text)
+      throw new FileChangedError(file.text)
+    file.text = next
+  })
+  return { file, write }
+}
+
+it("a save made on an older text is made again with what changed", async () => {
+  const { file, write } = sharedFile("one\ntwo\n")
+  const onSaved = vi.fn<(path: string, text: string) => void>()
+  const { result } = renderHook(() =>
+    useAutosave({ path: "a.md", write, onSaved }),
+  )
+  act(() => result.current.opened("one\ntwo\n"))
+  // Another window saves first.
+  file.text = "one\ntwo there\n"
+  act(() => result.current.edit("one here\ntwo\n"))
+  await act(async () => result.current.flush())
+  expect(file.text).toBe("one here\ntwo there\n")
+  expect(result.current.status).toBe("saved")
+  expect(result.current.unsaved()).toBe(false)
+  expect(onSaved).toHaveBeenLastCalledWith("a.md", "one here\ntwo there\n")
+})
+
+it("two saves on their way both follow a change made elsewhere", async () => {
+  const { file, write } = sharedFile("one\ntwo\nthree\n")
+  const { result } = renderHook(() => useAutosave({ path: "a.md", write }))
+  act(() => result.current.opened("one\ntwo\nthree\n"))
+  file.text = "one\ntwo\nthree there\n"
+  await act(async () => {
+    result.current.edit("one here\ntwo\nthree\n")
+    const first = result.current.flush()
+    result.current.edit("one here\ntwo here\nthree\n")
+    await Promise.all([first, result.current.flush()])
+  })
+  await act(async () => result.current.flush())
+  expect(file.text).toBe("one here\ntwo here\nthree there\n")
+})
+
+it("the last save of an editor that closes keeps what changed too", async () => {
+  const { file, write } = sharedFile("one\ntwo\n")
+  const { result, unmount } = renderHook(() =>
+    useAutosave({ path: "a.md", write }),
+  )
+  act(() => result.current.opened("one\ntwo\n"))
+  file.text = "one\ntwo there\n"
+  act(() => result.current.edit("one here\ntwo\n"))
+  unmount()
+  await act(async () => {})
+  expect(file.text).toBe("one here\ntwo there\n")
+})
+
+it("the last save of a file left for another merges in its own file", async () => {
+  const { file, write } = sharedFile("one\ntwo\n")
+  const { result, rerender } = renderHook(
+    ({ path }) => useAutosave({ path, write }),
+    { initialProps: { path: "a.md" } },
+  )
+  act(() => result.current.opened("one\ntwo\n"))
+  file.text = "one\ntwo there\n"
+  act(() => result.current.edit("one here\ntwo\n"))
+  rerender({ path: "b.md" })
+  act(() => result.current.opened("other"))
+  await act(async () => {})
+  expect(file.text).toBe("one here\ntwo there\n")
+  expect(write).toHaveBeenLastCalledWith(
+    "a.md",
+    "one here\ntwo there\n",
+    "one\ntwo there\n",
+  )
+  expect(result.current.text()).toBe("other")
+})
+
+it("a file read again keeps the edits not saved, and those saved meanwhile", async () => {
+  const { file, write } = sharedFile("one\ntwo\n")
+  const { result } = renderHook(() => useAutosave({ path: "a.md", write }))
+  act(() => result.current.opened("one\ntwo\n"))
+  act(() => result.current.edit("one here\ntwo\n"))
+  const answers: ((text: string) => void)[] = []
+  const read = vi
+    .fn<(path: string) => Promise<string>>()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve)
+        }),
+    )
+    .mockImplementation(async () => file.text)
+  const reading = result.current.reread(read)
+  await act(async () => {})
+  await act(async () => result.current.flush())
+  // What was read is older than the save made meanwhile.
+  await act(async () => {
+    answers[0]("one\ntwo\n")
+    await reading
+  })
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(result.current.text()).toBe("one here\ntwo\n")
+
+  file.text = "one here\ntwo there\n"
+  act(() => result.current.edit("one here too\ntwo\n"))
+  await act(async () => result.current.reread(read))
+  expect(result.current.text()).toBe("one here too\ntwo there\n")
 })

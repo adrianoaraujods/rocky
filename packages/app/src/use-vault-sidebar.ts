@@ -664,23 +664,24 @@ export function useVaultSidebar({
     if (!actionsRef) return
     actionsRef.current = vault
       ? {
-          newNote: () => setDraft({ action: "note", folder: newIn }),
-          newFile: (key) => {
+          newNote: (folder = newIn) => setDraft({ action: "note", folder }),
+          newFile: (key, folder = newIn) => {
             // A type whose plugin is off cannot be created.
             const type = newFileTypes(plugins, vaultSettings).find(
               (candidate) => candidate.key === key,
             )
-            if (type) setDraft(newDraft(type, newIn))
+            if (type) setDraft(newDraft(type, folder))
           },
-          newFolder: () => setDraft(newDraft("folder", newIn)),
-          newFromTemplate: () => setTemplating({ folder: openIn }),
+          newFolder: (folder = newIn) => setDraft(newDraft("folder", folder)),
+          newFromTemplate: (folder = openIn) => setTemplating({ folder }),
           showEntry: (path) => showEntry(path),
           makeCopy: (path) => copyEntry(path),
           moveEntry: (path) => moveEntry(path),
           showAlsoIn: (path) => showEntryAlsoIn(path),
-          showFolderSettings: () =>
-            setFolderAsked({ folder: openIn, what: "settings" }),
-          reorderItems: () => setFolderAsked({ folder: openIn, what: "items" }),
+          showFolderSettings: (folder = openIn) =>
+            setFolderAsked({ folder, what: "settings" }),
+          reorderItems: (folder = openIn) =>
+            setFolderAsked({ folder, what: "items" }),
           makeFolderNote: (path) => makeFolderNote(path),
           refreshTree: async () => void (await refreshTree()),
           showMoved: async () => {

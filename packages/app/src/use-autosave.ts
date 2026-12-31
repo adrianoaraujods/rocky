@@ -1,3 +1,4 @@
+import { FileChangedError } from "@rocky/client"
 import {
   type RefObject,
   useCallback,
@@ -85,12 +86,28 @@ export type OpenEditor = {
    * editor's.
    */
   saveLanded(text: string): boolean
+  /**
+   * Another program or window changed the file: the editor takes the text that
+   * `read` gives of it, and keeps its unsaved edits. Resolves to that text.
+   */
+  reread(read: (path: string) => Promise<string>): Promise<string>
+}
+
+/** How an editor shows what became of its file. */
+type Taking = {
+  takeRewrite: OpenEditor["takeRewrite"]
+  /** The file holds `text`, and the editor has no edits of its own. */
+  takeFile: (text: string) => void
 }
 
 export type AutosaveOptions = {
   /** The file; another one gets nothing of what is pending for this one. */
   path: string
-  write: (path: string, text: string) => Promise<void>
+  /**
+   * Saves `text`, made on `base`. Rejects with `FileChangedError` when the
+   * file holds something else by now: the text is then merged into that.
+   */
+  write: (path: string, text: string, base?: string) => Promise<void>
   /** Called with every edit, before it is saved. */
   onEdit?: () => void
   /** Called with the path and text once a save landed. */
@@ -133,7 +150,30 @@ export type Autosave = SaveState &
     refused: string | undefined
     /** Gives up the edit that was refused. */
     dropRefused: () => void
+    /** Has the editor that shows the text take what changes in the file. */
+    shownBy: (taking: Taking | undefined) => void
   }
+
+/**
+ * Saves `text`, made on `base`, in a file that has the text `changed` now.
+ * Resolves to what the file then has.
+ */
+async function saveMerged(
+  write: AutosaveOptions["write"],
+  path: string,
+  base: string,
+  text: string,
+  changed: string,
+): Promise<string> {
+  const merged = mergedText(base, text, changed, "edits")
+  try {
+    await write(path, merged, changed)
+    return merged
+  } catch (cause) {
+    if (!(cause instanceof FileChangedError)) throw cause
+    return saveMerged(write, path, changed, merged, cause.text)
+  }
+}
 
 /**
  * Saves the latest text through `write` once edits pause, and when the owner
@@ -166,6 +206,13 @@ export function useAutosave({
   const refusal = useRef<string>(undefined)
   const field = useRef<() => void>(undefined)
   const [refused, setRefused] = useState<string>()
+  const taking = useRef<Taking>(undefined)
+  const rebase = useRef<Autosave["rebased"]>(nothing)
+  const saves = useRef(0)
+  const pathNow = useRef(path)
+  useLayoutEffect(() => {
+    pathNow.current = path
+  }, [path])
   const live = useRef({ write, onEdit, onSaved, onLeave })
   useLayoutEffect(() => {
     live.current = { write, onEdit, onSaved, onLeave }
@@ -186,22 +233,35 @@ export function useAutosave({
     [],
   )
 
-  const save = useCallback(async () => {
+  /**
+   * Saves what is pending. True when the file had changed, so that the edits,
+   * made on the change as well now, are still to be saved.
+   */
+  const saveOnce = useCallback(async (): Promise<boolean> => {
     clearTimeout(timer.current)
     const text = pending.current
-    if (text === undefined) return
+    if (text === undefined) return false
     const to = place()
     const savingRevision = revision.current
     const savingRebases = rebases.current
+    // What the file has once the save before this one, if any, has landed.
+    const base = writes.current > 0 ? lastWritten.current : file.current
     pending.current = undefined
     writes.current += 1
+    saves.current += 1
     lastWritten.current = text
     setState({ status: "saving" })
+    const { write: put } = live.current
+    let changed: string | undefined
     try {
       // The client runs calls in order, so saves land in the order made.
-      const written = live.current.write(to, text)
+      const written = put(to, text, base)
       writing.current = written.catch(() => {})
       await written
+      if (pathNow.current !== path) {
+        live.current.onSaved?.(to, text)
+        return false
+      }
       file.current = text
       failure.current = undefined
       maybeWritten.current.clear()
@@ -212,15 +272,34 @@ export function useAutosave({
       // with both comes next.
       if (rebases.current === savingRebases) live.current.onSaved?.(to, text)
     } catch (cause) {
+      if (cause instanceof FileChangedError) changed = cause.text
+      // The editor has another file by now, and this is no text of that one.
+      if (changed !== undefined && pathNow.current !== path) {
+        const saved = await saveMerged(put, to, base ?? text, text, changed)
+        live.current.onSaved?.(to, saved)
+        return false
+      }
       if (revision.current === savingRevision) pending.current = text
-      failure.current = String(cause)
-      if (unanswered(cause)) maybeWritten.current.add(text)
-      setState({ status: "failed", error: String(cause) })
+      if (changed === undefined) {
+        failure.current = String(cause)
+        if (unanswered(cause)) maybeWritten.current.add(text)
+        setState({ status: "failed", error: String(cause) })
+      }
     } finally {
       writes.current -= 1
       settle(true)
     }
-  }, [place, settle])
+    // A later save, on its way already, finds the change as well.
+    if (changed === undefined || writes.current > 0) return false
+    const { current: editor } = taking
+    if (editor) editor.takeRewrite(changed, "edits")
+    else rebase.current(changed, "edits")
+    return held.current === undefined
+  }, [path, place, settle])
+
+  const save = useCallback(async () => {
+    while (await saveOnce());
+  }, [saveOnce])
 
   const flush = useCallback(async () => {
     while (coming.current) await coming.current
@@ -311,6 +390,10 @@ export function useAutosave({
     [edit],
   )
 
+  useLayoutEffect(() => {
+    rebase.current = rebased
+  }, [rebased])
+
   const resume = useCallback(
     (text: string) => {
       resumed.current = { on: file.current, text }
@@ -340,6 +423,39 @@ export function useAutosave({
     },
     [opened],
   )
+
+  const reread = useCallback(
+    async (read: (path: string) => Promise<string>) => {
+      for (;;) {
+        while (held.current) await held.current.done
+        await writing.current
+        const before = [saves.current, rebases.current]
+        const text = await read(place())
+        // One saved or changed meanwhile may be newer than what was read.
+        if (
+          held.current ||
+          writes.current > 0 ||
+          before[0] !== saves.current ||
+          before[1] !== rebases.current
+        )
+          continue
+        if (file.current === text) return text
+        const { current: editor } = taking
+        const edited = pending.current !== undefined
+        if (edited && editor) editor.takeRewrite(text, "edits")
+        else if (edited) rebased(text, "edits")
+        else {
+          opened(text)
+          editor?.takeFile(text)
+        }
+        return text
+      }
+    },
+    [opened, place, rebased],
+  )
+  const shownBy = useCallback((editor: Taking | undefined) => {
+    taking.current = editor
+  }, [])
 
   const hold = useCallback(async () => {
     let end: () => void = nothing
@@ -421,6 +537,8 @@ export function useAutosave({
     release,
     moveTo,
     saveLanded,
+    reread,
+    shownBy,
     fileText,
     saveError,
     text: textNow,
@@ -441,6 +559,7 @@ export function useOpenEditor(
   name: string,
   save: Autosave,
   takeRewrite: OpenEditor["takeRewrite"],
+  takeFile: Taking["takeFile"] = nothing,
 ) {
   const {
     path,
@@ -455,7 +574,13 @@ export function useOpenEditor(
     release,
     moveTo,
     saveLanded,
+    reread,
+    shownBy,
   } = save
+  useEffect(() => {
+    shownBy({ takeRewrite, takeFile })
+    return () => shownBy(undefined)
+  }, [shownBy, takeRewrite, takeFile])
   useEffect(() => {
     if (!saveRef) return
     const editor: OpenEditor = {
@@ -472,6 +597,7 @@ export function useOpenEditor(
       release,
       moveTo,
       saveLanded,
+      reread,
       takeRewrite,
     }
     saveRef.current = editor
@@ -493,6 +619,7 @@ export function useOpenEditor(
     release,
     moveTo,
     saveLanded,
+    reread,
     takeRewrite,
   ])
 }

@@ -110,6 +110,10 @@ type CommandsHost = Pick<
     showQuickOpen: () => void
     toggleSidebar: (edge: SidebarEdge) => void
     openNewTab: () => void
+    /** What closing the New tab that is all there is does, if anything. */
+    closeLastTab: (() => void) | undefined
+    /** Opens an instance of a tool in the window that has them, if not this. */
+    newToolElsewhere: ((toolId: ToolId) => void) | undefined
     chooseShortcutFolder: (url: string) => void
     insertLink: () => void
     /** Whether the focused tab is a note of the vault written as text. */
@@ -163,6 +167,8 @@ export function useCommands({
   showQuickOpen,
   toggleSidebar,
   openNewTab,
+  closeLastTab,
+  newToolElsewhere,
   openPluginFile,
   openSource,
   go,
@@ -336,7 +342,8 @@ export function useCommands({
       case "close-tab":
         return {
           disabled:
-            !focusedTab || !isClosable(focusedTab, layoutState.main.panels),
+            !focusedTab ||
+            (!closeLastTab && !isClosable(focusedTab, layoutState.main.panels)),
         }
       case "open-as-source":
         return { disabled: !client || sourceTarget === undefined }
@@ -401,11 +408,14 @@ export function useCommands({
       return
     }
     if (runs.startsWith(newToolPrefix)) {
+      const toolId = runs.slice(newToolPrefix.length)
+      if (newToolElsewhere) {
+        extraToolCommand.current = false
+        newToolElsewhere(toolId)
+        return
+      }
       closeCover()
-      layoutDispatch({
-        type: "openExtraTool",
-        toolId: runs.slice(newToolPrefix.length),
-      })
+      layoutDispatch({ type: "openExtraTool", toolId })
       return
     }
     if (edge) {
@@ -559,7 +569,9 @@ export function useCommands({
         openNewTab()
         break
       case "close-tab":
-        if (focusedTab)
+        if (!focusedTab) break
+        if (!isClosable(focusedTab, layoutState.main.panels)) closeLastTab?.()
+        else
           void layoutDispatch({ type: "closeTab", tabId: focusedTab.id }, () =>
             focusAfter("close"),
           )

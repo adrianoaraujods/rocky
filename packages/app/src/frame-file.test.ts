@@ -1,4 +1,4 @@
-import { ClientError, type Property } from "@rocky/client"
+import { ClientError, FileChangedError, type Property } from "@rocky/client"
 import { describe, expect, it } from "vitest"
 
 import { frameFile } from "./frame-file.ts"
@@ -35,6 +35,29 @@ it("does not take its own save that got no answer for a change", async () => {
   expect(await file.changedOutside(client)).toBeUndefined()
   await page.writeFile("Plan.board", "three")
   expect(vault.text).toBe("three")
+})
+
+it("takes a change that comes as it saves for one made before", async () => {
+  const { vault, client, file, conflicts } = await openPage()
+  // The file changes once it was looked at.
+  const write = client.writeFile
+  client.writeFile = async (path: string, text: string, base?: string) => {
+    if (base !== vault.text) throw new FileChangedError(vault.text)
+    await write(path, text)
+  }
+  const { readFile } = client
+  client.readFile = async () => {
+    const read = await readFile()
+    vault.text = "theirs"
+    client.readFile = readFile
+    return read
+  }
+  const again = file.forPage({ count: 0, path: "Plan.board" }, client)
+  await expect(again.writeFile("Plan.board", "two")).rejects.toThrow(
+    "changed outside",
+  )
+  expect(vault.text).toBe("theirs")
+  expect(conflicts.at(-1)).toBe(true)
 })
 
 it("opens anew when another changed the file after such a save", async () => {

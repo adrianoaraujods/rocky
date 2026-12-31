@@ -11,6 +11,7 @@
     "./tauri": "./src/tauri.ts",
     "./web-pages": "./src/web-pages.ts",
     "./window": "./src/window.ts",
+    "./windows": "./src/windows.ts",
     "./http": "./src/http.ts"
   },
   "scripts": {

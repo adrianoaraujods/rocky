@@ -26,16 +26,21 @@ export interface Client {
   /**
    * Saves `text` as the note at `path`, creating it when needed. A byte order
    * mark the file has stays, and none is ever added.
+   *
+   * `base` is the text it was made on. Where windows share a vault (the
+   * desktop app), it fails with `FileChangedError`, and saves nothing, when the
+   * file holds something else by now. Others take no notice of it.
    */
-  writeNote(path: string, text: string): Promise<void>
+  writeNote(path: string, text: string, base?: string): Promise<void>
 
   /**
    * Saves `text` as the existing file at `path` (issue #92): code and other
    * text files, which `writeNote` refuses. A note goes through the same
    * path as `writeNote`, and a byte order mark stays as it does there. Fails with `NotFound` for a folder, an ignored
    * path or a path the vault does not hold; it never creates files.
+   * `base` is as in `writeNote`.
    */
-  writeFile(path: string, text: string): Promise<void>
+  writeFile(path: string, text: string, base?: string): Promise<void>
 
   /**
    * Creates the file `name` (with its extension) in `folder` ("" for the
@@ -1102,6 +1107,8 @@ export type ClientErrorCode =
   | "InvalidWord"
   /** The user did not let Rocky reach the vault's folder. */
   | "PermissionDenied"
+  /** The file no longer holds what a save was made on: `FileChangedError`. */
+  | "Changed"
   /** The storage behind the vault failed. */
   | "Storage"
   /**
@@ -1119,6 +1126,18 @@ export class ClientError extends Error {
     super(message)
     this.name = "ClientError"
     this.code = code
+  }
+}
+
+/** A save was not made: the file no longer holds the text it was made on. */
+export class FileChangedError extends ClientError {
+  /** What the file holds now. */
+  readonly text: string
+
+  constructor(text: string) {
+    super("Changed", "The file changed since it was read")
+    this.name = "FileChangedError"
+    this.text = text
   }
 }
 

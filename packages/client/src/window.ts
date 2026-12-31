@@ -5,9 +5,11 @@
  * (`apps/tauri/src-tauri/src/window_settings.rs`; keep the two in step).
  */
 import { invoke as tauriInvoke } from "@tauri-apps/api/core"
+import { listen } from "@tauri-apps/api/event"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 
 import type { Invoke } from "./web-pages.ts"
+import type { TauriEvents } from "./windows.ts"
 
 /**
  * Who draws the window's frame. `hidden`: no title bar, the app's buttons are
@@ -27,6 +29,8 @@ export interface WindowHost {
   readonly zoom: number
   /** Gives the app another scale, from 0.5 to 3, and saves it. */
   setZoom(zoom: number): Promise<void>
+  /** Reports the scale another of the app's windows gave it. */
+  watchZoom(onChange: (zoom: number) => void): () => void
   /** Quits the app and starts it again. */
   restart(): Promise<void>
   minimize(): Promise<void>
@@ -58,6 +62,7 @@ export type TauriWindow = {
 export async function createTauriWindow(
   invoke: Invoke = tauriInvoke,
   window: TauriWindow = getCurrentWindow(),
+  events: Pick<TauriEvents, "listen"> = { listen },
 ): Promise<WindowHost> {
   const state = await invoke<{
     frame: WindowFrame
@@ -80,6 +85,13 @@ export async function createTauriWindow(
     async setZoom(chosen) {
       await invoke("set_zoom", { zoom: chosen })
       zoom = chosen
+    },
+    watchZoom(onChange) {
+      const listening = events.listen("zoom-changed", ({ payload }) => {
+        zoom = payload as number
+        onChange(zoom)
+      })
+      return () => void listening.then((stop) => stop())
     },
     restart: () => invoke("plugin:process|restart"),
     minimize: () => window.minimize(),

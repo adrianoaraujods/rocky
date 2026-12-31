@@ -84,14 +84,15 @@ export type NoteToOpen = Omit<OpenedNote, "text"> & { text?: string }
  * New tab. */
 export type SidebarActions = {
   /** Opens the name field in the tree of a new note of the vault's default
-   * type (issue #98). */
-  newNote: () => void
+   * type (issue #98), in `folder` or the one gone to in the tree. */
+  newNote: (folder?: string) => void
   /** The same, of the file type with this key (see `NewFileType`). */
-  newFile: (key: string) => void
+  newFile: (key: string, folder?: string) => void
   /** Opens the new folder's name field in the tree. */
-  newFolder: () => void
-  /** Asks for a template, and makes a file from it in the open file's folder. */
-  newFromTemplate: () => void
+  newFolder: (folder?: string) => void
+  /** Asks for a template, and makes a file from it in `folder`, or
+   * the open file's. */
+  newFromTemplate: (folder?: string) => void
   /** Goes to the file or folder at `path` in the tree, which takes the focus. */
   showEntry: (path: string) => void
   /** Copies the file at `path` next to it, and opens the copy's name field. */
@@ -101,10 +102,10 @@ export type SidebarActions = {
   moveEntry: (path: string) => void
   /** The same for a folder or note to show it in too. */
   showAlsoIn: (path: string) => void
-  /** Asks for the settings of the open file's folder. */
-  showFolderSettings: () => void
-  /** Asks for the order of what is in the open file's folder. */
-  reorderItems: () => void
+  /** Asks for the settings of `folder`, or the open file's. */
+  showFolderSettings: (folder?: string) => void
+  /** Asks for the order of what is in `folder`, or the open file's. */
+  reorderItems: (folder?: string) => void
   /** Has the note at `path` be the folder note of its folder. */
   makeFolderNote: (path: string) => void
   /** Reads the tree again, after a file was made outside it. */

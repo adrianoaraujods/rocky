@@ -16,10 +16,12 @@ export type {
   WebPageSession,
 } from "./web-pages.ts"
 export type { WindowFrame, WindowHost } from "./window.ts"
+export type { WindowPlace, WindowsHost } from "./windows.ts"
 export {
   type ChildNote,
   type Client,
   ClientError,
+  FileChangedError,
   type FolderChanges,
   type FolderDetails,
   type FolderEntry,

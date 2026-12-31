@@ -13,8 +13,12 @@ import {
 } from "./layout.ts"
 import {
   restoreLayout,
+  fileWindow,
   savedPaths,
+  savedWindows,
   serializeLayout,
+  windowLayout,
+  windowOf,
   vaultPaths,
   type RestoreContext,
 } from "./layout-persist.ts"
@@ -244,9 +248,10 @@ describe("saving and restoring the layout", () => {
     const state = open(initialLayout(), "A.typ")
     const saved = serializeLayout(
       layout(state, {
-        type: "updateNoteText",
+        type: "noteRewritten",
         path: "A.typ",
         text: "unsaved words",
+        of: "edits",
       }),
     )
 
@@ -757,5 +762,76 @@ describe("web page tabs in the saved layout (issue #101)", () => {
     const restored = restoreLayout(text, context([], [], ["web-page"]))
 
     expect(outline(restored).main[0].tabs).toEqual(["web:https://ok.example/"])
+  })
+})
+
+/** The layout of a window with two panels, the second focused. */
+function twoPanels() {
+  let state = open(initialLayout([]), "A.typ")
+  state = open(state, "B.typ")
+  return serializeLayout(layout(state, { type: "showBeside", tabId: "B.typ" }))
+}
+
+describe("the windows beside the main one in the saved layout", () => {
+  const place = { width: 800, height: 600, x: 10, y: 20, maximized: false }
+
+  it("each come back with their panels, tabs and place", () => {
+    const window = windowOf(twoPanels(), place)
+    const saved = serializeLayout(open(initialLayout(), "Home.typ"), [
+      window ?? fileWindow("unread"),
+      fileWindow("C.png", { pluginId: "image", documentType: "image" }),
+    ])
+
+    const [first, second] = savedWindows(saved)
+    expect(first.place).toEqual(place)
+    const none = { ...context(["A.typ", "B.typ"], ["C.png"]), tools: [] }
+    const restored = restoreLayout(windowLayout(first), none)
+    expect(outline(restored).main).toEqual([
+      { tabs: ["A.typ"], active: "A.typ" },
+      { tabs: ["B.typ"], active: "B.typ" },
+    ])
+    expect(restored.sidebars).toEqual({})
+    expect(restored.focusedPanelId).toBe(restored.main.panels[1].id)
+    expect(
+      outline(restoreLayout(windowLayout(second), none)).main[0].tabs,
+    ).toEqual(["file:C.png"])
+    // The main window's own tabs are as they are without the others.
+    expect(outline(restoreLayout(saved, context(["Home.typ"]))).main).toEqual([
+      { tabs: ["Home.typ"], active: "Home.typ" },
+    ])
+  })
+
+  it("a file that is gone takes neither its window nor another", () => {
+    const saved = serializeLayout(initialLayout(), [
+      fileWindow("Gone.typ"),
+      fileWindow("A.typ"),
+    ])
+    const windows = savedWindows(saved)
+    expect(windows).toHaveLength(2)
+    const tabs = windows.map((window) =>
+      outline(
+        restoreLayout(windowLayout(window), {
+          ...context(["A.typ"]),
+          tools: [],
+        }),
+      ).main.map((panel) => panel.tabs),
+    )
+    expect(tabs).toEqual([[["(new tab)"]], [["A.typ"]]])
+  })
+
+  it("what cannot be read of one leaves the others", () => {
+    const { windows, ...rest } = JSON.parse(
+      serializeLayout(initialLayout(), [fileWindow("A.typ")]),
+    ) as Record<string, unknown[]>
+    const text = JSON.stringify({
+      ...rest,
+      windows: [
+        3,
+        { main: "none" },
+        { ...(windows[0] as object), place: { width: "wide" } },
+      ],
+    })
+    expect(savedWindows(text)).toEqual([fileWindow("A.typ")])
+    expect(savedWindows(null)).toEqual([])
   })
 })

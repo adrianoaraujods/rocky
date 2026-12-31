@@ -18,6 +18,7 @@ function fakeWindow(frame: WindowFrame, savedZoom = 1) {
   let next = frame
   let zoom = savedZoom
   const watchers = new Set<(maximized: boolean) => void>()
+  const zoomWatchers = new Set<(zoom: number) => void>()
   const host = {
     frame,
     get nextFrame() {
@@ -32,6 +33,10 @@ function fakeWindow(frame: WindowFrame, savedZoom = 1) {
     setZoom: vi.fn<WindowHost["setZoom"]>(async (chosen) => {
       zoom = chosen
     }),
+    watchZoom(onChange) {
+      zoomWatchers.add(onChange)
+      return () => void zoomWatchers.delete(onChange)
+    },
     restart: vi.fn<WindowHost["restart"]>(async () => {}),
     minimize: vi.fn<WindowHost["minimize"]>(async () => {}),
     toggleMaximize: vi.fn<WindowHost["toggleMaximize"]>(async () => {}),
@@ -47,7 +52,13 @@ function fakeWindow(frame: WindowFrame, savedZoom = 1) {
     act(() => {
       for (const watcher of watchers) watcher(maximized)
     })
-  return { host, maximize }
+  /** Another window gives the app the scale `chosen`. */
+  const zoomElsewhere = (chosen: number) =>
+    act(() => {
+      zoom = chosen
+      for (const watcher of zoomWatchers) watcher(chosen)
+    })
+  return { host, maximize, zoomElsewhere }
 }
 
 const client = {

@@ -95,12 +95,12 @@ export function vaultWrites(): VaultWrites {
           // Which files are notes, and so what a name leads to, follows them.
           tell({ added: [""] })
         },
-        async writeNote(path, text) {
-          await client.writeNote(path, text)
+        async writeNote(path, text, base) {
+          await client.writeNote(path, text, base)
           tell({ changed: [path] })
         },
-        async writeFile(path, text) {
-          await client.writeFile(path, text)
+        async writeFile(path, text, base) {
+          await client.writeFile(path, text, base)
           tell({ changed: [path] })
         },
         async writeFileBytes(path, bytes) {

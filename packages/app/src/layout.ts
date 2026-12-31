@@ -272,7 +272,6 @@ export type LayoutAction =
   | { type: "closeTab"; tabId: string; pluginOff?: string }
   | { type: "closePath"; path: string }
   | { type: "renamePath"; from: string; to: string }
-  | { type: "updateNoteText"; path: string; text: string }
   | { type: "noteTextSaved"; path: string; text: string }
   | { type: "noteTextLeft"; path: string; text: string; error?: string }
   | { type: "noteRewritten"; path: string; text: string; of: ChangeOf }
@@ -1237,13 +1236,6 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         return { ...panel, tabs, activeTabId }
       })
     }
-    case "updateNoteText": {
-      // The text of a note that changed outside Rocky (issue #60): every
-      // tab showing it takes the new text in place, without moving focus.
-      return mapNote(state, action.path, (content) =>
-        withNoteText(content, action.text),
-      )
-    }
     case "noteTextSaved": {
       // The editor has the text already; what opens the note next needs it.
       return mapNote(state, action.path, (content) => ({
@@ -1260,8 +1252,8 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       }))
     }
     case "noteRewritten": {
-      // Rocky changed the note's links, or another tab saved its edits; an open
-      // editor was told itself.
+      // Rocky changed the note's links, or another tab, window or program saved
+      // edits in it; an open editor was told itself.
       return mapNote(state, action.path, (content) => ({
         ...content,
         note: { ...content.note, text: action.text },

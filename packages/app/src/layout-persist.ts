@@ -1,4 +1,4 @@
-import type { TreeNode } from "@rocky/client"
+import type { TreeNode, WindowPlace } from "@rocky/client"
 
 import {
   initialLayout,
@@ -107,6 +107,16 @@ type SavedLayout = {
   sidebars: Partial<Record<SidebarEdge, SavedSidebar>>
   /** The focused panel: its zone and its index in that zone. */
   focus?: { zone: FocusZone; panel: number }
+  /** The windows beside the main one; absent when there are none. */
+  windows?: SavedWindow[]
+}
+
+/** A window beside the main one (ADR-0046): a main zone and where it was. */
+export type SavedWindow = {
+  main: SavedZone
+  /** The index of the focused panel. */
+  focus?: number
+  place?: WindowPlace
 }
 
 /** What the vault has on restore, for tabs to be checked against. */
@@ -199,8 +209,14 @@ function savedZone(zone: Zone, key: ZoneKey): SavedZone {
   return { panels, tiling: save(zoneTiling(zone, key)) }
 }
 
-/** The text to keep in `.rocky/layout.json` for `state`. */
-export function serializeLayout(state: LayoutState): string {
+/**
+ * The text to keep in `.rocky/layout.json` for `state`, with the windows
+ * beside it.
+ */
+export function serializeLayout(
+  state: LayoutState,
+  windows: readonly SavedWindow[] = [],
+): string {
   const sidebars: SavedLayout["sidebars"] = {}
   for (const edge of SIDEBAR_EDGES) {
     const sidebar = state.sidebars[edge]
@@ -231,8 +247,54 @@ export function serializeLayout(state: LayoutState): string {
       : savedZone(state.main, "main"),
     sidebars,
     ...(focus ? { focus } : {}),
+    ...(windows.length > 0 ? { windows: [...windows] } : {}),
   }
+  return textOf(saved)
+}
+
+function textOf(saved: SavedLayout): string {
   return `${JSON.stringify(saved, null, 2)}\n`
+}
+
+/** The windows beside the main one that the layout `text` has. */
+export function savedWindows(text: string | null): SavedWindow[] {
+  return parse(text)?.windows ?? []
+}
+
+/** What is saved of a window whose own layout is `text`. */
+export function windowOf(
+  text: string,
+  place: WindowPlace | undefined,
+): SavedWindow | undefined {
+  const saved = parse(text)
+  if (!saved) return undefined
+  const { main, focus } = saved
+  return {
+    main,
+    ...(focus?.zone === "main" ? { focus: focus.panel } : {}),
+    ...(place ? { place } : {}),
+  }
+}
+
+/** The layout of the window that was saved as `window`: `windowOf` undone. */
+export function windowLayout({ main, focus }: SavedWindow): string {
+  return textOf({
+    version: LAYOUT_VERSION,
+    main,
+    sidebars: {},
+    ...(focus === undefined ? {} : { focus: { zone: "main", panel: focus } }),
+  })
+}
+
+/** A window with the file at `path` alone: a note, or what a plugin opens. */
+export function fileWindow(
+  path: string,
+  type?: { pluginId: string; documentType: string },
+): SavedWindow {
+  const tab: SavedTab = type
+    ? { type: "plugin-file", ...type, path }
+    : { type: "note", path }
+  return { main: { panels: [{ tabs: [tab], active: 0 }] } }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -350,6 +412,37 @@ function readZone(value: unknown): SavedZone | undefined {
   return tiling === undefined ? { panels } : { panels, tiling }
 }
 
+const isNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value)
+
+function readPlace(value: unknown): WindowPlace | undefined {
+  if (!isRecord(value)) return undefined
+  const { width, height, x, y } = value
+  if (!isNumber(width) || !isNumber(height)) return undefined
+  return {
+    width,
+    height,
+    ...(isNumber(x) && isNumber(y) ? { x, y } : {}),
+    maximized: value.maximized === true,
+  }
+}
+
+function readWindows(value: unknown): SavedWindow[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((window: unknown) => {
+    const main = isRecord(window) ? readZone(window.main) : undefined
+    if (!main || !isRecord(window)) return []
+    const place = readPlace(window.place)
+    return [
+      {
+        main,
+        ...(typeof window.focus === "number" ? { focus: window.focus } : {}),
+        ...(place ? { place } : {}),
+      },
+    ]
+  })
+}
+
 function parse(text: string | null): SavedLayout | undefined {
   if (!text) return undefined
   let value: unknown
@@ -374,6 +467,7 @@ function parse(text: string | null): SavedLayout | undefined {
     }
   }
   const focus = value.focus
+  const windows = readWindows(value.windows)
   return {
     version: LAYOUT_VERSION,
     main,
@@ -388,6 +482,7 @@ function parse(text: string | null): SavedLayout | undefined {
           },
         }
       : {}),
+    ...(windows.length > 0 ? { windows } : {}),
   }
 }
 

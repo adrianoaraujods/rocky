@@ -57,8 +57,8 @@ export function textWrites(): TextWrites {
     },
     through(client) {
       const writes: Partial<Client> = {
-        async writeFile(path, text) {
-          await client.writeFile(path, text)
+        async writeFile(path, text, base) {
+          await client.writeFile(path, text, base)
           tell(path, text.replace(/^\uFEFF/, ""))
         },
         async writeFileBytes(path, bytes) {

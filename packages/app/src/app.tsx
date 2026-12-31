@@ -34,6 +34,7 @@ import {
   type CSSProperties,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -63,6 +64,7 @@ import {
   initialLayout,
   layout,
   layoutPanels,
+  newNewTab,
   notePathOf,
   noteNameOf,
   SAMPLE_PATH,
@@ -83,6 +85,7 @@ import { writingEditor } from "./markdown-table.ts"
 import {
   restoreLayout,
   savedPaths,
+  savedWindows,
   serializeLayout,
   vaultPaths,
 } from "./layout-persist.ts"
@@ -110,7 +113,6 @@ import { BUILT_IN_FRAME_PAGES, type FramePages } from "./built-in-frames.ts"
 import { LinkCandidates } from "./link-candidates.tsx"
 import { ConvertDrawingDialog } from "./convert-drawing-dialog.tsx"
 import { useDrawingConversion } from "./use-drawing-conversion.ts"
-import { CloseWindowDialog } from "./close-window-dialog.tsx"
 import { type FrameSaves, PluginFrame } from "./plugin-frame.tsx"
 import {
   buildRegistry,
@@ -157,7 +159,7 @@ import {
   showMatch,
   typingElsewhere,
 } from "./jumps.ts"
-import { inTime, type KeptTab, keptText } from "./tab-problems.ts"
+import { type KeptTab, keptText } from "./tab-problems.ts"
 import { type Trail, withRename, withoutTrashed } from "./trail.ts"
 import { useLastVault } from "./use-last-vault.ts"
 import { useLeavingPage } from "./use-leaving-page.ts"
@@ -171,6 +173,7 @@ import { useTabSaves } from "./use-tab-saves.ts"
 import { useVaultMoves } from "./use-vault-moves.ts"
 import { useVaultOpening } from "./use-vault-opening.tsx"
 import { type Opening, updateOpenings, type VaultMove } from "./vault-moves.ts"
+import { useClosing } from "./use-closing.tsx"
 import { useCommands } from "./use-commands.tsx"
 import { useInsertTemplate } from "./insert-template.tsx"
 import { useAppHeight } from "./use-app-height.ts"
@@ -197,6 +200,15 @@ import {
   WindowControls,
 } from "./window-frame.tsx"
 import { ZoneView } from "./zone-view.tsx"
+import { type AppWindows, MAIN } from "./windows/messages.ts"
+import {
+  sidebarElsewhere,
+  useLastTab,
+  useLayoutElsewhere,
+  usePeers,
+  useWindows,
+} from "./windows/use-windows.ts"
+import { useWindowRecords } from "./windows/window-records.ts"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
 import type { SidebarActions } from "./vault-sidebar.tsx"
 
@@ -284,20 +296,26 @@ export type AppProps = {
    * desktop shell has one.
    */
   appWindow?: WindowHost
+  /**
+   * The windows that can be opened on the vault, and what this one starts with
+   * when it is one of them (ADR-0046): `joinMain` gives it. Only the desktop
+   * shell has them.
+   */
+  windows?: AppWindows
 }
 
 /** How long a layout change waits for another before it is written. */
 const LAYOUT_SAVE_DELAY_MS = 300
 /** Files changed at once from which every open note renders again. */
 const MANY_CHANGES = 50
-const nothing = () => {}
 
 /** The built-in plugins whose pages hold links that Rocky opens. */
 const PAGES_WITH_LINKS = new Set(["excalidraw", "spreadsheet"])
 
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
 export function App({
-  initialTheme = systemTheme(),
+  windows,
+  initialTheme = windows?.joined?.theme ?? systemTheme(),
   engine,
   makePdf,
   pagePrinter,
@@ -319,17 +337,21 @@ export function App({
 }: AppProps) {
   const [writes] = useState(vaultWrites)
   const [missed] = useState(missedChanges)
-  const client = useMemo(
-    () => vaultClient && writes.through(missed.through(vaultClient)),
-    [writes, missed, vaultClient],
-  )
+  const peers = usePeers(windows)
+  const joined = windows?.joined
+  // The window with the sidebars, which alone opens vaults (ADR-0046).
+  const isMain = joined === undefined
+  const client = useMemo(() => {
+    const shared = vaultClient && (peers?.through(vaultClient) ?? vaultClient)
+    return shared && writes.through(missed.through(shared))
+  }, [writes, missed, vaultClient, peers])
   // The vault for the pages of plugins.
   const [frameWrites] = useState(textWrites)
   const frameClient = useMemo(
     () => client && frameWrites.through(client),
     [frameWrites, client],
   )
-  const { theme, toggleTheme } = useTheme(initialTheme)
+  const { theme, setTheme } = useTheme(initialTheme)
   const appZoom = useAppZoom(appWindow)
   // The open vault's settings: the `[[` picker habit reaches the editor
   // through them (VaultSidebar reports them as they are read or changed).
@@ -360,8 +382,11 @@ export function App({
     theme,
   )
   const [layoutState, setLayoutState] = useState(() =>
-    initialLayout(buildRegistry(plugins, undefined).tools),
+    isMain
+      ? initialLayout(buildRegistry(plugins, undefined).tools)
+      : initialLayout([], newNewTab()),
   )
+  const records = useWindowRecords()
   const [trail, setTrail] = useState<Trail>({
     paths: [],
     at: -1,
@@ -385,11 +410,6 @@ export function App({
     },
     [],
   )
-  // What closing the window would lose, while the user is asked about it.
-  const [closing, setClosing] = useState<{
-    reasons: { tabId: string; text: string }[]
-    close: () => Promise<void>
-  }>()
   // Third-party plugins the vault no longer allows, for their pages that have
   // yet to save.
   const [disallowed, setDisallowed] = useState<readonly PluginManifest[]>([])
@@ -453,8 +473,17 @@ export function App({
   const openings = useRef(new Set<Opening>())
   // What the tabs about to close, or be covered, wait for, by tab id.
   const leavings = useRef(new Map<string, Promise<boolean>>())
+  const openPathNow = useRef<string>(undefined)
   const sidebarActions = useRef<SidebarActions | undefined>(undefined)
+  useEffect(() => {
+    if (peers && !isMain)
+      sidebarActions.current = sidebarElsewhere(peers, openPathNow)
+  }, [peers, isMain])
   const nextTheme = theme === "dark" ? "light" : "dark"
+  const toggleTheme = useCallback(() => {
+    setTheme(nextTheme)
+    peers?.tell({ type: "theme", theme: nextTheme })
+  }, [nextTheme, peers, setTheme])
 
   // Terminal tabs (issue #99). The shells and their xterm views belong to
   // the app, not to the tab components: a tab dragged to another panel
@@ -537,6 +566,7 @@ export function App({
       tools: readonly RegisteredTool[],
       known: readonly PluginManifest[],
     ): void => {
+      if (!isMain) return
       const ids = new Set(
         known.flatMap(({ contributes }) =>
           (contributes.tools ?? []).map(({ id }) => id),
@@ -553,7 +583,7 @@ export function App({
       )
       dispatch({ type: "syncTools", tools, except })
     },
-    [dispatch],
+    [dispatch, isMain],
   )
 
   // Goes up when the vault's content changes, or what search finds in it, so
@@ -633,7 +663,7 @@ export function App({
       pdfRun.current.cancelled = true
       const run = { cancelled: false }
       pdfRun.current = run
-      if (!client || !current) return
+      if (!client || !current || !isMain) return
       const wanted =
         current["pdf.indexText"] === true &&
         pluginEnabled(current.enabledPlugins, "pdf") &&
@@ -650,7 +680,7 @@ export function App({
         console.warn(`PDF text could not be indexed: ${String(cause)}`)
       })
     },
-    [client, plugins, pdfLoader],
+    [client, plugins, pdfLoader, isMain],
   )
   useEffect(() => {
     syncPdfText(settings)
@@ -690,37 +720,37 @@ export function App({
   // `layoutBaseline` is the text last read from or written to the open vault's
   // layout file; it is undefined until that vault's layout has been restored,
   // so nothing is saved before then, and nothing is written for a vault whose
-  // layout has not changed since it was opened. `layoutPending` is a change
-  // waiting for its debounce.
+  // layout has not changed since it was opened. The main window writes those of
+  // the others along with its own.
   const layoutBaseline = useRef<string>(undefined)
-  const layoutPending = useRef<string>(undefined)
   const restoreRun = useRef(0)
+  const keepLayoutElsewhere = useLayoutElsewhere(peers, isMain)
+  const { now: recordsNow } = records
 
   const flushLayout = useCallback(async () => {
-    const text = layoutPending.current
-    layoutPending.current = undefined
-    if (text === undefined || text === layoutBaseline.current || !client) {
+    if (layoutBaseline.current === undefined || !client) return
+    const besides = recordsNow().map(({ window }) => window)
+    const text = serializeLayout(layoutRef.current, besides)
+    if (text === layoutBaseline.current) return
+    layoutBaseline.current = text
+    if (!isMain) {
+      keepLayoutElsewhere(text)
       return
     }
-    layoutBaseline.current = text
     try {
       await client.writeLayout(text)
     } catch (cause) {
       setNotice(`The layout could not be saved: ${String(cause)}`)
     }
-  }, [client, setNotice])
+  }, [client, isMain, keepLayoutElsewhere, recordsNow, setNotice])
 
   useEffect(() => {
     if (layoutBaseline.current === undefined) return
-    const text = serializeLayout(layoutState)
-    if (text === layoutBaseline.current) {
-      layoutPending.current = undefined
+    if (serializeLayout(layoutState, records.saved) === layoutBaseline.current)
       return
-    }
-    layoutPending.current = text
     const timer = setTimeout(() => void flushLayout(), LAYOUT_SAVE_DELAY_MS)
     return () => clearTimeout(timer)
-  }, [layoutState, flushLayout])
+  }, [layoutState, records.saved, flushLayout])
 
   /**
    * Replaces the layout with the one the vault just opened was left with:
@@ -734,10 +764,9 @@ export function App({
     if (!client) return
     const run = ++restoreRun.current
     layoutBaseline.current = undefined
-    layoutPending.current = undefined
-    let text: string | null = null
+    let text: string | null = joined?.layout ?? null
     try {
-      text = await client.readLayout()
+      if (isMain) text = await client.readLayout()
     } catch {
       // An unreadable layout file gives the default layout, as a missing one.
     }
@@ -799,10 +828,14 @@ export function App({
       pluginEnabled: (id) =>
         pluginEnabled(enabledPlugins, id) &&
         restorePlugins.some((plugin) => plugin.id === id),
-      tools: buildRegistry(restorePlugins, enabledPlugins).tools,
+      tools: isMain ? buildRegistry(restorePlugins, enabledPlugins).tools : [],
     })
     const restoredText = serializeLayout(restored)
-    layoutBaseline.current = restoredText
+    const besides = savedWindows(text)
+    records.restored(besides)
+    layoutBaseline.current = serializeLayout(restored, besides)
+    // A window whose files are partly gone has another layout by now.
+    if (!isMain) keepLayoutElsewhere(restoredText)
     // The sample note is for when no vault is open. A layout equal to the rest of
     // the one showing keeps it, so a vault without a layout file does not remount
     // the tools (and the tree that opened the vault).
@@ -896,6 +929,9 @@ export function App({
       focusedTab.content.documentType === "markdown" &&
       !focusedTab.content.file.outside)
   const openFilePath = useOpenPath(layoutState)
+  useEffect(() => {
+    openPathNow.current = openFilePath
+  }, [openFilePath])
   // The note "Open note as source" would show raw: the focused panel's note,
   // not the built-in sample, which is no file in the vault.
   const sourceTarget: OpenedPluginFile | undefined =
@@ -992,13 +1028,20 @@ export function App({
     frameLinkStates,
     vaultFor,
   } = useLinkPicker(clientRef, writes, setNotice)
-  const hiddenFiles = useHiddenFiles({
+  const ownHiddenFiles = useHiddenFiles({
     client,
     vault: openVaultRef,
     settings,
     setSettings,
     setNotice,
   })
+  const hiddenFiles =
+    peers && !isMain
+      ? {
+          ...ownHiddenFiles,
+          toggle: () => peers.tell({ type: "toggle-hidden-files" }, MAIN),
+        }
+      : ownHiddenFiles
   const [embeds] = useState(sheetEmbeds)
   const [linkPickerHost] = useState<LinkPickerHost>(() => ({
     isKey: (event) => asksForLink(event, keybindings.current),
@@ -1203,18 +1246,24 @@ export function App({
   /** Has the tab of the note at `path`, if any, take its text as it is now. */
   const rereadNote = useCallback(
     async (path: string) => {
-      const text = await client?.readNote(path)
-      if (text === undefined) return
+      if (!client) return
+      const read = (at: string) => client.readNote(at)
+      const editors = [...saveSlots.values()].flatMap(({ current }) =>
+        current?.path() === path ? current : [],
+      )
+      // An editor keeps the edits it has yet to save.
+      const texts = await Promise.all(editors.map((one) => one.reread(read)))
+      const text = texts.at(-1) ?? (await read(path))
       updateOpenings(openings.current, path, text)
-      dispatch({ type: "updateNoteText", path, text })
+      dispatch({ type: "noteRewritten", path, text, of: "edits" })
     },
-    [client, dispatch],
+    [client, dispatch, saveSlots],
   )
 
   // The watcher's sweep (issue #60): an open note that changed outside
   // Rocky takes the new text; a note that was deleted closes, as trashed
   // ones do. The tree refreshes itself in `VaultSidebar`.
-  const watching = openVaultRef !== undefined || changing
+  const watching = openVaultRef !== undefined || changing || !isMain
   const catchUpRef = useRef<() => Promise<void>>(async () => {})
   useEffect(() => {
     // From before the vault is read, so that no change after that is missed.
@@ -1382,21 +1431,16 @@ export function App({
   const {
     anyUnsaved,
     enterFields,
-    flushPages,
-    flushFor,
-    flushToCopy,
-    keep,
     layoutDispatch,
     registerFrame,
     registerFrameSaves,
     registerSelectedFrame,
-    saveAll,
     saveSlot,
     settleSaves,
   } = saves
   const sheetPlaces = useSheetPlaces(openFrames, registerFrame)
   const pdfPlaces = usePdfPlaces(layoutState)
-  const { whileMoving } = useVaultMoves({
+  const { whileMoving: whileMovingHere } = useVaultMoves({
     client,
     engine,
     layoutRef,
@@ -1420,6 +1464,34 @@ export function App({
     syncPdfText: () => syncPdfText(settingsRef.current),
     saves,
   })
+  const closing = useClosing({ saves, flushLayout, appWindow, peers, isMain })
+  const { closeWindow, leave } = closing
+  const windowing = useWindows({
+    peers,
+    joined,
+    client,
+    writes,
+    records,
+    vault: openVaultRef,
+    settings,
+    theme,
+    moving,
+    saves,
+    whileMoving: whileMovingHere,
+    sidebarActions,
+    setTheme,
+    onSettings: settingsChanged,
+    typeOf,
+    showTool,
+    newTool: (toolId) => void layoutDispatch({ type: "openExtraTool", toolId }),
+    toggleHiddenFiles: hiddenFiles.toggle,
+    saveForLeaving: async () =>
+      (await closing.saveWindow()).map(({ text }) => text),
+    setNotice,
+  })
+  // What changes files has the tabs of every window save and follow.
+  const { flushFor, flushToCopy, flushPages } = windowing.everywhere
+  const whileMoving = windowing.whileAllMove
   const { activateTab, go, open, openPluginFile, openSource, turn } =
     useOpening({
       client,
@@ -1446,7 +1518,7 @@ export function App({
   const conversion = useDrawingConversion({
     client,
     moving,
-    saves,
+    saves: { ...saves, ...windowing.everywhere },
     whileMoving,
     async onConverted(from, to) {
       // First, so that it takes the panel of the original.
@@ -1478,13 +1550,18 @@ export function App({
     if (narrow) showTool("files")
   }
 
-  /** Leaves the open vault, whose tabs are saved, for the start page. */
-  async function closeVault() {
+  /**
+   * Leaves the open vault, whose tabs are saved, for the start page. False when
+   * the user would rather keep it, for what another window could not save.
+   */
+  async function closeVault(): Promise<boolean> {
+    if (!(await closing.othersMayClose())) return false
     // The closing vault keeps the layout it was left with; the next one
     // starts from the default until its own is restored.
     await flushLayout()
     restoreRun.current += 1
     layoutBaseline.current = undefined
+    await windowing.closeOthers()
     dropShortcut()
     setOpenVaultRef(undefined)
     setSettings(undefined)
@@ -1494,6 +1571,7 @@ export function App({
     setToolsLeft([])
     setTrail({ paths: [], at: -1 })
     setLayoutState(initialLayout(buildRegistry(plugins, undefined).tools))
+    return true
   }
 
   /** Opens a vault shortcut from the tree, a path link or another tool. */
@@ -1670,10 +1748,16 @@ export function App({
    * Shows a sidebar tool, expanding the sidebar or drawer when necessary, and
    * then runs `then`: not when an edit that cannot be saved is in its place.
    */
-  function showTool(toolId: ToolId, then: () => void = nothing) {
+  function showTool(toolId: ToolId, then?: () => void) {
+    if (peers && !isMain) {
+      // What `then` does, the main window does with its tool.
+      if (then) then()
+      else peers.tell({ type: "tool", toolId, extra: false }, MAIN)
+      return
+    }
     const shown = layoutDispatch({ type: "activateSidebarTool", toolId })
-    if (shown === true) then()
-    else void shown.then((done) => done && then())
+    if (shown === true) then?.()
+    else void shown.then((done) => done && then?.())
     const edge = tabSidebarEdge(layoutRef.current, toolTabId(toolId)) ?? "left"
     if (narrow) phone.openDrawer(edge)
     else dispatch({ type: "setSidebarCollapsed", edge, collapsed: false })
@@ -1765,6 +1849,7 @@ export function App({
     apps,
     icons,
     exportPdf,
+    openInWindow: windowing.openInWindow,
     setNotice,
   })
 
@@ -1813,6 +1898,11 @@ export function App({
     showQuickOpen,
     toggleSidebar,
     openNewTab,
+    closeLastTab: isMain ? undefined : closeWindow,
+    newToolElsewhere:
+      peers && !isMain
+        ? (toolId) => peers.tell({ type: "tool", toolId, extra: true }, MAIN)
+        : undefined,
     openPluginFile,
     openSource,
     go,
@@ -1834,49 +1924,24 @@ export function App({
     .map((snippet) => `${snippet.name}\0${snippet.css}`)
     .join("\0")
 
-  // Closing the window keeps to the rule for closing a tab: what cannot be
-  // saved, or not yet, keeps it open, unless the user would rather lose it.
-  const closingNow = useRef(false)
-  const leave = async (close: () => Promise<void>) => {
-    if (closingNow.current) return
-    closingNow.current = true
-    try {
-      const layoutSaved = flushLayout()
-      let stuck = await saveAll()
-      await inTime(layoutSaved, undefined)
-      // What was edited meanwhile, in a tab that was done sooner. A page that
-      // goes on saying it has edits, though it saved each time, is not heard.
-      for (let more = 0; more < 3; more++) {
-        enterFields()
-        if (stuck.length > 0 || !anyUnsaved()) break
-        stuck = await saveAll()
-      }
-      if (stuck.length > 0) {
-        keep(stuck)
-        const texts = stuck.map((tab) => keptText(tab))
-        const reasons = stuck.map(({ tabId }, at) => {
-          const text = texts[at]
-          const alike = texts.filter((one) => one === text).length > 1
-          return { tabId, text: alike ? `${text} (${tabId})` : text }
-        })
-        setClosing({ reasons, close })
-        return
-      }
-      await close()
-    } finally {
-      closingNow.current = false
-    }
-  }
-
-  const closeWindow = () => void leave(async () => appWindow?.close())
-  const closeWindowRef = useRef<() => void>(nothing)
-  useEffect(() => {
-    closeWindowRef.current = closeWindow
-  })
-  useEffect(
-    () => appWindow?.watchClose(() => closeWindowRef.current()),
-    [appWindow, closeWindowRef],
+  useLastTab(
+    layoutState,
+    () => layoutBaseline.current !== undefined,
+    isMain ? undefined : closeWindow,
   )
+  const join = useEffectEvent(async () => {
+    if (!joined) return
+    await restoreVaultLayout(joined.vault, joined.settings)
+    if (joined.settings) settingsChanged(joined.settings)
+    setOpenVaultRef(joined.vault)
+  })
+  useEffect(() => {
+    let current = true
+    void Promise.resolve().then(() => (current ? join() : undefined))
+    return () => {
+      current = false
+    }
+  }, [])
   useLeavingPage({
     anyUnsaved,
     enterFields,
@@ -2595,7 +2660,7 @@ export function App({
         aria-busy={outOfUse}
       >
         <SnippetStyles snippets={snippets} enabled={settings?.snippets ?? []} />
-        {!narrow && ribbon}
+        {!narrow && isMain && ribbon}
         <div
           ref={windowBody}
           data-window-body
@@ -2779,14 +2844,7 @@ export function App({
       </div>
       {iconDialog}
       <ConvertDrawingDialog {...conversion} />
-      <CloseWindowDialog
-        reasons={closing?.reasons}
-        onKeepOpen={() => setClosing(undefined)}
-        onClose={() => {
-          setClosing(undefined)
-          void closing?.close()
-        }}
-      />
+      {closing.dialog}
       {treeDrop.result && (
         <TabDragOverlay
           drag={{ result: treeDrop.result }}

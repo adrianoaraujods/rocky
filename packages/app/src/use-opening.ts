@@ -81,8 +81,8 @@ export function useOpening({
   saves: TabSaves
   /** Closes what covers a phone's screen. */
   closeCover: () => void
-  /** Leaves the vault, once every tab is saved. */
-  closeVault: () => Promise<void>
+  /** Leaves the vault, once every tab is saved; false when it stays open. */
+  closeVault: () => Promise<boolean>
   /** Takes away the notice and the link candidates on screen. */
   clearMessages: () => void
   /** What the plugins that are on open the file at `path` as. */
@@ -257,8 +257,7 @@ export function useOpening({
       const stuck = await saveAll()
       keep(stuck)
       if (stuck.length > 0) return false
-      await closeVault()
-      return true
+      return closeVault()
     }
     const shown = await showNote(next, {
       newTab,

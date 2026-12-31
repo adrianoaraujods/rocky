@@ -6,6 +6,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -51,6 +52,18 @@ export function useAppZoom(host: WindowHost | undefined): AppZoom | undefined {
   const given = useRef(zoom)
   const changing = useRef(false)
   const failure = useRef<string | number>(undefined)
+
+  // Another of the app's windows changed it. One changed here meanwhile wins.
+  useEffect(
+    () =>
+      host?.watchZoom((next) => {
+        if (changing.current) return
+        wanted.current = next
+        given.current = next
+        setZoom(next)
+      }),
+    [host],
+  )
 
   const run = useCallback(
     async (runs: string) => {

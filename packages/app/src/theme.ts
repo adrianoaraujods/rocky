@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useState } from "react"
+import { useLayoutEffect, useState } from "react"
 
 export type Theme = "light" | "dark"
 
@@ -18,9 +18,5 @@ export function useTheme(initialTheme: Theme) {
     document.documentElement.classList.toggle("dark", theme === "dark")
   }, [theme])
 
-  const toggleTheme = useCallback(() => {
-    setTheme((current) => (current === "dark" ? "light" : "dark"))
-  }, [])
-
-  return { theme, toggleTheme }
+  return { theme, setTheme }
 }
