@@ -209,10 +209,10 @@
   html:is([data-tree-press], [data-tree-drag]) iframe {
     pointer-events: none;
   }
-  /* While a tab is dragged (ADR-0028) the pointer says so wherever it is, and
-     nothing it passes over gets selected. */
-  html[data-tab-drag],
-  html[data-tab-drag] * {
+  /* While a tab (ADR-0028) or a property is dragged the pointer says so wherever
+     it is, and nothing it passes over gets selected. */
+  html:is([data-tab-drag], [data-property-drag]),
+  html:is([data-tab-drag], [data-property-drag]) * {
     cursor: grabbing !important;
     user-select: none !important;
   }

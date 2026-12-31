@@ -4,6 +4,7 @@ import { XIcon } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { PropertiesPanel } from "./properties-panel.tsx"
+import { type PropertyMove, withMoves } from "./property-moves.ts"
 import {
   type PropertyLinksOptions,
   useFollowedAfter,
@@ -17,6 +18,8 @@ export type DrawingProperties = {
   read: () => Promise<NoteProperties>
   /** Saves the new value of a property, along with what could not be saved. */
   change: (key: string, value: PropertyValue | undefined) => Promise<void>
+  /** Moves a property, along with what could not be saved. */
+  move: (move: PropertyMove) => Promise<void>
   /** Takes what enters the text typed in a field, while there is any. */
   typed: (enter: (() => void) | undefined) => void
   /** Whether a change is not in the file yet. */
@@ -33,7 +36,7 @@ export type DrawingProperties = {
  * can draw on while it is open. Each edit is saved at once.
  */
 export function DrawingPropertiesPanel({
-  properties: { read, change, typed, unsaved, leave },
+  properties: { read, change, move, typed, unsaved, leave },
   revision,
   links: linksOptions,
   onClose,
@@ -89,13 +92,13 @@ export function DrawingPropertiesPanel({
     return () => window.removeEventListener("keydown", escape)
   }, [close])
 
-  function write(after: Property[], key: string) {
+  /** Shows the properties as they are `after` an edit, which `make` saves. */
+  function write(after: Property[], make: () => Promise<void>) {
     if (!shown) return
     const request = ++latest.current
     // Shown at once; the next edit builds on it.
     setShown({ ...shown, properties: after })
-    const value = after.find((property) => property.key === key)?.value
-    const writing = change(key, value)
+    const writing = make()
     writing.then(
       () => {
         if (request !== latest.current) return
@@ -148,7 +151,15 @@ export function DrawingPropertiesPanel({
               source={false}
               writeError={writeError}
               links={links}
-              onChange={write}
+              onChange={(after, key) => {
+                const edited = after.find((property) => property.key === key)
+                write(after, () => change(key, edited?.value))
+              }}
+              onMove={(key, before) =>
+                write(withMoves(shown.properties, [{ key, before }]), () =>
+                  move({ key, before }),
+                )
+              }
               onTyped={typed}
             />
           )}

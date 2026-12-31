@@ -32,6 +32,7 @@ function open(
     return (
       <PropertyUsesProvider client={client} vault={VAULT} revision={revision}>
         <PropertiesPanel
+          onMove={() => {}}
           read={{ properties, title: null, header: null, error: null }}
           readOnly={false}
           onChange={(next) => {

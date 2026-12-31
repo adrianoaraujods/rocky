@@ -127,6 +127,7 @@ it("suggests icons by name, and what is picked is the property's value", async (
   const saved: unknown[] = []
   render(
     <PropertiesPanel
+      onMove={() => {}}
       read={{
         properties: [{ key: "icon", value: "map" }],
         title: null,

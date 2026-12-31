@@ -13,6 +13,7 @@ import { useState } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { PropertiesPanel } from "./properties-panel.tsx"
+import { withMoves } from "./property-moves.ts"
 import type { PropertyLinks } from "./property-links.ts"
 
 afterEach(cleanup)
@@ -39,6 +40,9 @@ function Note({
   const [error, setError] = useState<string>()
   return (
     <PropertiesPanel
+      onMove={(key, before) =>
+        setProperties(withMoves(properties, [{ key, before }]))
+      }
       read={noteWith(properties)}
       readOnly={false}
       writeError={error}
@@ -57,12 +61,18 @@ const field = (name: string) =>
 
 const panelWith = (inText: boolean, writeError?: string) => (
   <PropertiesPanel
+    onMove={() => {}}
     read={noteWith([{ key: "status", value: "draft" }])}
     readOnly={false}
     inText={inText}
     writeError={writeError}
     onChange={() => {}}
   />
+)
+
+const grips = () => screen.queryAllByRole("button", { name: /^Move / })
+const still = (props: { read: NoteProperties; readOnly: boolean }) => (
+  <PropertiesPanel {...props} onMove={() => {}} onChange={() => {}} />
 )
 
 describe("the properties panel", () => {
@@ -121,6 +131,41 @@ describe("the properties panel", () => {
     expect(screen.getByLabelText("Text")).toBeTruthy()
     await user.keyboard("{Enter}")
     expect(screen.getByLabelText("Date")).toBeTruthy()
+  })
+
+  it("moves a property with Alt+Up and Alt+Down on its icon, which keeps the focus", async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <Note
+        initial={["a", "b", "c"].map((key) => ({ key, value: "draft" }))}
+      />,
+    )
+    const order = () =>
+      [...container.querySelectorAll("dt")].map((name) => name.textContent)
+    const grip = screen.getByRole("button", { name: "Move a" })
+    act(() => grip.focus())
+    await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
+    expect(order()).toEqual(["b", "a", "c"])
+    expect(document.activeElement).toBe(grip)
+    await user.keyboard("{Alt>}{ArrowDown}{ArrowDown}{/Alt}")
+    expect(order()).toEqual(["b", "c", "a"])
+    expect(document.activeElement).toBe(grip)
+    await user.keyboard("{Alt>}{ArrowUp}{/Alt}{ArrowUp}")
+    expect(order()).toEqual(["b", "a", "c"])
+  })
+
+  it("moves nothing in read mode, or when the header could not be read", () => {
+    const read = noteWith([
+      { key: "a", value: 1 },
+      { key: "b", value: 2 },
+    ])
+    const { rerender } = render(still({ read, readOnly: false }))
+    expect(grips()).toHaveLength(2)
+    rerender(still({ read, readOnly: true }))
+    expect(grips()).toHaveLength(0)
+    const error = { message: "bad", from: 0, to: 1 }
+    rerender(still({ read: { ...read, error }, readOnly: false }))
+    expect(grips()).toHaveLength(0)
   })
 
   it("saves on Enter without taking focus from the field", async () => {
@@ -262,6 +307,7 @@ describe("the properties panel", () => {
   it("cannot be edited while the header has an error", () => {
     render(
       <PropertiesPanel
+        onMove={() => {}}
         read={{
           ...noteWith([{ key: "a", value: "1" }]),
           error: { message: "unclosed bracket", from: 0, to: 1 },
@@ -292,6 +338,7 @@ describe("the properties panel", () => {
     const onChange = vi.fn<(properties: Property[], key: string) => void>()
     render(
       <PropertiesPanel
+        onMove={() => {}}
         read={{
           ...noteWith([{ key: "title", value: 2024 }]),
           error: { message: "`title` must be text", from: 0, to: 1 },

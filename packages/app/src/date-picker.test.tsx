@@ -43,6 +43,7 @@ function Note({
   }
   return (
     <PropertiesPanel
+      onMove={() => {}}
       read={read}
       readOnly={readOnly}
       onTyped={onTyped}
@@ -186,6 +187,7 @@ describe("the calendar of a property", () => {
     const user = userEvent.setup()
     const note = (value: string) => (
       <PropertiesPanel
+        onMove={() => {}}
         read={{
           properties: due(value),
           title: null,

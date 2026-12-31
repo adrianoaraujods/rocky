@@ -1,12 +1,7 @@
 import { indentUnit } from "@codemirror/language"
 import { Compartment, Prec } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
-import type {
-  Client,
-  NoteProperties,
-  Property,
-  VaultDelta,
-} from "@rocky/client"
+import type { Client, VaultDelta } from "@rocky/client"
 import {
   linkDrop,
   type LinkDropHost,
@@ -68,11 +63,9 @@ import {
 } from "./property-links.ts"
 import { holdScrollAnchor, readScrollAnchor } from "./scroll-anchor.ts"
 import { SpellingContext } from "./spelling.tsx"
-import { messageOf } from "./tab-state.tsx"
 import { ToolbarButton } from "./tab-toolbar.tsx"
-import { smallestChange } from "./text-change.ts"
 import type { OpenEditor } from "./use-autosave.ts"
-import { UnwrittenProperties, withProperties } from "./unwritten-properties.ts"
+import { usePropertyWrites } from "./use-property-writes.ts"
 import type { PickerRequest } from "./use-link-picker.ts"
 import { readVaultText } from "./vault-text.ts"
 import { heldChanges } from "./use-pressed.ts"
@@ -174,7 +167,6 @@ export function MarkdownTab({
   const scroller = useRef<HTMLDivElement>(null)
   const panel = useRef<PropertiesPanelHandle>(null)
   const [mode, setMode] = useState<MarkdownMode>("live")
-  const [read, setRead] = useState<NoteProperties>()
   // The editor is there once the file has been read.
   const [editing, setEditing] = useState(false)
   const sourceRef = useRef(false)
@@ -198,6 +190,8 @@ export function MarkdownTab({
     onPickLink,
   })
   const { links: propertyLinks, track } = useFollowedAfter(vaultLinks)
+  const { read, writeError, show, fail, write, move, dropRefused } =
+    usePropertyWrites(client, view, track, "markdown")
   // The note's text while it is a drawing.
   const [drawing, setDrawing] = useState<string>()
   const covered = drawings && mode === "live" ? drawing : undefined
@@ -392,11 +386,9 @@ export function MarkdownTab({
 
   // Frontmatter that cannot be read is left to the text.
   const [readable, setReadable] = useState(false)
-  const [writeError, setWriteError] = useState<string>()
   const headerSave = useRef<HeaderSave>(undefined)
   // Goes up as an edit is given up: a new panel has nothing typed in it.
   const [discarded, setDiscarded] = useState(0)
-  const [unwritten] = useState(() => new UnwrittenProperties("markdown"))
   const latestRead = useRef(0)
 
   const refresh = useCallback(
@@ -406,52 +398,18 @@ export function MarkdownTab({
         (result) => {
           if (request !== latestRead.current) return
           const inPanel = panelShows(result)
-          setRead(unwritten.shown(text, result))
+          show(text, result)
           setReadable(inPanel)
           if (view.current) setFrontmatterInPanel(view.current, inPanel)
         },
         (cause: unknown) => {
           if (request !== latestRead.current) return
-          setWriteError(String(cause))
+          fail(cause)
           if (view.current) setFrontmatterInPanel(view.current, false)
         },
       )
     },
-    [client, unwritten],
-  )
-
-  const write = useCallback(
-    async (properties: Property[], key: string) => {
-      const editor = view.current
-      if (!editor) return
-      // Show the edit at once; the next click builds on it.
-      setRead((current) => current && withProperties(current, properties))
-      const done = unwritten
-        .write(
-          client,
-          () =>
-            view.current === editor ? editor.state.doc.toString() : undefined,
-          key,
-          properties.find((property) => property.key === key)?.value,
-        )
-        .then(
-          (written) => {
-            if (!written) return
-            setWriteError(undefined)
-            editor.dispatch({
-              changes: smallestChange(written.before, written.after),
-              userEvent: "input.properties",
-            })
-          },
-          (cause: unknown) => {
-            setWriteError(messageOf(cause))
-            throw cause
-          },
-        )
-      track(done)
-      return done
-    },
-    [client, unwritten, track],
+    [client, show, fail],
   )
 
   const onViewRef = useRef(onView)
@@ -543,15 +501,17 @@ export function MarkdownTab({
               onChange={(next, key) =>
                 headerSave.current?.upcoming(write(next, key))
               }
+              onMove={(key, before) =>
+                headerSave.current?.upcoming(move({ key, before }))
+              }
               onTyped={(enter) => headerSave.current?.fieldTyped(enter)}
             />
           )
         }
         headerSaveRef={headerSave}
         onDropRefused={() => {
-          unwritten.dropRefused()
+          dropRefused()
           if (view.current) refresh(view.current.state.doc.toString())
-          setWriteError(undefined)
           setDiscarded((count) => count + 1)
         }}
         cover={

@@ -38,6 +38,7 @@ import {
   propertyText as show,
 } from "./property-links.ts"
 import { KeySuggestions, ValueSuggestions } from "./property-suggestions.tsx"
+import { usePropertyDrag } from "./use-property-drag.ts"
 
 /** Reserved properties that hold a list of text (ADR-0020). */
 const LISTS: ReadonlySet<string> = new Set([
@@ -59,7 +60,8 @@ const FIELD =
   "truncate border-transparent bg-transparent not-read-only:hover:border-input focus-visible:ring-2 pointer-coarse:not-read-only:border-input"
 
 // The name over the value in a narrow panel, beside it otherwise.
-const ROW = "group/row grid grid-cols-1 items-start gap-x-2 @xs:grid-cols-4"
+const ROW =
+  "group/row relative grid grid-cols-1 items-start gap-x-2 @xs:grid-cols-4"
 
 /** What the note asks of its panel. */
 export type PropertiesPanelHandle = {
@@ -88,6 +90,8 @@ export type PropertiesPanelProps = {
   links?: PropertyLinks
   /** Called with every property, in order, after an edit, which was to `key`. */
   onChange: (properties: Property[], key: string) => void
+  /** Moves a property right before another, or last without one. */
+  onMove: (key: string, before: string | undefined) => void
   /**
    * Called with what enters the text typed in a field, as leaving the field
    * would, and with nothing once there is none.
@@ -109,6 +113,7 @@ export function PropertiesPanel({
   inText = false,
   links,
   onChange,
+  onMove,
   onTyped,
 }: PropertiesPanelProps) {
   const { properties, error } = read
@@ -133,6 +138,27 @@ export function PropertiesPanel({
   // that was read, with a property of the wrong kind, is fixed here.
   const locked =
     readOnly || (error !== null && (source || properties.length === 0))
+
+  const list = useRef<HTMLDListElement>(null)
+  const movable = !locked && !inText && properties.length > 1
+  const move = (key: string, before: string | undefined) => {
+    setEdited(key)
+    onMove(key, before)
+  }
+  const { drag, press } = usePropertyDrag(list, movable, move)
+  // Where the keyboard moved a property to, for screen readers.
+  const [told, setTold] = useState("")
+  const step = (event: KeyboardEvent<HTMLElement>, key: string) => {
+    const { altKey, ctrlKey, metaKey, shiftKey } = event
+    if (!altKey || ctrlKey || metaKey || shiftKey) return
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
+    event.preventDefault()
+    const from = properties.findIndex((property) => property.key === key)
+    const to = event.key === "ArrowUp" ? from - 1 : from + 1
+    if (to < 0 || to >= properties.length) return
+    setTold(`${key}: ${to + 1} of ${properties.length}`)
+    move(key, properties[to < from ? to : to + 1]?.key)
+  }
 
   if (properties.length === 0 && !error && readOnly) return null
 
@@ -186,11 +212,32 @@ export function PropertiesPanel({
       )}
       <div hidden={inText}>
         {properties.length > 0 && (
-          <dl className="flex flex-col gap-0.5">
-            {properties.map(({ key, value }) => (
-              <div key={key} data-property="" className={ROW}>
+          <dl ref={list} className="flex flex-col gap-0.5">
+            {properties.map(({ key, value }, index) => (
+              <div
+                key={key}
+                data-property={key}
+                className={cn(ROW, drag?.key === key && "opacity-50")}
+              >
+                {drag?.before === key && <LandingLine className="-top-0.5" />}
+                {drag?.before === null && index === properties.length - 1 && (
+                  <LandingLine className="-bottom-0.5" />
+                )}
                 <dt className="text-muted-foreground flex min-w-0 items-center gap-1.5 px-2 pt-1 @xs:py-1.5">
-                  <KindIcon name={key} value={value} />
+                  {movable ? (
+                    <button
+                      type="button"
+                      aria-label={`Move ${key}`}
+                      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                      className="focus-visible:ring-ring -m-1 cursor-grab rounded-sm p-1 outline-none select-none focus-visible:ring-2"
+                      onPointerDown={(event) => press(event, key)}
+                      onKeyDown={(event) => step(event, key)}
+                    >
+                      <KindIcon name={key} value={value} />
+                    </button>
+                  ) : (
+                    <KindIcon name={key} value={value} />
+                  )}
                   <span title={key} className="truncate">
                     {key}
                   </span>
@@ -213,6 +260,9 @@ export function PropertiesPanel({
             ))}
           </dl>
         )}
+        <span aria-live="polite" className="sr-only">
+          {told}
+        </span>
         {!locked && (
           <NewProperty
             enterRef={enterNew}
@@ -227,6 +277,20 @@ export function PropertiesPanel({
         )}
       </div>
     </section>
+  )
+}
+
+/** Where a dragged property will land. */
+function LandingLine({ className }: { className: string }) {
+  return (
+    <div
+      aria-hidden
+      data-property-landing=""
+      className={cn(
+        "bg-info pointer-events-none absolute inset-x-2 z-20 h-0.5 rounded-full",
+        className,
+      )}
+    />
   )
 }
 

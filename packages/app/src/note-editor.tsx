@@ -42,6 +42,7 @@ import {
   PropertiesPanel,
   type PropertiesPanelHandle,
 } from "./properties-panel.tsx"
+import type { PropertyMove } from "./property-moves.ts"
 import { type PropertyLinks, useFollowedAfter } from "./property-links.ts"
 import {
   holdScrollAnchor,
@@ -61,9 +62,9 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
-import { discardEdits, smallestChange } from "./text-change.ts"
+import { discardEdits } from "./text-change.ts"
 import type { Theme } from "./theme.ts"
-import { UnwrittenProperties, withProperties } from "./unwritten-properties.ts"
+import { usePropertyWrites } from "./use-property-writes.ts"
 import type { Autosave, SaveState } from "./use-autosave.ts"
 import { useModeToggle } from "./use-mode-toggle.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
@@ -477,6 +478,11 @@ export function NoteEditor({
               if (save) save.upcoming(work)
               else work.catch(() => {})
             }}
+            onMove={(key, before) => {
+              const work = header.move({ key, before })
+              if (save) save.upcoming(work)
+              else work.catch(() => {})
+            }}
             onTyped={save?.fieldTyped}
           />
         )}
@@ -524,6 +530,8 @@ type PropertiesState = {
    * fails when it cannot.
    */
   write: (properties: Property[], key: string) => Promise<void>
+  /** Moves a property in the editor's header. */
+  move: (move: PropertyMove) => Promise<void>
   /** Has the panel forget the edit that failed. */
   discard: () => void
   /** How often that was done: a new panel has nothing typed in it. */
@@ -541,10 +549,9 @@ function useProperties(
   /** Takes each write under way. */
   track: (write: Promise<unknown>) => void,
 ): PropertiesState {
-  const [read, setRead] = useState<NoteProperties>()
-  const [writeError, setWriteError] = useState<string>()
   const [discarded, setDiscarded] = useState(0)
-  const [unwritten] = useState(() => new UnwrittenProperties())
+  const { read, writeError, show, fail, write, move, dropRefused } =
+    usePropertyWrites(client, view, track)
   const latest = useRef(0)
   // The error each editor shows, so an unchanged one is not sent again.
   const shownErrors = useRef(new WeakMap<EditorView, string | undefined>())
@@ -557,7 +564,7 @@ function useProperties(
         .readProperties(text)
         .then((result) => {
           if (request !== latest.current) return
-          setRead(unwritten.shown(text, result))
+          show(text, result)
           const error = result.error
           const editor = view.current
           const key = error ? JSON.stringify(error) : undefined
@@ -580,54 +587,18 @@ function useProperties(
           })
         })
         .catch((cause: unknown) => {
-          if (request === latest.current) setWriteError(String(cause))
+          if (request === latest.current) fail(cause)
         })
     },
-    [client, view, unwritten],
-  )
-
-  const write = useCallback(
-    async (properties: Property[], key: string) => {
-      const editor = view.current
-      if (!client || !editor) return
-      // Apply this edit to the panel now: the next click must build on it even
-      // over a slower transport.
-      setRead((current) => current && withProperties(current, properties))
-      const done = unwritten
-        .write(
-          client,
-          () =>
-            view.current === editor ? editor.state.doc.toString() : undefined,
-          key,
-          properties.find((property) => property.key === key)?.value,
-        )
-        .then(
-          (written) => {
-            if (!written) return
-            setWriteError(undefined)
-            editor.dispatch({
-              changes: smallestChange(written.before, written.after),
-              userEvent: "input.properties",
-            })
-          },
-          (cause: unknown) => {
-            setWriteError(messageOf(cause))
-            throw cause
-          },
-        )
-      track(done)
-      return done
-    },
-    [client, view, unwritten, track],
+    [client, view, show, fail],
   )
 
   const discard = useCallback(() => {
-    unwritten.dropRefused()
+    dropRefused()
     const editor = view.current
     if (editor) refresh(editor.state.doc.toString())
-    setWriteError(undefined)
     setDiscarded((count) => count + 1)
-  }, [view, refresh, unwritten])
+  }, [view, refresh, dropRefused])
 
-  return { read, writeError, refresh, write, discard, discarded }
+  return { read, writeError, refresh, write, move, discard, discarded }
 }

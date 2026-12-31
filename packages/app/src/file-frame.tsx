@@ -1,3 +1,4 @@
+import type { PropertyValue } from "@rocky/client"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import {
@@ -16,6 +17,7 @@ import {
   withChanges,
 } from "./frame-file.ts"
 import { JUMP_WAIT_MS } from "./jumps.ts"
+import { type PropertyMove, withMoves } from "./property-moves.ts"
 import { NO_VAULT_LINKS, type PropertyLinksOptions } from "./property-links.ts"
 import {
   type DrawingPage,
@@ -44,6 +46,8 @@ export type OpenFrame = OpenFrameFile &
 /** An edit of the properties that is not in the file. */
 type PropertyEdit = {
   changes: PropertyChanges
+  /** Made after the changes. */
+  moves: readonly PropertyMove[]
   /** Whether it was tried, and could not be saved. */
   failed: boolean
 }
@@ -313,7 +317,7 @@ function usePropertyEdits(
     }
     async function save(edit: PropertyEdit) {
       try {
-        await file.changeProperties(withHost(), edit.changes)
+        await file.changeProperties(withHost(), edit.changes, edit.moves)
       } catch (cause) {
         edit.failed = true
         throw cause
@@ -326,7 +330,25 @@ function usePropertyEdits(
     const takeFailed = () => {
       const failed = [...edits.current].filter((edit) => edit.failed)
       for (const edit of failed) edits.current.delete(edit)
-      return failed.flatMap(({ changes }) => [...changes])
+      return {
+        changes: failed.flatMap(({ changes }) => [...changes]),
+        moves: failed.flatMap(({ moves }) => moves),
+      }
+    }
+    /** Saves an edit, along with what could not be saved before. */
+    const make = async (
+      changes: Iterable<readonly [string, PropertyValue | undefined]>,
+      moves: readonly PropertyMove[],
+    ) => {
+      const failed = takeFailed()
+      const edit: PropertyEdit = {
+        changes: new Map([...failed.changes, ...changes]),
+        moves: [...failed.moves, ...moves],
+        failed: false,
+      }
+      edits.current.add(edit)
+      live.current.tell.onEdit?.()
+      await save(edit)
     }
     /** Done once those under way are, which are ahead in the file's queue. */
     const underWay = async () => {
@@ -340,18 +362,14 @@ function usePropertyEdits(
         async read() {
           const now = await file.properties(withHost())
           const properties = [...edits.current].reduce(
-            (made, { changes }) => withChanges(made, changes),
+            (made, { changes, moves }) =>
+              withMoves(withChanges(made, changes), moves),
             now.properties,
           )
           return { ...now, properties }
         },
-        async change(key, value) {
-          const changes = new Map([...takeFailed(), [key, value] as const])
-          const edit: PropertyEdit = { changes, failed: false }
-          edits.current.add(edit)
-          live.current.tell.onEdit?.()
-          await save(edit)
-        },
+        change: (key, value) => make([[key, value]], []),
+        move: (move) => make([], [move]),
         async leave() {
           takeFailed()
           settled()

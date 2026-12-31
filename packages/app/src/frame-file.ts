@@ -7,6 +7,7 @@ import type {
 
 import { sameDrawing, withPropertiesOf } from "./drawing-text.ts"
 import { unanswered } from "./missed-changes.ts"
+import { type PropertyMove, withMoves } from "./property-moves.ts"
 
 type Files = Pick<
   Client,
@@ -67,12 +68,13 @@ export type FrameFile = OpenFrameFile & {
     client: Pick<Client, "readFile"> & PropertiesHost,
   ): Promise<NoteProperties>
   /**
-   * Makes the changes to the properties in the file. The page keeps what it
+   * Makes the changes to the properties in the file, then the moves. The page keeps what it
    * holds, and its next save keeps them.
    */
   changeProperties(
     client: Pick<Client, "readFile" | "writeFile"> & PropertiesHost,
     changes: PropertyChanges,
+    moves?: readonly PropertyMove[],
   ): Promise<void>
 }
 
@@ -225,7 +227,7 @@ export function frameFile(
           "drawing",
         ),
       ),
-    changeProperties: (client, changes) =>
+    changeProperties: (client, changes, moves = []) =>
       next(async () => {
         const bytes = await client.readFile(at)
         if (!bytes) throw new Error("The file is no longer there")
@@ -233,7 +235,7 @@ export function frameFile(
         const { properties } = await client.readProperties(text, "drawing")
         const written = await client.writeProperties(
           text,
-          withChanges(properties, changes),
+          withMoves(withChanges(properties, changes), moves),
           "drawing",
         )
         if (written === text) return
