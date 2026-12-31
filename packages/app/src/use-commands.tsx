@@ -265,6 +265,7 @@ export function useCommands({
       case "new-drawing":
       case "new-spreadsheet":
       case "new-from-template":
+      case "folder-settings":
       case "insert-link":
       case "workspace-settings":
       case "trash":
@@ -283,6 +284,14 @@ export function useCommands({
       case "copy-file":
       case "move-file":
         return { disabled: !client || openFilePath === undefined }
+      case "use-as-folder-note":
+        return {
+          disabled:
+            !client ||
+            !openFilePath?.includes("/") ||
+            // Notes are what has an icon.
+            !fileMenu.hasIcon(openFilePath),
+        }
       case "insert-table":
         return { disabled: !client || !focusedMarkdown }
       case "toggle-source":
@@ -451,6 +460,15 @@ export function useCommands({
           showTool("files", () =>
             sidebarActions.current?.moveEntry(openFilePath),
           )
+        break
+      case "use-as-folder-note":
+        if (openFilePath)
+          showTool("files", () =>
+            sidebarActions.current?.makeFolderNote(openFilePath),
+          )
+        break
+      case "folder-settings":
+        showTool("files", () => sidebarActions.current?.showFolderSettings())
         break
       case "new-drawing":
         showTool("files", () =>

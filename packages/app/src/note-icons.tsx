@@ -20,11 +20,23 @@ import { useLucideSet } from "./lucide-icons.ts"
 import { isOneCharacter, readNoteIcon } from "./note-icon.ts"
 import { isDrawingPath } from "./paths.ts"
 
-/** The `icon` property of each note that has one, by path. */
+/** The icon of each note and folder that has one of its own, by path. */
 export type NoteIcons = ReadonlyMap<string, string>
 
-const NONE: NoteIcons = new Map()
-const NoteIconsContext = createContext(NONE)
+const NONE: ReadonlyMap<string, string> = new Map()
+const NoteIconsContext = createContext<NoteIcons>(NONE)
+/** The title of each folder that has one, by path. */
+const FolderTitlesContext = createContext(NONE)
+
+function titlesIn(tree: TreeNode): ReadonlyMap<string, string> {
+  const titles = new Map<string, string>()
+  function walk(node: TreeNode): void {
+    if (node.title) titles.set(node.path, node.title)
+    for (const child of node.children) walk(child)
+  }
+  walk(tree)
+  return titles
+}
 
 function iconsIn(tree: TreeNode): NoteIcons {
   const icons = new Map<string, string>()
@@ -42,8 +54,9 @@ const same = (a: NoteIcons, b: NoteIcons) =>
   a.size === b.size && [...a].every(([path, icon]) => b.get(path) === icon)
 
 /**
- * Gives what shows notes their icons, as the vault's tree has them. All of
- * them at once, so that a note never has one icon here and another there.
+ * Gives what shows notes and folders their icons and titles, as the vault's tree
+ * has them. All of them at once, so that a note never has one icon here and
+ * another there.
  */
 export function NoteIconsProvider({
   client,
@@ -61,6 +74,7 @@ export function NoteIconsProvider({
     vault: VaultRef
     tree: TreeNode
     icons: NoteIcons
+    titles: ReadonlyMap<string, string>
   }>()
   useEffect(() => {
     if (!client || !vault) return
@@ -70,14 +84,21 @@ export function NoteIconsProvider({
         if (stale) return
         setRead((known) => {
           if (known?.vault !== vault)
-            return { vault, tree, icons: iconsIn(tree) }
+            return {
+              vault,
+              tree,
+              icons: iconsIn(tree),
+              titles: titlesIn(tree),
+            }
           // Most changes are to what files hold, and not to the tree.
           if (known.tree === tree) return known
           const icons = iconsIn(tree)
+          const titles = titlesIn(tree)
           return {
             vault,
             tree,
             icons: same(known.icons, icons) ? known.icons : icons,
+            titles: same(known.titles, titles) ? known.titles : titles,
           }
         })
       },
@@ -90,14 +111,22 @@ export function NoteIconsProvider({
     // A new revision means the vault changed, so what was read may be old.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
   }, [client, vault, revision])
+  const known = read && read.vault === vault ? read : undefined
   return (
-    <NoteIconsContext value={read && read.vault === vault ? read.icons : NONE}>
-      {children}
+    <NoteIconsContext value={known?.icons ?? NONE}>
+      <FolderTitlesContext value={known?.titles ?? NONE}>
+        {children}
+      </FolderTitlesContext>
     </NoteIconsContext>
   )
 }
 
-/** The `icon` property of the note at `path`, if it has one. */
+/** The titles that folders are shown with instead of their names, by path. */
+export function useFolderTitles(): ReadonlyMap<string, string> {
+  return use(FolderTitlesContext)
+}
+
+/** The icon that the note or folder at `path` has of its own, if any. */
 export function useIconOf(path: string): string | undefined {
   return use(NoteIconsContext).get(path)
 }

@@ -1901,6 +1901,9 @@ export function App({
             }}
             onBeforeCopy={flushToCopy}
             onCopied={() => setContentRevision((revision) => revision + 1)}
+            onFolderChanged={() =>
+              setContentRevision((revision) => revision + 1)
+            }
             onBeforeTrash={flushFor}
             onRestored={() => setContentRevision((revision) => revision + 1)}
             onTrashed={(path) => {

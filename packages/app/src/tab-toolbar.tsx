@@ -9,6 +9,7 @@ import {
 } from "react"
 
 import type { OpenedPluginFile } from "./layout.ts"
+import { useFolderTitles } from "./note-icons.tsx"
 import { describeSave, type SaveState } from "./use-autosave.ts"
 
 /** The notes visited, which every content tab's bar goes through. */
@@ -121,6 +122,7 @@ export function ToolbarSeparator() {
  */
 export function ToolbarLocation({ file }: { file: OpenedPluginFile }) {
   const showInTree = useContext(ShowInTreeContext)
+  const titles = useFolderTitles()
   // A file from outside the vault is known by an id, not a path.
   const location = file.outside ? file.name : file.path
   const show = file.outside ? undefined : showInTree
@@ -137,7 +139,7 @@ export function ToolbarLocation({ file }: { file: OpenedPluginFile }) {
             className="flex min-w-0 items-center overflow-hidden has-focus-visible:max-w-1/2 has-focus-visible:shrink-0"
           >
             <LocationPart path={path} show={show}>
-              {folder}
+              {(!file.outside && titles.get(path)) || folder}
             </LocationPart>
             <span className="shrink-0 whitespace-pre"> / </span>
           </span>

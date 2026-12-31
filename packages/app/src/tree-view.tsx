@@ -14,12 +14,15 @@ import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
   EllipsisIcon,
+  BookMarkedIcon,
   FileTextIcon,
+  FolderCogIcon,
   FolderIcon,
   FolderInputIcon,
   FolderOpenIcon,
   FolderRootIcon,
   PencilIcon,
+  SmilePlusIcon,
   Trash2Icon,
   TriangleAlertIcon,
   UnlinkIcon,
@@ -54,7 +57,7 @@ import {
   TemplateItem,
 } from "./new-file-menu.tsx"
 import type { NewFileType } from "./new-files.ts"
-import { NoteIcon } from "./note-icons.tsx"
+import { IconOf, NoteIcon, useIconOf } from "./note-icons.tsx"
 import { stemOf } from "./paths.ts"
 import {
   dropFolder,
@@ -71,6 +74,7 @@ import {
   displayNameOf,
   type Draft,
   newDraft,
+  titleOf,
 } from "./use-vault-sidebar.ts"
 import { pressedShortcut, sameShortcut } from "./shortcut-keys.ts"
 import { useTreeKey } from "./use-shortcuts.ts"
@@ -122,6 +126,12 @@ export type TreeViewProps = {
   /** Asks for a template to make a file from in `folder`; the focus then goes to
    * `opener`. Without it none are offered. */
   onTemplate?: (folder: string, opener?: HTMLElement) => void
+  /** Asks for the settings of `folder`; the focus then goes to `opener`. */
+  onFolderSettings: (folder: string, opener?: HTMLElement) => void
+  /** The same for the icon of `folder`. */
+  onFolderIcon: (folder: string, opener?: HTMLElement) => void
+  /** Has the note at `path` be the folder note of its folder. */
+  onFolderNote: (path: string) => void
   /** Shown instead of the rows when there are none. */
   empty: ReactNode
 }
@@ -461,7 +471,7 @@ export function TreeView(props: TreeViewProps) {
               {draft?.action === "rename" && draft.row === row.id ? (
                 <li
                   role="treeitem"
-                  aria-label={displayName(row.node)}
+                  aria-label={titleOf(row.node)}
                   aria-level={row.level}
                   aria-selected={false}
                 >
@@ -470,7 +480,7 @@ export function TreeView(props: TreeViewProps) {
               ) : (
                 <Row
                   row={row}
-                  name={displayName(row.node)}
+                  name={titleOf(row.node)}
                   current={row === current}
                   sought={row.id === soughtId}
                   active={isActive(row)}
@@ -493,7 +503,7 @@ export function TreeView(props: TreeViewProps) {
       <ContextMenu
         open={menu !== undefined}
         onOpenChange={(open) => !open && setMenu(undefined)}
-        label={menuRow ? displayName(menuRow.node) : "Files"}
+        label={menuRow ? titleOf(menuRow.node) : "Files"}
         anchor={menu?.anchor}
         finalFocus={() =>
           // The name field of a copy is there already, and keeps it.
@@ -521,6 +531,13 @@ export function TreeView(props: TreeViewProps) {
             ((folder) =>
               askFromMenu((opener) => props.onTemplate?.(folder, opener)))
           }
+          onFolderSettings={(folder) =>
+            askFromMenu((opener) => props.onFolderSettings(folder, opener))
+          }
+          onFolderIcon={(folder) =>
+            askFromMenu((opener) => props.onFolderIcon(folder, opener))
+          }
+          onFolderNote={props.onFolderNote}
           ask={askFromMenu}
           onTrash={props.onTrash}
         />
@@ -540,6 +557,9 @@ function RowMenu({
   onCopy,
   onMoveTo,
   onTemplate,
+  onFolderSettings,
+  onFolderIcon,
+  onFolderNote,
   ask,
   onTrash,
 }: {
@@ -552,6 +572,9 @@ function RowMenu({
   onCopy: (path: string) => void
   onMoveTo: (node: TreeNode) => void
   onTemplate?: (folder: string) => void
+  onFolderSettings: (folder: string) => void
+  onFolderIcon: (folder: string) => void
+  onFolderNote: (path: string) => void
   /** Runs what opens a dialog, with what has the focus after it. */
   ask: (open: (opener?: HTMLElement) => void) => void
   onTrash: (node: TreeNode) => void
@@ -613,9 +636,45 @@ function RowMenu({
               onClick={() => onMoveTo(node)}
             />,
           ],
-        node && node.kind !== "folder" && (
-          <ChangeIconItem path={node.path} ask={ask} />
-        ),
+        [
+          node &&
+            (node.kind === "folder" ? (
+              <ContextMenuItem
+                key="icon"
+                icon={<SmilePlusIcon aria-hidden />}
+                onClick={() => onFolderIcon(node.path)}
+              >
+                Change icon
+              </ContextMenuItem>
+            ) : (
+              <ChangeIconItem key="icon" path={node.path} ask={ask} />
+            )),
+          node?.kind === "note" && (
+            <ContextMenuItem
+              key="folder-note"
+              icon={<BookMarkedIcon aria-hidden />}
+              unavailable={
+                node.clone
+                  ? "A clone is in another folder"
+                  : node.path.includes("/")
+                    ? undefined
+                    : "The top level has no folder note"
+              }
+              onClick={() => onFolderNote(node.path)}
+            >
+              Use as folder note
+            </ContextMenuItem>
+          ),
+          folder !== undefined && (
+            <ContextMenuItem
+              key="settings"
+              icon={<FolderCogIcon aria-hidden />}
+              onClick={() => onFolderSettings(folder)}
+            >
+              Folder settings…
+            </ContextMenuItem>
+          ),
+        ],
         node && <CopyPathItem path={node.path} />,
         systemItems,
         [
@@ -747,8 +806,28 @@ function NodeIcon({ node, open }: { node: TreeNode; open?: boolean }) {
         className={className}
       />
     )
-  const Icon = open ? FolderOpenIcon : FolderIcon
-  return <Icon className={className} aria-hidden />
+  return <FolderNodeIcon node={node} open={open} className={className} />
+}
+
+/** A folder's own icon, or else that of its folder note. */
+function FolderNodeIcon({
+  node,
+  open,
+  className,
+}: {
+  node: TreeNode
+  open?: boolean
+  className: string
+}) {
+  const own = useIconOf(node.path)
+  const ofNote = useIconOf(node.folderNote ?? "")
+  return (
+    <IconOf
+      value={own ?? ofNote}
+      otherwise={open ? FolderOpenIcon : FolderIcon}
+      className={className}
+    />
+  )
 }
 
 type RowActions = TreeViewProps & {

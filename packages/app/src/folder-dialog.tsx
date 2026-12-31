@@ -79,7 +79,10 @@ function folderEntries(
     entries.push({
       id: node.path,
       label: node.path ? node.name : vaultName,
-      detail: node.path || "Top level",
+      keywords: node.title ? [node.title] : undefined,
+      detail: node.title
+        ? `${node.title}, ${node.path}`
+        : node.path || "Top level",
       icon,
     })
     node.children.forEach(add)

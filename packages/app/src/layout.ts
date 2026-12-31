@@ -10,7 +10,7 @@ import {
 } from "./tiling.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
-export { folderNote, noteNameOf } from "./paths.ts"
+export { noteNameOf } from "./paths.ts"
 
 /**
  * The layout state (ADR-0028): a main zone and sidebars keyed by edge, each

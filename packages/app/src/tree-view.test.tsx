@@ -1,6 +1,7 @@
 import {
   type Client,
   ClientError,
+  type FolderChanges,
   type TreeNode,
   type WorkspaceSettings,
 } from "@rocky/client"
@@ -56,7 +57,13 @@ function memoryVault(
   }: { clones?: Record<string, string>; broken?: boolean } = {},
 ) {
   const calls: string[] = []
-  const vault = { paths, broken, calls }
+  const vault = {
+    paths,
+    broken,
+    calls,
+    /** The template of new notes, by the place they are made in. */
+    templates: {} as Record<string, string>,
+  }
   function nodesIn(folder: string): TreeNode[] {
     const own = vault.paths
       .map((path) => path.replace(/\/$/, ""))
@@ -145,6 +152,11 @@ function memoryVault(
       calls.push(`${template} makes ${path} on ${now}`)
       vault.paths = [...vault.paths, path]
       return path
+    },
+    newNoteTemplate: async (place: string) => vault.templates[place] ?? null,
+    async changeFolderSettings(folder: string, changes: FolderChanges) {
+      calls.push(`set ${folder || "/"} ${JSON.stringify(changes)}`)
+      if (vault.broken) throw new Error("no disk")
     },
     async createFolder(folder: string, name: string) {
       vault.paths = [...vault.paths, `${join(folder, name)}/`]
@@ -1197,6 +1209,55 @@ describe("Make a copy", () => {
   })
 })
 
+describe("A folder's settings", () => {
+  it("has the note of the row be its folder note, but not at the top", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    await chooseFrom(user, "Ideas", "Use as folder note")
+    await waitFor(() =>
+      expect(setup.calls).toEqual([`set Work {"index":"Ideas.typ"}`]),
+    )
+    fireEvent.contextMenu(item("Plain"))
+    const top = await screen.findByRole("menuitem", {
+      name: "Use as folder note",
+    })
+    expect(top.getAttribute("aria-disabled")).toBe("true")
+    expect(top.getAttribute("aria-description")).toBe(
+      "The top level has no folder note",
+    )
+  })
+
+  it("tells when they cannot be written", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    setup.vault.broken = true
+    await chooseFrom(user, "Ideas", "Use as folder note")
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Ideas could not be made the folder note: no disk",
+    )
+  })
+
+  it("have a new note start from the folder's template, saved first", async () => {
+    const setup = memoryVault(files)
+    setup.vault.templates = { Work: "Plain.typ" }
+    const notes: unknown[] = []
+    const { user } = await show(setup, {
+      onBeforeCopy: async (path) => void setup.calls.push(`save ${path}`),
+      onOpenNote: (note) => void notes.push(note),
+    })
+    await chooseFrom(user, "Work", "Typst note")
+    await user.keyboard("Plan{Enter}")
+    // Without a text: it has the template's, which is read.
+    await waitFor(() =>
+      expect(notes).toEqual([{ path: "Work/Plan.typ", name: "Plan" }]),
+    )
+    expect(setup.calls).toEqual([
+      "save Plain.typ",
+      expect.stringMatching(/^Plain.typ makes Work\/Plan.typ on \d{4}-/),
+    ])
+  })
+})
+
 describe("A row's menu", () => {
   it("makes things in its folder, from a right click", async () => {
     const { user, opened } = await show(memoryVault(files))
@@ -1206,6 +1267,8 @@ describe("A row's menu", () => {
       "Folder",
       "RenameF2",
       "Move folder to…",
+      "Change icon",
+      "Folder settings…",
       "Collapse all",
       "Root file tree here",
       "DeleteDelete",

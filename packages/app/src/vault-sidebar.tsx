@@ -19,7 +19,9 @@ import {
 import { type ReactNode, type RefObject, useCallback, useState } from "react"
 
 import { FolderDialog } from "./folder-dialog.tsx"
+import { FolderSettingsDialog } from "./folder-settings-dialog.tsx"
 import { isHidden } from "./hidden-files.ts"
+import { IconDialog } from "./icon-dialog.tsx"
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import {
@@ -86,9 +88,13 @@ export type SidebarActions = {
   showEntry: (path: string) => void
   /** Copies the file at `path` next to it, and opens the copy's name field. */
   makeCopy: (path: string) => void
-  /** Asks for the folder to move the file at `path` to; for a folder note, its
-   * folder moves. */
+  /** Asks for the folder to move the file at `path` to; for a folder note with
+   * its folder's name, its folder moves. */
   moveEntry: (path: string) => void
+  /** Asks for the settings of the open file's folder. */
+  showFolderSettings: () => void
+  /** Has the note at `path` be the folder note of its folder. */
+  makeFolderNote: (path: string) => void
   /** Reads the tree again, after a file was made outside it. */
   refreshTree: () => Promise<void>
   /** Reads the tree again after a file became another with the links to it, and
@@ -199,6 +205,8 @@ export type VaultSidebarProps = {
   onBeforeCopy?: (path: string) => Promise<void>
   /** A copy of a file was made. */
   onCopied?: () => void
+  /** The settings of a folder changed. */
+  onFolderChanged?: () => void
   /**
    * Runs before what is at `path` is deleted, so what is open from there saves
    * its edits before they go to the trash with it.
@@ -264,7 +272,6 @@ export function VaultSidebar(props: VaultSidebarProps) {
     offerProfile,
     chooseProfile,
     retryTree,
-    setOpened,
     toggleRow,
     toggleRows,
     pending,
@@ -277,6 +284,11 @@ export function VaultSidebar(props: VaultSidebarProps) {
     moveNode,
     moving,
     setMoving,
+    folderAsked,
+    setFolderAsked,
+    changeFolder,
+    changeFolderIcon,
+    chooseFolderNote,
     templating,
     setTemplating,
     draftFrom,
@@ -349,7 +361,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
 
   /** Closes every row or, when none is open, opens every one. */
   function toggleAll() {
-    setOpened(new Set(anyOpen ? [] : expandableIds(allRows())))
+    toggleRows(expandableIds(allRows()), !anyOpen)
   }
 
   /** The same for a row and those under it, which goes to that row. */
@@ -471,6 +483,33 @@ export function VaultSidebar(props: VaultSidebarProps) {
               }}
             />
           )}
+          {folderAsked?.what === "settings" && (
+            <FolderSettingsDialog
+              client={client}
+              tree={vault.tree}
+              folder={folderAsked.folder}
+              types={fileTypes.filter((type) => type.note)}
+              templatesFolder={
+                hasTemplates ? templatesFolder(settings) : undefined
+              }
+              finalFocus={() =>
+                folderAsked.opener?.isConnected ? folderAsked.opener : true
+              }
+              onClose={() => setFolderAsked(undefined)}
+              onChange={(changes) => changeFolder(folderAsked.folder, changes)}
+            />
+          )}
+          {folderAsked?.what === "icon" && (
+            <IconDialog
+              title={`Change the icon of ${displayNameOf(folderAsked.folder)}`}
+              value={folderAt(vault.tree, folderAsked.folder)?.icon}
+              finalFocus={() =>
+                folderAsked.opener?.isConnected ? folderAsked.opener : true
+              }
+              onClose={() => setFolderAsked(undefined)}
+              onPick={(icon) => void changeFolderIcon(folderAsked.folder, icon)}
+            />
+          )}
           {templating && (
             <TemplateDialog
               tree={vault.tree}
@@ -571,6 +610,13 @@ export function VaultSidebar(props: VaultSidebarProps) {
                   : undefined
               }
               onMove={(path, folder) => void moveNode(path, folder)}
+              onFolderSettings={(folder, opener) =>
+                setFolderAsked({ folder, what: "settings", opener })
+              }
+              onFolderIcon={(folder, opener) =>
+                setFolderAsked({ folder, what: "icon", opener })
+              }
+              onFolderNote={(path) => void chooseFolderNote(path)}
               empty={
                 root && !rootFolder ? (
                   <TreeMessage>

@@ -1,5 +1,6 @@
 import {
   ClientError,
+  type FolderChanges,
   type LinkRewrite,
   type TreeNode,
   type Unreadable,
@@ -27,7 +28,7 @@ import {
   nextFreeName,
   textOf,
 } from "./new-files.ts"
-import { movedIds, parentFolder } from "./tree-rows.ts"
+import { movedIds, type OpenedRows, parentFolder } from "./tree-rows.ts"
 import { noteName } from "./paths.ts"
 import { localTime, type Template, typeOfTemplate } from "./templates.ts"
 import { applyProfile, type Profile } from "./profiles.ts"
@@ -150,6 +151,14 @@ type Moving = {
   opener?: HTMLElement
 }
 
+/** The folder whose settings, or whose icon, the user is asked for. */
+type FolderAsked = {
+  folder: string
+  what: "settings" | "icon"
+  /** As in `Moving`. */
+  opener?: HTMLElement
+}
+
 /** What a template is asked for: a file in `folder`. */
 type Templating = {
   folder: string
@@ -182,6 +191,7 @@ export function useVaultSidebar({
   onRewritten,
   onBeforeCopy,
   onCopied,
+  onFolderChanged,
   onBeforeTrash,
   onTrashed,
   actionsRef,
@@ -216,8 +226,7 @@ export function useVaultSidebar({
   const vaults = useRef(0)
   /** The spreadsheets that `tellUnread` told of. */
   const toldUnread = useRef(new Set<string>())
-  // The open rows; the rest of the tree is closed, as all of it starts.
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
+  const [opened, setOpened] = useState<OpenedRows>(new Map())
   const [target, setTarget] = useState<TreeTarget>()
   // The folder the user last went to in the tree, until another file is opened.
   const [selected, setSelected] = useState<string>()
@@ -244,18 +253,18 @@ export function useVaultSidebar({
   // What the folder dialog is open for.
   const [moving, setMoving] = useState<Moving>()
 
+  // What a folder's dialog is open for.
+  const [folderAsked, setFolderAsked] = useState<FolderAsked>()
+
   // What the template dialog is open for.
   const [templating, setTemplating] = useState<Templating>()
 
   /** Opens or closes rows of the tree. */
   const toggleRows = useCallback((ids: readonly string[], open: boolean) => {
     setOpened((current) => {
-      if (ids.every((id) => current.has(id) === open)) return current
-      const next = new Set(current)
-      for (const id of ids) {
-        if (open) next.add(id)
-        else next.delete(id)
-      }
+      if (ids.every((id) => current.get(id) === open)) return current
+      const next = new Map(current)
+      for (const id of ids) next.set(id, open)
       return next
     })
   }, [])
@@ -379,10 +388,11 @@ export function useVaultSidebar({
       setVault(undefined)
       setVaultSettings(undefined)
       setDraft(undefined)
-      setOpened(new Set())
+      setOpened(new Map())
       setSelected(undefined)
       setTarget(undefined)
       setMoving(undefined)
+      setFolderAsked(undefined)
       setTemplating(undefined)
       setShowTrash(false)
       setError(undefined)
@@ -504,9 +514,67 @@ export function useVaultSidebar({
   }
   const copyEntry = useEffectEvent((path: string) => void makeCopy(path))
 
+  /**
+   * Changes the settings of `folder`, which the tree then shows. Fails when they
+   * could not be written.
+   */
+  async function changeFolder(folder: string, changes: FolderChanges) {
+    const count = vaults.current
+    await client.changeFolderSettings(folder, changes)
+    if (vaults.current !== count) return
+    onFolderChanged?.()
+    setError(undefined)
+    try {
+      await refreshTree()
+    } catch (cause) {
+      setError(`The file tree could not be read again: ${messageOf(cause)}`)
+    }
+  }
+
+  /** Changes the icon of `folder`, and tells when it cannot. */
+  async function changeFolderIcon(folder: string, icon: string) {
+    const count = vaults.current
+    try {
+      await changeFolder(folder, { icon })
+    } catch (cause) {
+      if (vaults.current === count)
+        setError(
+          `The icon of ${folder} could not be changed: ${messageOf(cause)}`,
+        )
+    }
+  }
+
+  /** Has the note at `path` be the folder note of the folder it is in. */
+  async function chooseFolderNote(path: string) {
+    const count = vaults.current
+    try {
+      await changeFolder(parentFolder(path), {
+        index: path.slice(path.lastIndexOf("/") + 1),
+      })
+    } catch (cause) {
+      if (vaults.current === count)
+        setError(
+          `${displayNameOf(path)} could not be made the folder note: ${messageOf(cause)}`,
+        )
+    }
+  }
+  const makeFolderNote = useEffectEvent(
+    (path: string) => void chooseFolderNote(path),
+  )
+
   /** Asks for the folder to move what has the row of `path` to. */
   const moveEntry = useEffectEvent((path: string) => {
-    const node = shownTree && entryAt(shownTree, path)
+    const entry = shownTree && entryAt(shownTree, path)
+    // A folder note that was chosen moves without its folder.
+    const node: TreeNode | undefined =
+      entry?.folderNoteChosen && entry.folderNote === path
+        ? {
+            name: path.slice(path.lastIndexOf("/") + 1),
+            path,
+            kind: "note",
+            children: [],
+          }
+        : entry
     if (node) setMoving({ node })
     else setError(`${path} is not in the file tree.`)
   })
@@ -529,6 +597,9 @@ export function useVaultSidebar({
           showEntry: (path) => showEntry(path),
           makeCopy: (path) => copyEntry(path),
           moveEntry: (path) => moveEntry(path),
+          showFolderSettings: () =>
+            setFolderAsked({ folder: openIn, what: "settings" }),
+          makeFolderNote: (path) => makeFolderNote(path),
           refreshTree: async () => void (await refreshTree()),
           showMoved: async () => {
             await refreshTree().catch(() => {})
@@ -856,6 +927,14 @@ export function useVaultSidebar({
     }
   }
 
+  /** The template for a new note of the type `type` in the folder at `place`, or
+   * inside the note there, its edits saved first. */
+  async function templateFor(place: string, type?: NewFileType) {
+    const template = await client.newNoteTemplate(place, type?.id)
+    if (template !== null) await onBeforeCopy?.(template)
+    return template
+  }
+
   /** Opens a file made from a template, when Rocky can show it. */
   function openMade(path: string, note: boolean) {
     const name = path.slice(path.lastIndexOf("/") + 1)
@@ -928,9 +1007,21 @@ export function useVaultSidebar({
     switch (asked.action) {
       case "note": {
         const note = newNoteName(asked.type, name)
-        const path = await client.createNote(asked.folder, note, asked.type?.id)
+        const count = vaults.current
+        const template = await templateFor(asked.folder, asked.type)
+        // It was in the vault that was open then.
+        if (vaults.current !== count) return
+        const path = await (template === null
+          ? client.createNote(asked.folder, note, asked.type?.id)
+          : client.createFromTemplate(
+              template,
+              asked.folder,
+              note,
+              localTime(new Date()),
+            ))
         onNoteCreated?.(path)
-        if (!openInPlugin(path, true))
+        if (template !== null) openMade(path, true)
+        else if (!openInPlugin(path, true))
           onOpenNote({ path, name: note, text: "" }, true)
         made = { to: path }
         break
@@ -973,12 +1064,23 @@ export function useVaultSidebar({
       case "child": {
         // The parent may move (`X.typ` to `X/X.typ`): save its edits first.
         // The links to it follow, in notes only known once it has moved.
+        const count = vaults.current
         await onBeforeRename?.(asked.parent)
         await onBeforeRewrite?.()
+        const template = await templateFor(asked.parent)
+        // It was in the vault that was open then.
+        if (vaults.current !== count) return
         let failure: string | undefined
         let parentMoved = false
         const path = await whileMoving(asked.parent, async () => {
-          const child = await client.createChildNote(asked.parent, name)
+          const child = await (template === null
+            ? client.createChildNote(asked.parent, name)
+            : client.createChildNote(
+                asked.parent,
+                name,
+                template,
+                localTime(new Date()),
+              ))
           const { parent, rewrites } = child
           if (parent === asked.parent) return child.path
           parentMoved = true
@@ -998,7 +1100,8 @@ export function useVaultSidebar({
         // The parent's row may now be its folder's, which starts closed.
         toggleRow(parentFolder(path), true)
         onNoteCreated?.(path)
-        if (!openInPlugin(path, true))
+        if (template !== null) openMade(path, true)
+        else if (!openInPlugin(path, true))
           onOpenNote({ path, name, text: "" }, true)
         made = { to: path }
         break
@@ -1013,15 +1116,16 @@ export function useVaultSidebar({
           const to = await client.rename(from, name)
           if (to === from) return to
           moved(from, to)
-          // The tabs know that a Typst folder note takes its folder's name;
-          // another is that only when the folder has no such note.
-          const note = asked.node.folderNote
-          const extension = note && /\.(md|excalidraw)$/.exec(note)?.[0]
-          if (extension)
+          // A folder note takes its folder's name, unless it was chosen.
+          const { folderNote, folderNoteChosen } = asked.node
+          if (folderNote && !folderNoteChosen) {
+            const note = folderNote.slice(folderNote.lastIndexOf("/") + 1)
+            const extension = note.slice(note.lastIndexOf("."))
             moved(
-              `${to}/${note.slice(note.lastIndexOf("/") + 1)}`,
+              `${to}/${note}`,
               `${to}/${to.slice(to.lastIndexOf("/") + 1)}${extension}`,
             )
+          }
           return to
         }
         const rewrites = await client.renameRewrites(from, name)
@@ -1069,7 +1173,6 @@ export function useVaultSidebar({
     treeState,
     retryTree,
     opened,
-    setOpened,
     toggleRow,
     toggleRows,
     target,
@@ -1084,6 +1187,11 @@ export function useVaultSidebar({
     moveNode,
     moving,
     setMoving,
+    folderAsked,
+    setFolderAsked,
+    changeFolder,
+    changeFolderIcon,
+    chooseFolderNote,
     templating,
     setTemplating,
     draftFrom,
@@ -1104,4 +1212,9 @@ export function displayNameOf(path: string): string {
 /** A note by its note name, anything else by its file or folder name. */
 export function displayName(node: TreeNode): string {
   return node.kind === "note" ? noteName(node.name) : node.name
+}
+
+/** What the tree shows for `node`: the title of a folder that has one. */
+export function titleOf(node: TreeNode): string {
+  return node.title ?? displayName(node)
 }

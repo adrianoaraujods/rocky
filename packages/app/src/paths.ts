@@ -14,21 +14,17 @@ export function stemOf(fileName: string): string {
   return fileName.replace(/(?<=.)\.[^.]*$/, "")
 }
 
-/** The note that represents a folder: the file inside it named after it. */
-export function folderNote(folder: string): string {
-  return `${folder}/${noteNameOf(folder)}.typ`
-}
-
 /** How a path changes when `from` becomes `to`. */
 export type RenamedPath = {
   path: string
-  /** A descendant keeps its own note name; the path's folder alone changes. */
+  /** What is in `from` keeps its own name; the path's folder alone changes. */
   descendant: boolean
 }
 
 /**
  * The path after `from` becomes `to`, or null when the path is untouched:
- * the path itself, its folder note, or anything nested beneath it.
+ * the path itself, or anything nested beneath it. A folder note that takes the
+ * folder's new name is a rename of its own, told after this one.
  */
 export function mapRenamedPath(
   path: string,
@@ -36,9 +32,6 @@ export function mapRenamedPath(
   to: string,
 ): RenamedPath | null {
   if (path === from) return { path: to, descendant: false }
-  if (path === folderNote(from)) {
-    return { path: folderNote(to), descendant: false }
-  }
   if (path.startsWith(`${from}/`)) {
     return { path: `${to}/${path.slice(from.length + 1)}`, descendant: true }
   }

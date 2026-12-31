@@ -16,11 +16,11 @@ export type VaultWrites = {
   through(client: Client): Client
 }
 
-/** What moves as `path` does: a folder's note takes its folder along. */
-function movedWith(path: string): string {
+/** The folder of `path`, a note with the name of that folder. */
+function folderNamedAs(path: string): string | undefined {
   const [folder, name] = path.split("/").slice(-2)
-  const isFolderNote = name?.replace(/\.[^.]*$/, "") === folder
-  return isFolderNote ? path.slice(0, path.lastIndexOf("/")) : path
+  const isNamedAs = name?.replace(/\.[^.]*$/, "") === folder
+  return isNamedAs ? path.slice(0, path.lastIndexOf("/")) : undefined
 }
 
 /** The write itself landed, whatever `listener` makes of it. */
@@ -45,7 +45,14 @@ export function vaultWrites(): VaultWrites {
 
   function moved(from: string, to: string) {
     if (from === to) return
-    tell({ removed: [movedWith(from)], added: [movedWith(to)] })
+    // A folder's note takes its folder along, and has its name after it too.
+    const [folder, after] = [folderNamedAs(from), folderNamedAs(to)]
+    const pair = folder !== undefined && after !== undefined && folder !== after
+    tell(
+      pair
+        ? { removed: [folder], added: [after] }
+        : { removed: [from], added: [to] },
+    )
   }
 
   return {
@@ -114,8 +121,13 @@ export function vaultWrites(): VaultWrites {
           tell({ added: [path] })
           return path
         },
-        async createChildNote(parent, name) {
-          const child = await client.createChildNote(parent, name)
+        async changeFolderSettings(folder, changes) {
+          await client.changeFolderSettings(folder, changes)
+          const file = folder ? `${folder}/.rocky.json` : ".rocky.json"
+          tell({ changed: [file] })
+        },
+        async createChildNote(parent, ...args) {
+          const child = await client.createChildNote(parent, ...args)
           moved(parent, child.parent)
           tell({ added: [child.path] })
           return child

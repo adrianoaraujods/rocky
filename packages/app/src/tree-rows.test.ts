@@ -40,7 +40,7 @@ const nodes = [
 const rows = (opened?: string[]) =>
   treeRows(nodes, {
     root: "",
-    opened: opened ? new Set(opened) : "all",
+    opened: opened ? new Map(opened.map((id) => [id, true])) : "all",
     visible: (node) => node.kind !== "file",
   })
 const ids = (opened?: string[]) => rows(opened).map((row) => row.id)
@@ -140,6 +140,32 @@ describe("treeMove", () => {
   })
 })
 
+describe("a folder's settings", () => {
+  const set = [
+    { ...folder("Archive", [note("Archive/Old.typ")]), open: true },
+    { ...folder("Work", [note("Work/Ideas.typ")]), title: "Business" },
+  ]
+  const shown = (opened: [string, boolean][]) =>
+    treeRows(set, { root: "", opened: new Map(opened), visible: () => true })
+
+  it("open it until the user opens or closes it", () => {
+    expect(shown([]).map((row) => row.id)).toEqual([
+      "Archive",
+      "Archive/Old.typ",
+      "Work",
+    ])
+    expect(shown([["Archive", false]]).map((row) => row.id)).toEqual([
+      "Archive",
+      "Work",
+    ])
+  })
+
+  it("let it be found by its title and by its name", () => {
+    expect(typeAhead(shown([]), "Archive", "bus")?.id).toBe("Work")
+    expect(typeAhead(shown([]), "Archive", "wor")?.id).toBe("Work")
+  })
+})
+
 describe("typeAhead", () => {
   it("moves on for one letter and wraps around", () => {
     expect(typeAhead(rows(), "Archive", "a")?.id).toBe("Work/Clients/Acme.typ")
@@ -193,11 +219,15 @@ describe("dragScrollStep", () => {
 
 describe("movedIds", () => {
   it("keeps folders open through a rename or move", () => {
-    const opened = new Set(["Work", "Work/Clients", "Workshop"])
+    const opened = new Map([
+      ["Work", true],
+      ["Work/Clients", false],
+      ["Workshop", true],
+    ])
     expect([...movedIds(opened, "Work", "Jobs")]).toEqual([
-      "Jobs",
-      "Jobs/Clients",
-      "Workshop",
+      ["Jobs", true],
+      ["Jobs/Clients", false],
+      ["Workshop", true],
     ])
   })
 })

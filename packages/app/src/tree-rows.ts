@@ -32,6 +32,10 @@ export function carriedFiles(node: TreeNode): string[] {
     .map(({ path }) => path)
 }
 
+/** The rows that the user opened (true) or closed; the others are as the
+ * settings of their folder say, or else closed. */
+export type OpenedRows = ReadonlyMap<string, boolean>
+
 /** The folder holding `path` ("" for the vault root). */
 export function parentFolder(path: string): string {
   return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""
@@ -39,14 +43,13 @@ export function parentFolder(path: string): string {
 
 /**
  * The tree's visible rows from top to bottom: `nodes` listed in the folder
- * `root`, without what `visible` leaves out or what sits in a row that is not
- * in `opened`.
+ * `root`, without what `visible` leaves out or what sits in a closed row.
  */
 export function treeRows(
   nodes: readonly TreeNode[],
   options: {
     root: string
-    opened: ReadonlySet<string> | "all"
+    opened: OpenedRows | "all"
     visible: (node: TreeNode) => boolean
   },
 ): TreeRow[] {
@@ -65,7 +68,9 @@ export function treeRows(
       const hasChildren = node.children.some(options.visible)
       const expandable = isFolder || hasChildren
       const expanded =
-        expandable && (options.opened === "all" || options.opened.has(id))
+        expandable &&
+        (options.opened === "all" ||
+          (options.opened.get(id) ?? node.open ?? false))
       rows.push({
         id,
         node,
@@ -153,7 +158,8 @@ export function treeMove(
 }
 
 /**
- * The next row whose name starts with the letters typed, wrapping around.
+ * The next row whose name or title starts with the letters typed, wrapping
+ * around.
  * One letter, or the same one repeated, moves on to the next match; a longer
  * text may stay on the focused row.
  */
@@ -168,7 +174,9 @@ export function typeAhead(
   const at = rows.findIndex((row) => row.id === id)
   const start = repeated ? at + 1 : Math.max(at, 0)
   return [...rows.slice(start), ...rows.slice(0, start)].find((row) =>
-    row.node.name.toLowerCase().startsWith(wanted),
+    [row.node.name, row.node.title].some((name) =>
+      name?.toLowerCase().startsWith(wanted),
+    ),
   )
 }
 
@@ -204,15 +212,16 @@ export function dragScrollStep(y: number, top: number, bottom: number): number {
 
 /** The ids in `opened` after the entry at `from` became `to`. */
 export function movedIds(
-  opened: ReadonlySet<string>,
+  opened: OpenedRows,
   from: string,
   to: string,
-): ReadonlySet<string> {
-  return new Set(
-    [...opened].map((id) =>
+): OpenedRows {
+  return new Map(
+    [...opened].map(([id, open]) => [
       id === from || id.startsWith(`${from}/`)
         ? `${to}${id.slice(from.length)}`
         : id,
-    ),
+      open,
+    ]),
   )
 }

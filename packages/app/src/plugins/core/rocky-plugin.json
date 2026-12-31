@@ -65,6 +65,16 @@
         "keywords": ["note", "picture"]
       },
       {
+        "id": "use-as-folder-note",
+        "title": "Use the open note as its folder note",
+        "keywords": ["index"]
+      },
+      {
+        "id": "folder-settings",
+        "title": "Settings of the open file's folder…",
+        "keywords": ["title", "icon", "template", "directory"]
+      },
+      {
         "id": "copy-vault-path",
         "title": "Copy the open file's path from the vault folder",
         "keywords": ["clipboard"]
