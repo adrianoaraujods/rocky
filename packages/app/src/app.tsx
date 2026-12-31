@@ -200,6 +200,7 @@ import {
   WindowControls,
 } from "./window-frame.tsx"
 import { ZoneView } from "./zone-view.tsx"
+import { OpenViews } from "./open-views.ts"
 import { CarriedViews } from "./windows/carried-views.ts"
 import { type AppWindows, MAIN } from "./windows/messages.ts"
 import { useTabAcross } from "./windows/use-tab-across.ts"
@@ -1012,8 +1013,7 @@ export function App({
   const [linkDropHost] = useState<LinkDropHost>(() => ({
     drop: ({ paths, selection, view, insert }) => {
       // The note it is dropped on, which need not be the focused one.
-      const [from = focusedNotePath()] =
-        [...views.current].find(([, open]) => open === view) ?? []
+      const from = views.current.pathOf(view) ?? focusedNotePath()
       const text = paths.length === 1 ? selection : ""
       void Promise.all(
         paths.map((path) => buildLinkText(from, path, text)),
@@ -1027,9 +1027,9 @@ export function App({
   const [linkPicker] = useState<LinkPickerController>(() =>
     linkPickerController(linkPickerHost),
   )
-  // The open notes' editor views, by vault path (issue #68): a save
-  // re-renders the open notes that use the saved one.
-  const views = useRef(new Map<string, EditorView>())
+  // The open notes' editor views (issue #68): a save re-renders the open notes
+  // that use the saved one.
+  const views = useRef(new OpenViews())
   // A heading link or a search result can open a note whose editor has not
   // mounted yet. Keep where to go in it until that editor reports its view
   // (issue #63).
@@ -1043,9 +1043,6 @@ export function App({
     path: string
     act: (view: EditorView) => void
   }>(undefined)
-  // Notes whose editor is there but out of sight, behind their drawing: what
-  // is asked of them is not kept for when it shows.
-  const coveredNotes = useRef(new Set<string>())
   const focusedTabId = focusedTab?.id
   useEffect(
     () => () => {
@@ -1062,11 +1059,14 @@ export function App({
     }, JUMP_AGAIN_MS)
   }, [])
   const reportView = useCallback(
-    (view: EditorView | null, path: string, covered = false) => {
-      if (covered) coveredNotes.current.add(path)
-      else coveredNotes.current.delete(path)
+    (
+      panelId: string,
+      view: EditorView | null,
+      path: string,
+      covered = false,
+    ) => {
+      views.current.report(panelId, path, view, covered)
       if (view) {
-        views.current.set(path, view)
         const pending = pendingJump.current
         // Markdown notes report the same view again with every edit.
         if (pending?.path === path && pending.view !== view)
@@ -1080,7 +1080,7 @@ export function App({
           awaitingEditor.current = undefined
           waiting.act(view)
         }
-      } else views.current.delete(path)
+      }
     },
     [visitNow],
   )
@@ -1096,7 +1096,7 @@ export function App({
         const readers = await engine.invalidate(paths.map((path) => "/" + path))
         // Another vault was opened, and none of its notes show yet.
         if (paths.includes("")) return
-        const shown = () => [...views.current.keys()]
+        const shown = () => views.current.paths()
         const stale = async () => {
           // After a sync or a checkout, rendering the few open notes again is
           // quicker than asking about each of thousands of files.
@@ -1109,7 +1109,8 @@ export function App({
           return openDependents([...dependents.flat(), ...readers], shown())
         }
         for (const p of await stale()) {
-          views.current.get(p)?.dispatch({ effects: recompileEffect.of(null) })
+          for (const view of views.current.all(p))
+            view.dispatch({ effects: recompileEffect.of(null) })
         }
       } catch (cause) {
         console.warn(`The dependents could not be refreshed: ${String(cause)}`)
@@ -1242,7 +1243,8 @@ export function App({
         const isOpen =
           layoutPanels(layoutRef.current).some((panel) =>
             panel.tabs.some(
-              (tab) => tab.id === path && tab.content.type === "note",
+              ({ content }) =>
+                content.type === "note" && content.note.path === path,
             ),
           ) ||
           // A Typst note on its way to a tab.
@@ -1299,8 +1301,18 @@ export function App({
    * stays mounted, on a phone too, so the last one mounted may be another.
    */
   function focusedView(): EditorView | undefined {
-    return views.current.get(focusedPath || SAMPLE_PATH)
+    return views.current.get(
+      focusedPath || SAMPLE_PATH,
+      layoutState.focusedPanelId,
+    )
   }
+
+  /**
+   * Whether the focused panel's note has its editor out of sight, behind its
+   * drawing: what is asked of it is not kept for when it shows.
+   */
+  const isCovered = () =>
+    views.current.covered(focusedPath, layoutState.focusedPanelId)
 
   /** Whether the focused panel shows a note to write in, or is about to. */
   const showsNote =
@@ -1311,7 +1323,7 @@ export function App({
   function withFocusedView(act: (view: EditorView) => void) {
     const view = focusedView()
     if (view) act(view)
-    else if (showsNote && !coveredNotes.current.has(focusedPath))
+    else if (showsNote && !isCovered())
       awaitingEditor.current = {
         tabId: focusedTabId,
         path: focusedPath || SAMPLE_PATH,
@@ -1671,7 +1683,7 @@ export function App({
     // An already-open editor does not report its view again, so jump now; a
     // newly opened one jumps in `reportView` once it has mounted. So does one
     // about to replace the open one, as the note is read again.
-    const view = views.current.get(path)
+    const view = views.current.get(path, layoutRef.current.focusedPanelId)
     if (view && jump.view !== view) visitNow(jump, view)
     setTimeout(drop, JUMP_WAIT_MS)
   }
@@ -1784,8 +1796,7 @@ export function App({
   })
   /** Asks for a template to put in the focused note. */
   function insertTemplate() {
-    if (coveredNotes.current.has(focusedPath))
-      setNotice("A template can't be inserted in a drawing.")
+    if (isCovered()) setNotice("A template can't be inserted in a drawing.")
     else
       withFocusedView((view) =>
         templateInserter.insertTemplate(view, focusedPath),
@@ -1911,8 +1922,7 @@ export function App({
     focusedText,
     insertTemplate,
     runWriting: (command) => {
-      if (coveredNotes.current.has(focusedPath))
-        setNotice("A drawing has no text to write in.")
+      if (isCovered()) setNotice("A drawing has no text to write in.")
       else withFocusedView((view) => writing.run(command, view))
     },
     setNotice,
@@ -2153,7 +2163,7 @@ export function App({
             active={active}
             revision={contentRevision}
             getCaret={() => {
-              const state = views.current.get(focusedPath)?.state
+              const state = focusedView()?.state
               return state && toFileOffset(state, state.selection.main.head)
             }}
             onJump={(offset) => {

@@ -1,6 +1,7 @@
 import type { TreeNode, WindowPlace } from "@rocky/client"
 
 import {
+  freeCopyId,
   initialLayout,
   layoutPanels,
   newExtraToolTab,
@@ -543,7 +544,7 @@ export function savedPaths(text: string | null): {
 
 /**
  * Rebuilds a panel from its saved tabs, dropping what `context` no longer
- * has. `placed` collects tab ids so no tab appears twice.
+ * has. `placed` collects tab ids so no two tabs have the same one.
  */
 function restorePanel(
   saved: SavedPanel,
@@ -574,6 +575,11 @@ function restorePanel(
   return panel
 }
 
+/** The id of a file's tab: one of its own when the file has a tab already. */
+function freeId(id: string, placed: ReadonlySet<string>): string {
+  return placed.has(id) ? freeCopyId(id, placed) : id
+}
+
 function restoreTab(
   tab: SavedTab,
   context: RestoreContext,
@@ -582,9 +588,9 @@ function restoreTab(
   switch (tab.type) {
     case "note": {
       const note = context.notes.get(tab.path)
-      if (!note || placed.has(tab.path)) return undefined
+      if (!note) return undefined
       return {
-        id: tab.path,
+        id: freeId(tab.path, placed),
         ...temporarily(tab.temporary),
         content: {
           type: "note",
@@ -596,13 +602,12 @@ function restoreTab(
       const id = pluginFileTabId(tab.path, tab.source)
       if (
         !context.files.has(tab.path) ||
-        !context.pluginEnabled(tab.pluginId) ||
-        placed.has(id)
+        !context.pluginEnabled(tab.pluginId)
       ) {
         return undefined
       }
       return {
-        id,
+        id: freeId(id, placed),
         ...temporarily(tab.temporary),
         content: {
           type: "plugin-file",

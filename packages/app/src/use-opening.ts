@@ -7,12 +7,14 @@ import {
 } from "react"
 
 import {
+  firstTabId,
   type LayoutAction,
   type LayoutState,
   layoutPanels,
   type NoteContent,
   noteNameOf,
   type OpenedPluginFile,
+  openTabOf,
   type PluginFileContent,
   pluginFileTabId,
   SAMPLE_TAB_ID,
@@ -158,6 +160,9 @@ export function useOpening({
     }
   }
 
+  /** The id of the tab that shows the file whose first tab has the id `id`. */
+  const openTabId = (id: string) => openTabOf(layoutRef.current, id)?.id ?? id
+
   /** The text of the note `opening`, wherever it is by the time it is read. */
   async function readOpening(opening: Opening) {
     if (!client) return
@@ -189,54 +194,54 @@ export function useOpening({
     { path: from, name, text }: NoteToOpen,
     {
       newTab = false,
+      tabId: tabIdOf = openTabId,
       ready = () => {},
       wanted,
       shown = () => {},
     }: {
       newTab?: NewTab
+      /** The tab to show it in when it is at `path`; the best open one by default. */
+      tabId?: (path: string) => string
       ready?: () => void
       wanted: (path: string) => boolean
       shown?: (tabId: string) => void
     },
   ): Promise<OpenedNote | undefined> {
-    return whileOpening(
-      { path: from, text },
-      (path) => path,
-      async (opening) => {
-        // An editor with edits of its own has the newest text already.
-        if (!editing(opening.path)) await readOpening(opening)
-        if (!wanted(opening.path)) return undefined
-        ready()
-        const note = (): OpenedNote => ({
-          path: opening.path,
-          name: opening.path === from ? name : noteNameOf(opening.path),
-          text: opening.text ?? "",
-        })
-        let dropped = false
-        const action = (): LayoutAction => {
-          const { path: tabId } = opening
-          dropped = !wanted(tabId)
-          if (dropped) return NOTHING
-          const panel = layoutPanels(layoutRef.current).find(({ tabs }) =>
-            tabs.some((tab) => tab.id === tabId),
-          )
-          // Never opened without its text, which the next save would lose: a tab
-          // that was closed meanwhile stays closed.
-          const at = placeIn(newTab)
-          if (opening.text === undefined || editing(tabId))
-            return at && panel
-              ? { type: "placeTab", tabId, at }
-              : newTab === "beside"
-                ? { type: "showBeside", tabId }
-                : { type: "activateTab", panelId: panel?.id ?? "", tabId }
-          return { type: "openNote", note: note(), ...inTab(newTab) }
-        }
-        const done = await layoutDispatch(action, () => {
-          if (!dropped) shown(opening.path)
-        })
-        return done && !dropped ? note() : undefined
-      },
-    )
+    return whileOpening({ path: from, text }, tabIdOf, async (opening) => {
+      // An editor with edits of its own has the newest text already.
+      if (!editing(tabIdOf(opening.path))) await readOpening(opening)
+      if (!wanted(opening.path)) return undefined
+      ready()
+      const note = (): OpenedNote => ({
+        path: opening.path,
+        name: opening.path === from ? name : noteNameOf(opening.path),
+        text: opening.text ?? "",
+      })
+      let dropped = false
+      const action = (): LayoutAction => {
+        const tabId = tabIdOf(opening.path)
+        dropped = !wanted(opening.path)
+        if (dropped) return NOTHING
+        const panel = layoutPanels(layoutRef.current).find(({ tabs }) =>
+          tabs.some((tab) => tab.id === tabId),
+        )
+        // Never opened without its text, which the next save would lose: a tab
+        // that was closed meanwhile stays closed.
+        const at = placeIn(newTab)
+        if (opening.text === undefined || editing(tabId))
+          return at && panel
+            ? { type: "placeTab", tabId, at }
+            : newTab === "beside"
+              ? { type: "showBeside", tabId }
+              : { type: "activateTab", panelId: panel?.id ?? "", tabId }
+        const open = panel && { tabId }
+        return { type: "openNote", note: note(), ...open, ...inTab(newTab) }
+      }
+      const done = await layoutDispatch(action, () => {
+        if (!dropped) shown(tabIdOf(opening.path))
+      })
+      return done && !dropped ? note() : undefined
+    })
   }
 
   /**
@@ -316,12 +321,12 @@ export function useOpening({
     clearMessages()
     if (file.outside) {
       const action: LayoutAction = { type: "openPluginFile", file, ...as }
-      const shown = () => own.shown(selectedFileTabId(file.path))
+      const shown = () => own.shown(openTabId(selectedFileTabId(file.path)))
       return (await layoutDispatch(action, shown)) ? file : undefined
     }
     return whileOpening(
       { path: file.path },
-      (path) => pluginFileTabId(path, as.source),
+      (path) => openTabId(pluginFileTabId(path, as.source)),
       async (opening) => {
         const now = (): OpenedPluginFile => {
           const { path } = opening
@@ -335,7 +340,8 @@ export function useOpening({
             : { type: "openPluginFile", file: now(), ...as }
         }
         const done = await layoutDispatch(action, () => {
-          if (!dropped) own.shown(pluginFileTabId(opening.path, as.source))
+          if (!dropped)
+            own.shown(openTabId(pluginFileTabId(opening.path, as.source)))
         })
         return done && !dropped ? now() : undefined
       },
@@ -392,16 +398,20 @@ export function useOpening({
     }
     if (!client) return
     if (!(await settleSaves())) return
+    const { path } =
+      tab?.content.type === "note" ? tab.content.note : { path: tabId }
+    const copy = tabId.slice(0, tabId.length - firstTabId(tabId).length)
     await showNote(
-      { path: tabId, name: noteNameOf(tabId) },
+      { path, name: noteNameOf(path) },
       {
+        tabId: (at) => copy + at,
         shown: own?.shown,
         // Not when another file has taken the tab's place meanwhile, or shows
         // since it was asked for.
         wanted: (path) =>
           (own?.wanted() ?? true) &&
           layoutPanels(layoutRef.current).some(({ tabs }) =>
-            tabs.some(({ id }) => id === path),
+            tabs.some(({ id }) => id === copy + path),
           ),
       },
     )

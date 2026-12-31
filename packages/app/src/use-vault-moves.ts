@@ -1,6 +1,5 @@
 import type { Client } from "@rocky/client"
 import { recompileEffect } from "@rocky/editor"
-import type { EditorView } from "@codemirror/view"
 import type { Engine } from "@rocky/engine"
 import {
   type Dispatch,
@@ -21,6 +20,7 @@ import {
 } from "./layout.ts"
 import { vaultPaths } from "./layout-persist.ts"
 import type { missedChanges } from "./missed-changes.ts"
+import type { OpenViews } from "./open-views.ts"
 import { isSpreadsheetPath, mapRenamedPath } from "./paths.ts"
 import type { KeptTab } from "./tab-problems.ts"
 import { messageOf } from "./tab-state.tsx"
@@ -74,8 +74,7 @@ export function useVaultMoves({
   moving: RefObject<VaultMove | undefined>
   openings: RefObject<Set<Opening>>
   openFrames: RefObject<Map<string, OpenFrame>>
-  /** The editors of the notes on screen, by path. */
-  views: RefObject<Map<string, EditorView>>
+  views: RefObject<OpenViews>
   writes: ReturnType<typeof vaultWrites>
   missed: ReturnType<typeof missedChanges>
   /** Whether the vault's server is there. */
@@ -312,7 +311,7 @@ export function useVaultMoves({
   async function renderAgain() {
     try {
       await engine?.invalidate(["/"])
-      for (const view of views.current.values())
+      for (const view of views.current.all())
         view.dispatch({ effects: recompileEffect.of(null) })
     } catch (cause) {
       console.warn(`The notes could not be rendered again: ${String(cause)}`)

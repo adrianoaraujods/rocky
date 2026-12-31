@@ -72,7 +72,11 @@ export interface NoteContent {
 }
 
 /** A file opened through a plugin's document-type contribution. */
-export type OpenedPluginFile = { path: string; name: string; outside?: boolean }
+export type OpenedPluginFile = {
+  path: string
+  name: string
+  outside?: boolean
+}
 
 /** A plugin-contributed document open in a tab. */
 export interface PluginFileContent {
@@ -208,6 +212,8 @@ export type LayoutAction =
   | {
       type: "openNote"
       note: OpenedNote
+      /** The open tab to show it in, when it has more than one. */
+      tabId?: string
       /** Open it in a tab that stays, replacing none (a Ctrl+click). */
       keep?: boolean
       /** Open it in a fresh panel, right of the focused one (`showBeside`). */
@@ -264,6 +270,17 @@ export type LayoutAction =
   | { type: "activateTab"; panelId: string; tabId: string }
   /** Moves an open tab to a fresh panel, right of the focused one. */
   | { type: "showBeside"; tabId: string }
+  /**
+   * Opens what a tab has once more, in a fresh panel on one side of the tab's:
+   * its file, the same page, a terminal in the same folder. The tab stays.
+   */
+  | {
+      type: "splitTab"
+      tabId: string
+      side: Side
+      /** The id of the new tab of a terminal, from `newTerminalTabId()`. */
+      terminalId?: string
+    }
   /** Shows an open tab at a place, for good. */
   | { type: "placeTab"; tabId: string; at: TabPlace }
   | { type: "focusPanel"; panelId: string }
@@ -370,12 +387,42 @@ export function selectedFileTabId(path: string): string {
 
 const SOURCE_TAB_PREFIX = "source:"
 
+/**
+ * What the id of a further tab of a file starts with, before the id that its
+ * first one has: `/2/Note.typ`. No path in a vault starts with a slash.
+ */
+const COPY_PREFIX = /^\/\d+\//
+
+/** The id of the first tab of the file that the tab `id` has. */
+export function firstTabId(id: string): string {
+  return id.replace(COPY_PREFIX, "")
+}
+
+/** The id for one more tab of the file in the tab `id`, given all that are `taken`. */
+export function freeCopyId(id: string, taken: ReadonlySet<string>): string {
+  const first = firstTabId(id)
+  let count = 2
+  while (taken.has(`/${count}/${first}`)) count++
+  return `/${count}/${first}`
+}
+
+/** The id that one more tab of the file in the tab `id` gets in `state`. */
+export function copyIdFor(state: LayoutState, id: string): string {
+  const taken = layoutPanels(state).flatMap(({ tabs }) =>
+    tabs.map((tab) => tab.id),
+  )
+  return freeCopyId(id, new Set(taken))
+}
+
 /** The id a tab has once `from` became `to`; its own when that is not its file. */
 export function renamedTabId(id: string, from: string, to: string): string {
-  const source = id.startsWith(SOURCE_TAB_PREFIX)
-  const path = source ? id.slice(SOURCE_TAB_PREFIX.length) : id
+  const first = firstTabId(id)
+  const source = first.startsWith(SOURCE_TAB_PREFIX)
+  const path = source ? first.slice(SOURCE_TAB_PREFIX.length) : first
   const renamed = mapRenamedPath(path, from, to)
-  return renamed ? pluginFileTabId(renamed.path, source) : id
+  if (!renamed) return id
+  const copy = id.slice(0, id.length - first.length)
+  return copy + pluginFileTabId(renamed.path, source)
 }
 
 /** The stable tab id of a built-in tool instance. */
@@ -579,6 +626,32 @@ function tabHolder(state: LayoutState, tabId: string) {
   return undefined
 }
 
+/**
+ * The tab to show for the file whose first tab has the id `id`. Of several, one
+ * in the focused panel comes first, and then one that shows. The id of a further
+ * tab gives that one.
+ */
+export function openTabOf(state: LayoutState, id: string): Tab | undefined {
+  const exact = id === firstTabId(id) ? undefined : tabHolder(state, id)?.tab
+  if (exact) return exact
+  const panels = layoutPanels(state)
+  const focused = panels.filter((panel) => panel.id === state.focusedPanelId)
+  const has = (tab: Tab | undefined) =>
+    tab !== undefined && firstTabId(tab.id) === firstTabId(id)
+  return (
+    focused.map(showingIn).find(has) ??
+    focused.flatMap(({ tabs }) => tabs).find(has) ??
+    panels.map(showingIn).find(has) ??
+    panels.flatMap(({ tabs }) => tabs).find(has)
+  )
+}
+
+/** Whether the zone with the tab `tabId` has room for one more panel. */
+export function hasRoomBeside(state: LayoutState, tabId: string): boolean {
+  const holder = tabHolder(state, tabId)
+  return !!holder && holder.zone.panels.length < MAX_PANELS
+}
+
 /** Every panel in the window, main zone first and then edge order. */
 export function layoutPanels(state: LayoutState): Panel[] {
   return zoneEntries(state).flatMap(([, zone]) => zone.panels)
@@ -731,7 +804,7 @@ function holdsPermanentTool(state: LayoutState, tabId: string): boolean {
   )
 }
 
-/** Changes the tab of the note at `path`, if it has one. */
+/** Changes the tabs of the note at `path`. */
 function mapNote(
   state: LayoutState,
   path: string,
@@ -740,7 +813,7 @@ function mapNote(
   return mapPanels(state, (panel) => ({
     ...panel,
     tabs: panel.tabs.map((tab) =>
-      tab.id === path && tab.content.type === "note"
+      tab.content.type === "note" && tab.content.note.path === path
         ? { ...tab, content: change(tab.content) }
         : tab,
     ),
@@ -898,7 +971,7 @@ function placeTab(
 }
 
 /**
- * Shows a tab in the main zone: the open one with its id, wherever that is, or
+ * Shows a tab in the main zone: the open one of its file, wherever that is, or
  * else `tab`, in the focused panel, where it can take the place of the tab that
  * shows (`givesWay`). `beside` puts it in a fresh panel, and `at` in any place.
  */
@@ -907,9 +980,11 @@ function openMainTab(
   tab: Tab,
   beside = false,
   at?: TabPlace,
+  openId = openTabOf(state, tab.id)?.id,
 ): LayoutState {
-  const holder = tabHolder(state, tab.id)
+  const holder = openId === undefined ? undefined : tabHolder(state, openId)
   if (holder) {
+    const { id } = holder.tab
     // An open editor takes the text only when it is not the one it has.
     const showing = (open: Tab): Tab => ({
       ...open,
@@ -925,14 +1000,14 @@ function openMainTab(
     })
     const shown = replacePanel(state, {
       ...holder.panel,
-      activeTabId: tab.id,
+      activeTabId: id,
       tabs: holder.panel.tabs.map((open) =>
-        open.id === tab.id ? showing(open) : open,
+        open.id === id ? showing(open) : open,
       ),
     })
-    if (at) return placeTab(shown, tab.id, at)
+    if (at) return placeTab(shown, id, at)
     return beside
-      ? showBeside(shown, tab.id)
+      ? showBeside(shown, id)
       : { ...shown, focusedPanelId: holder.panel.id }
   }
   tab = withOwnView(state, tab)
@@ -964,6 +1039,32 @@ function showBeside(state: LayoutState, tabId: string): LayoutState {
       : state,
     { type: "moveTab", tabId, toPanelId: target.id, beside: true },
   )
+}
+
+/** Another tab with what `tab` has, or undefined when there can only be one. */
+function secondOf(
+  state: LayoutState,
+  tab: Tab,
+  terminalId?: string,
+): Tab | undefined {
+  const { id, content } = tab
+  switch (content.type) {
+    case "note":
+    case "plugin-file":
+      return id === SAMPLE_TAB_ID
+        ? undefined
+        : withOwnView(state, { id: copyIdFor(state, id), content })
+    case "terminal":
+      return newTerminalTab(content.cwd, terminalId)
+    case "web-page":
+      return newWebPageTab(content.url)
+    case "new-tab":
+      return newNewTab()
+    case "tool":
+      return content.permanent
+        ? undefined
+        : newExtraToolTab(content.toolId, content)
+  }
 }
 
 /** Opens an extra tool in the focused panel, wherever that panel lives. */
@@ -1005,6 +1106,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         },
         action.beside,
         action.at,
+        action.tabId,
       )
     case "openPluginFile":
       return openMainTab(
@@ -1027,6 +1129,14 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       )
     case "showBeside":
       return showBeside(state, action.tabId)
+    case "splitTab": {
+      const holder = tabHolder(state, action.tabId)
+      if (!holder || !hasRoomBeside(state, action.tabId)) return state
+      const second = secondOf(state, holder.tab, action.terminalId)
+      if (!second) return state
+      const { panel } = holder
+      return splitPanel(state, panel.id, newPanelWith(second), action.side)
+    }
     case "placeTab":
       return placeTab(state, action.tabId, action.at)
     case "keepTab": {
@@ -1202,7 +1312,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
             if (!renamed) return tab
             return {
               ...tab,
-              id: pluginFileTabId(renamed.path, tab.content.source),
+              id: renamedTabId(tab.id, action.from, action.to),
               // A page made for one type of file cannot go on with another.
               view:
                 extensionOf(renamed.path) === extensionOf(tab.content.file.path)
@@ -1218,11 +1328,12 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
             }
           }
           if (tab.content.type !== "note") return tab
-          const renamed = mapRenamedPath(tab.id, action.from, action.to)
-          if (!renamed) return tab
+          const { note } = tab.content
+          const renamed = mapRenamedPath(note.path, action.from, action.to)
+          if (!renamed || tab.id === SAMPLE_TAB_ID) return tab
           return {
             ...tab,
-            id: renamed.path,
+            id: renamedTabId(tab.id, action.from, action.to),
             content: {
               ...tab.content,
               note: {

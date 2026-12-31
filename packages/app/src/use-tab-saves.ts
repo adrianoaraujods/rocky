@@ -7,6 +7,7 @@ import {
   layoutPanels,
   type LayoutState,
   noteNameOf,
+  openTabOf,
   type Tab,
   tabTitle,
 } from "./layout.ts"
@@ -405,17 +406,18 @@ export function useTabSaves({
           content.unsaved?.error !== undefined &&
           id !== panel.activeTabId
         )
-          covered.set(id, {
+          covered.set(content.note.path, {
             reason: notSaved(content.note.name, content.unsaved.error),
             next: never,
           })
     const editors = stuckEditors(shownTabs().keys())
-    for (const { tabId } of editors) covered.delete(tabId)
+    for (const { tabId } of editors)
+      covered.delete(shownTabs().get(tabId)?.editor?.path() ?? tabId)
     return [
       ...editors,
       ...frames,
-      ...[...covered].map(([tabId, problem]) => ({
-        tabId,
+      ...[...covered].map(([path, problem]) => ({
+        tabId: openTabOf(layoutRef.current, path)?.id ?? path,
         problem,
         covered: true,
       })),

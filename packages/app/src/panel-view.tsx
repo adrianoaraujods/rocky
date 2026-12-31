@@ -7,6 +7,7 @@ import {
   type PointerEvent,
   type ReactNode,
   type RefObject,
+  useCallback,
   useMemo,
 } from "react"
 
@@ -159,7 +160,12 @@ export type PanelViewProps = {
   /** What Rocky does to the files of the vault. */
   writes?: VaultWrites
   /** Reports the note's editor view and its path as it opens and closes. */
-  onView?: (view: EditorView | null, path: string, covered?: boolean) => void
+  onView?: (
+    panelId: string,
+    view: EditorView | null,
+    path: string,
+    covered?: boolean,
+  ) => void
   /** Called with the note's path and text after a save landed (issue #68). */
   onSaved?: (path: string, text: string) => void
   /** Called with what is still to be saved as a note leaves the screen. */
@@ -252,6 +258,11 @@ export function PanelView({
     () => ({ panelId, toggles: modeToggles }),
     [panelId, modeToggles],
   )
+  const reportView = useCallback(
+    (view: EditorView | null, path: string, covered?: boolean) =>
+      onView?.(panelId, view, path, covered),
+    [panelId, onView],
+  )
   const active = panel.tabs.find((tab) => tab.id === panel.activeTabId)
   const activeDetail =
     active &&
@@ -341,7 +352,7 @@ export function PanelView({
                       linkDropHost={linkDropHost}
                       doubleBracket={doubleBracket}
                       styleKey={styleKey}
-                      onView={onView}
+                      onView={reportView}
                     />
                   )
                 ) : engine && client ? (
@@ -362,7 +373,7 @@ export function PanelView({
                     linkDropHost={linkDropHost}
                     doubleBracket={doubleBracket}
                     styleKey={styleKey}
-                    onView={onView}
+                    onView={reportView}
                     onEdit={keep}
                     onSaved={onSaved}
                     onLeave={onLeave}
@@ -407,7 +418,7 @@ export function PanelView({
                     tables={tables}
                     onConvertDrawing={onConvertDrawing}
                     writes={writes}
-                    onView={onView}
+                    onView={reportView}
                     onEdit={keep}
                     onSaved={(path, text) => onFileSaved?.(path, text, false)}
                   />
