@@ -69,6 +69,12 @@ async_test! {
         assert_eq!(copied(&["2026.typ"], "2026.typ").await, "2026 1.typ");
     }
 
+    async fn a_year_at_the_end_of_a_name_is_part_of_it() {
+        assert_eq!(copied(&["Budget 2026.typ"], "Budget 2026.typ").await, "Budget 2026 1.typ");
+        assert_eq!(copied(&["Budget 2026 1.xlsx"], "Budget 2026 1.xlsx").await, "Budget 2026 2.xlsx");
+        assert_eq!(copied(&["a 999.png"], "a 999.png").await, "a 1.png");
+    }
+
     async fn a_file_without_an_extension_gets_the_number_at_its_end() {
         assert_eq!(copied(&["Makefile"], "Makefile").await, "Makefile 1");
         assert_eq!(copied(&[".gitignore"], ".gitignore").await, ".gitignore 1");

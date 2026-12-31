@@ -1195,12 +1195,13 @@ fn split_extension(name: &str) -> (&str, &str) {
     }
 }
 
-/// `name` without the number it ends in, after a space: `Ideas` for `Ideas 2`.
+/// `name` without the number it ends in, after a space: `Ideas` for `Ideas 2`. One
+/// of four digits or more, such as the year in `Budget 2026`, is part of the name.
 fn without_number(name: &str) -> &str {
     match name.rsplit_once(' ') {
         Some((base, number))
             if !base.trim().is_empty()
-                && !number.is_empty()
+                && (1..4).contains(&number.len())
                 && number.bytes().all(|byte| byte.is_ascii_digit()) =>
         {
             base
