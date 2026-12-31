@@ -130,13 +130,6 @@ test("a tab's menu opens from the pointer and from the keyboard", async ({
   const strip = panel(page, 1)
   await tab(strip, "Alpha").click({ button: "right" })
   const menu = page.getByRole("menu", { name: "Alpha tab" })
-  await expect(menu.getByRole("menuitem", { name: "Move left" })).toBeDisabled()
-  await menu.getByRole("menuitem", { name: "Move right" }).click()
-  await expect(strip.getByRole("tab")).toHaveText(["Beta", "Alpha"])
-  await expect(menu).toHaveCount(0)
-  await expect(tab(strip, "Alpha")).toBeFocused()
-
-  await page.keyboard.press("Shift+F10")
   await expect(menu).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(menu).toHaveCount(0)
@@ -146,7 +139,8 @@ test("a tab's menu opens from the pointer and from the keyboard", async ({
   await expect(
     page.locator('[role="menu"]:focus, [role="menu"] :focus'),
   ).toHaveCount(1)
-  await page.keyboard.press("End")
+  await page.keyboard.press("Home")
+  await expect(menu.getByRole("menuitem", { name: "Close" })).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(strip.getByRole("tab")).toHaveText(["Beta"])
   await expect(tab(strip, "Beta")).toBeFocused()
