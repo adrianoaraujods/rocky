@@ -9,6 +9,7 @@ import {
   createWebEngine,
   createWebPdfExporter,
 } from "@rocky/engine/web"
+import { createWebSpelling } from "@rocky/spelling/web"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 
@@ -40,6 +41,7 @@ const engineOptions: EngineOptions = {
 }
 const engine = createWebEngine(engineOptions)
 const makePdf = createWebPdfExporter(engineOptions)
+const spelling = createWebSpelling()
 
 // Served by a Rocky server (apps/server), the vault core runs natively there
 // and the app reaches it over HTTP after signing in. Otherwise rocky-core
@@ -50,11 +52,17 @@ const makePdf = createWebPdfExporter(engineOptions)
 createRoot(root).render(
   <StrictMode>
     {servedByServer() ? (
-      <ServerApp engine={engine} makePdf={makePdf} vaultFiles={vaultFiles} />
+      <ServerApp
+        engine={engine}
+        makePdf={makePdf}
+        spelling={spelling}
+        vaultFiles={vaultFiles}
+      />
     ) : (
       <App
         engine={engine}
         makePdf={makePdf}
+        spelling={spelling}
         client={createWebClient()}
         pickVault={webFolderPicker()}
         offerBrowserVault

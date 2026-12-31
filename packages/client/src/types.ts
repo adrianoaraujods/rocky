@@ -649,6 +649,8 @@ export type WorkspaceSettings = {
    * `Templates` by default, none when it is blank.
    */
   "templates.folder"?: string
+  /** The languages notes are checked in, as BCP 47 tags; none by default. */
+  "spelling.languages"?: string[]
   /**
    * The shortcuts the user chose, by command id and in plugin key syntax; null
    * for a command whose shortcut the user removed.

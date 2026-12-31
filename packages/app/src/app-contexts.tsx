@@ -5,6 +5,7 @@ import { FileMenuContext } from "./file-menu.tsx"
 import { NoteIconsProvider } from "./note-icons.tsx"
 import { type PdfPlaces, PdfPlacesContext } from "./pdf-places.ts"
 import { PropertyUsesProvider } from "./property-suggestions.tsx"
+import { SpellingContext } from "./spelling.tsx"
 import { NoteHistoryContext, ShowInTreeContext } from "./tab-toolbar.tsx"
 import { FrameShortcuts, Keybindings } from "./use-shortcuts.ts"
 
@@ -17,6 +18,7 @@ export function AppContexts({
   frameShortcuts,
   keybindings,
   pdfPlaces,
+  spelling,
   children,
   ...content
 }: {
@@ -27,6 +29,7 @@ export function AppContexts({
   frameShortcuts: readonly string[]
   keybindings: ComponentProps<typeof Keybindings>["value"]
   pdfPlaces: PdfPlaces
+  spelling: ComponentProps<typeof SpellingContext>["value"]
   children: ReactNode
 } & ComponentProps<typeof NoteIconsProvider>) {
   return (
@@ -39,7 +42,9 @@ export function AppContexts({
                 <NoteIconsProvider {...content}>
                   <PropertyUsesProvider {...content}>
                     <PdfPlacesContext value={pdfPlaces}>
-                      {children}
+                      <SpellingContext value={spelling}>
+                        {children}
+                      </SpellingContext>
                     </PdfPlacesContext>
                   </PropertyUsesProvider>
                 </NoteIconsProvider>

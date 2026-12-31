@@ -7,11 +7,12 @@ import type {
   Property,
   VaultDelta,
 } from "@rocky/client"
-import type { LinkPickerController } from "@rocky/editor"
+import { type LinkPickerController, spelling } from "@rocky/editor"
 import { obsidianMd, reparse } from "codemirror-obsidian-md/editor"
 import { FilePenIcon, TableIcon } from "lucide-react"
 import {
   type RefObject,
+  use,
   useCallback,
   useEffect,
   useMemo,
@@ -35,6 +36,7 @@ import {
   setFrontmatterInPanel,
 } from "./markdown-frontmatter.ts"
 import { parseMarkdownPreview } from "./markdown-parse.ts"
+import { markdownProse } from "./markdown-prose.ts"
 import {
   type MarkdownPreviewHost,
   markdownPreview,
@@ -59,6 +61,7 @@ import {
   usePropertyLinks,
 } from "./property-links.ts"
 import { holdScrollAnchor, readScrollAnchor } from "./scroll-anchor.ts"
+import { SpellingContext } from "./spelling.tsx"
 import { messageOf } from "./tab-state.tsx"
 import { ToolbarButton } from "./tab-toolbar.tsx"
 import { smallestChange } from "./text-change.ts"
@@ -213,6 +216,7 @@ export function MarkdownTab({
     }),
     [client, filesShown, found],
   )
+  const speller = use(SpellingContext)
   // What the note's text and the cells of its tables are written with.
   const writing = useCallback(
     () => [
@@ -222,8 +226,9 @@ export function MarkdownTab({
       EditorView.clipboardInputFilter.of(
         (text) => actions.current.pasted?.(text, file.path) ?? text,
       ),
+      speller ? spelling(speller, markdownProse) : [],
     ],
-    [client, file.path],
+    [client, file.path, speller],
   )
   // Shown while what the note shows is read again, so that it does not blink.
   const [lastDrawn] = useState(() => keptAnswers<FramePicture | ShownSheet>())

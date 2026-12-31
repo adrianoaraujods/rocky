@@ -24,6 +24,7 @@ import {
   toFileOffset,
 } from "@rocky/editor"
 import type { Engine, PdfExporter } from "@rocky/engine"
+import type { Spelling } from "@rocky/spelling"
 import { Button } from "@rocky/ui/components/button"
 import { SnippetStyles } from "@rocky/ui/components/snippet-styles"
 import { Toaster } from "@rocky/ui/components/sonner"
@@ -170,6 +171,7 @@ import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { useEmbedPlugins } from "./use-embed-plugins.ts"
 import { useSheetPlaces } from "./use-sheet-places.ts"
+import { SpellingNotice, useSpellingLanguages } from "./spelling.tsx"
 import { useExportPdf } from "./export-pdf.ts"
 import { fileMenuActions } from "./file-menu.tsx"
 import type { NewTab } from "./new-tab-click.ts"
@@ -200,6 +202,8 @@ export type AppProps = {
   engine?: Engine
   /** Makes a Typst note a PDF; without it none can be exported. */
   makePdf?: PdfExporter
+  /** Checks the spelling of notes; without it nothing is underlined. */
+  spelling?: Spelling
   /**
    * The vault core, behind the transport each shell picks (the web app's
    * runs in a Web Worker). Without one, only the sample note is shown.
@@ -283,6 +287,7 @@ export function App({
   initialTheme = systemTheme(),
   engine,
   makePdf,
+  spelling,
   client: vaultClient,
   pickVault,
   selectedFiles,
@@ -598,6 +603,7 @@ export function App({
   // The vault's third-party plugins are read when it allows them, and again
   // when it is opened (a switch toggled or a vault switched changes
   // `settings`). A plugin turned on already (a synced vault) gets its tools.
+  useSpellingLanguages(spelling, settings)
   // The workspace settings as they are now, for the stable link hosts.
   const settingsRef = useRef<WorkspaceSettings | undefined>(settings)
   useEffect(() => {
@@ -2406,6 +2412,7 @@ export function App({
       frameShortcuts={commands.frameShortcuts}
       keybindings={registry.keybindings}
       pdfPlaces={pdfPlaces}
+      spelling={spelling}
       client={client}
       vault={openVaultRef}
       revision={contentRevision}
@@ -2548,6 +2555,7 @@ export function App({
               >
                 {(panel, index) => renderPanel(panel, index)}
               </ZoneView>
+              <SpellingNotice />
               {(notice || lastVault.problem || keptShown.length > 0) && (
                 <output className="text-muted-foreground mx-auto max-w-3xl shrink-0 px-6 text-sm">
                   {notice && <p>{notice}</p>}

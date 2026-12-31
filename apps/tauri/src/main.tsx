@@ -16,6 +16,7 @@ import {
   createWebPdfExporter,
 } from "@rocky/engine/web"
 import { invoke } from "@tauri-apps/api/core"
+import { createWebSpelling } from "@rocky/spelling/web"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 
@@ -49,6 +50,7 @@ const engineOptions: EngineOptions = {
 }
 const webEngine = createWebEngine(engineOptions)
 const makePdf = createWebPdfExporter(engineOptions)
+const spelling = createWebSpelling()
 
 // Under a launch test, every compile the app asks for is timed.
 const launchTest = window.rockyLaunchTest
@@ -80,6 +82,7 @@ createRoot(root).render(
     <App
       engine={engine}
       makePdf={makePdf}
+      spelling={spelling}
       client={client}
       pickVault={pickFolderVault}
       selectedFiles={

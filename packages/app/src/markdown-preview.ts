@@ -609,6 +609,8 @@ function vaultLinks(
  * since a cell does not know its number.
  */
 const CELL_TYPES = new Set([
+  // Drawn by nothing; its spelling is checked.
+  "text",
   "strong",
   "emphasis",
   "inlineCode",

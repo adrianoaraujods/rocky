@@ -20,11 +20,13 @@ import {
   recompileEffect,
   rockyCompletions,
   rockyLinks,
+  spelling,
   TYPST_EDITOR_LINE_HEIGHT,
 } from "@rocky/editor"
 import { darkTheme, type Engine, lightTheme } from "@rocky/engine"
 import { cn } from "@rocky/ui/lib/utils"
 import {
+  use,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -45,6 +47,7 @@ import {
   readScrollAnchor,
   type ScrollAnchor,
 } from "./scroll-anchor.ts"
+import { SpellingContext } from "./spelling.tsx"
 import {
   messageOf,
   RefusedProperties,
@@ -296,6 +299,7 @@ export function NoteEditor({
     setMode(next)
   }
   const takeFocus = useModeToggle(mode, changeMode)
+  const speller = use(SpellingContext)
 
   // The editor owns the text once it opens; whoever has it take another does so
   // through its view. Its edits reach the side-by-side preview, and so does
@@ -324,6 +328,12 @@ export function NoteEditor({
         ...(linkPicker?.extensions ?? []),
         ...(linkDropHost ? [linkDrop(linkDropHost)] : []),
         pasteUrlLink(),
+        speller
+          ? spelling(speller, {
+              source: (state) => state.doc,
+              read: ({ doc }) => engine.prose({ path, text: doc.toString() }),
+            })
+          : [],
         EditorView.contentAttributes.of({ "aria-label": `${title} source` }),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return
@@ -362,6 +372,7 @@ export function NoteEditor({
     linkDropHost,
     showRenderError,
     takeFocus,
+    speller,
   ])
 
   useEffect(() => {

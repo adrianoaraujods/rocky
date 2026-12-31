@@ -23,6 +23,7 @@ import {
 import { buildRegistry, type RegisteredSetting } from "./registry.ts"
 import { Section } from "./settings-section.tsx"
 import { Shortcuts } from "./shortcut-settings.tsx"
+import { SpellingSetting } from "./spelling.tsx"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
 import type { AppWindow } from "./window-frame.tsx"
 
@@ -143,6 +144,7 @@ export function WorkspaceSettingsPanel({
                 />
               ),
             )}
+            <SpellingSetting settings={settings} onChange={change} />
             <SnippetToggles
               settings={settings}
               snippets={snippets}

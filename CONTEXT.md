@@ -212,6 +212,10 @@ _Avoid_: Profile, Typst template (a Typst file that notes import)
 A program next to a template, with its name, that works out values for it. It runs on the desktop only, once the user has approved it on that device ([ADR-0042](docs/adr/0042-template-scripts-are-programs-of-the-device.md)).
 _Avoid_: Macro, plugin
 
+**Spelling language**:
+A language the vault's notes are checked in, chosen in its workspace settings; none at first. A word is misspelled when no chosen language has it, in the prose of a note only. Each device downloads the language's dictionary once and keeps it in its own data, never in the vault ([ADR-0044](docs/adr/0044-spelling-with-hunspell-dictionaries-in-a-worker.md)).
+_Avoid_: Dictionary (the downloaded files, or the user's own words)
+
 **Property type**:
 What a property key holds in the whole vault: checkbox, date, date and time, list, number or text. It is worked out from the notes unless the user chose it, and it never changes what is in a note.
 _Avoid_: Kind, format
