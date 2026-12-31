@@ -117,9 +117,12 @@ export async function readBrowserVaultBytes(
       } catch (error) {
         // Rocky saved it since `getFile`, whose content is gone. The file is
         // there, with what was saved.
-        const { name: reason } = error as Error
-        const replaced =
-          reason === "NotFoundError" || reason === "NotReadableError"
+        const replaced = [
+          "NotFoundError",
+          "NotReadableError",
+          // In Firefox.
+          "AbortError",
+        ].includes((error as Error).name)
         if (!replaced || read === 20) throw error
       }
     }
