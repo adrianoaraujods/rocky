@@ -74,6 +74,9 @@ const CLICK_SLOP = 4
 /** How far from a link's text a press still counts. */
 const TEXT_SLOP = 3
 
+/** Where Ctrl is the system's in a text, and shortcuts are pressed with Cmd. */
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform)
+
 const OPEN = "rocky.command.open-cell-link"
 const EDIT = "rocky.command.edit-cell-link"
 const REMOVE = "rocky.command.remove-cell-link"
@@ -429,7 +432,9 @@ export function installCellLinks({
     "keydown",
     (event) => {
       const isShortcut =
-        (event.ctrlKey || event.metaKey) &&
+        (IS_MAC
+          ? event.metaKey && !event.ctrlKey
+          : event.ctrlKey || event.metaKey) &&
         !event.shiftKey &&
         !event.altKey &&
         event.key.toLowerCase() === "k"

@@ -115,13 +115,15 @@ const BRIDGE = `(() => {
   let shortcuts = []
   // The user's key for a link; the page itself listens to Ctrl+K, or Cmd+K.
   let link = "${PAGE_LINK_KEY}"
-  const isMac = /Mac/.test(navigator.platform)
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
   const codeOf = keyboard("code")
   const withShift = keyboard("shiftKey")
   const withAlt = keyboard("altKey")
   const keyName = ${keyName.toString()}
   addEventListener("keydown", (event) => {
     if (!event.isTrusted || composes(event)) return
+    // Ctrl is the system's on macOS, as in pressedShortcut.
+    if (isMac && withCtrl(event)) return
     const types = apply(getModifierState, event, ["AltGraph"]) && !isMac
     const name = keyName(keyOf(event), codeOf(event), types)
     const isPressed = (shortcut) => {

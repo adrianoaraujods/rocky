@@ -11,7 +11,6 @@ import {
 import type { RegisteredKeybinding } from "../registry.ts"
 import { embedText } from "../sheet-embeds.ts"
 import {
-  isMac,
   pressedShortcut,
   sameShortcut,
   shortcutLabel,
@@ -81,9 +80,7 @@ export function useWriting(host: {
     return {
       commandOf(event) {
         const pressed = pressedShortcut(event)
-        // On macOS, Ctrl with a letter edits text.
-        if (!pressed || (isMac() && event.ctrlKey && !event.metaKey))
-          return undefined
+        if (!pressed) return undefined
         const runs = keybindings.current.find(
           ({ scope, key }) => scope === "editor" && sameShortcut(key, pressed),
         )?.runs

@@ -78,7 +78,10 @@ export function keyName(key: string, code: string, types: boolean): string {
   return signs[code] || ""
 }
 
-/** The shortcut that `event` presses, in the syntax of a manifest, if any. */
+/**
+ * The shortcut that `event` presses, in the syntax of a manifest, if any. On
+ * macOS, Mod is Cmd alone: Ctrl with a letter edits text there, as Ctrl+K does.
+ */
 export function pressedShortcut(event: {
   key: string
   code: string
@@ -88,11 +91,13 @@ export function pressedShortcut(event: {
   altKey: boolean
   getModifierState(key: string): boolean
 }): string | undefined {
+  const mac = isMac()
+  if (mac && event.ctrlKey) return undefined
   const name = keyName(
     event.key,
     event.code,
     // Option is AltGraph to some browsers on macOS.
-    event.getModifierState("AltGraph") && !isMac(),
+    event.getModifierState("AltGraph") && !mac,
   )
   const pressed = [
     ...(event.ctrlKey || event.metaKey ? ["Mod"] : []),
@@ -103,12 +108,18 @@ export function pressedShortcut(event: {
   return isShortcut(pressed, "tree") ? pressed : undefined
 }
 
-/** `Mod+Shift+g` as shown to the user: `Ctrl+Shift+G`. */
+/** The key that `Mod` is, as shown to the user. */
+export function modName(): string {
+  return isMac() ? "Cmd" : "Ctrl"
+}
+
+/** `Mod+Shift+g` as shown to the user: `Ctrl+Shift+G`, or `Cmd+Shift+G`. */
 export function shortcutLabel(key: string): string {
+  const mod = modName()
   return key
     .split("+")
     .map((part) =>
-      part === "Mod" ? "Ctrl" : part.length === 1 ? part.toUpperCase() : part,
+      part === "Mod" ? mod : part.length === 1 ? part.toUpperCase() : part,
     )
     .join("+")
 }

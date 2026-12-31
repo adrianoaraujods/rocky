@@ -96,7 +96,7 @@ export type PluginCommand = {
 
 /**
  * A key combination for a command, written `Mod+Shift+Alt+key`, where `Mod`
- * is Ctrl (Cmd on macOS). Alt alone is enough, and a function key needs
+ * is Ctrl (only Cmd on macOS). Alt alone is enough, and a function key needs
  * neither. `editor` and `tree` keys are heard by the note editor and the file
  * tree, not by the app-wide listener; only the tree's can be Delete.
  */

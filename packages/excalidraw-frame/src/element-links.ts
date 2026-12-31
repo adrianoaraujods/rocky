@@ -10,6 +10,9 @@ import type {
 import { focusDrawing } from "./focus.ts"
 import { linkTo, nameOf, typedBrackets } from "./links.ts"
 
+/** Where Ctrl is the system's in a text, and shortcuts are pressed with Cmd. */
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform)
+
 // Links of elements in the drawing that is open: made, changed and removed with
 // the app's link picker. Excalidraw keeps them, draws their icon and has the box
 // that shows one; it asks the page to follow them (`main.tsx`).
@@ -208,7 +211,8 @@ export function serveLinks(api: ExcalidrawImperativeAPI): () => void {
   // In a text, Ctrl+K is not Excalidraw's.
   const onKeyDown = (event: KeyboardEvent) => {
     const { key, ctrlKey, metaKey, altKey, shiftKey } = event
-    if (!(ctrlKey || metaKey) || altKey || shiftKey) return
+    if (!(IS_MAC ? metaKey && !ctrlKey : ctrlKey || metaKey)) return
+    if (altKey || shiftKey) return
     if (key.toLowerCase() !== "k") return
     const editor = editorIn(event.target)
     if (!editor) return

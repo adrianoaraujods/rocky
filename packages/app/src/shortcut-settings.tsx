@@ -13,6 +13,7 @@ import {
 import { Section } from "./settings-section.tsx"
 import {
   isShortcut,
+  modName,
   ownShortcuts,
   pressedShortcut,
   sameShortcut,
@@ -107,7 +108,7 @@ export function Shortcuts({
     if (!key || !isShortcut(key, scopeOf(command, original))) {
       setError({
         command,
-        text: "Press Ctrl, Cmd or Alt with a letter, digit or sign, or a function key.",
+        text: `Press ${modName()} or Alt with a letter, digit or sign, or a function key.`,
       })
       return
     }
@@ -120,8 +121,8 @@ export function Shortcuts({
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-2">
         <p className="text-muted-foreground text-xs">
-          Focus a shortcut and press the new keys: Ctrl, Cmd or Alt with another
-          key, or a function key.
+          Focus a shortcut and press the new keys: {modName()} or Alt with
+          another key, or a function key.
         </p>
         <div className="flex items-center gap-2">
           <Input

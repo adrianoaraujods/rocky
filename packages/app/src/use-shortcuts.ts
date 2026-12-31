@@ -104,9 +104,7 @@ export function asksForLink(
 ): boolean {
   const key = linkKeyOf(keybindings)
   const pressed = pressedShortcut(event)
-  if (!key || !pressed || !sameShortcut(key, pressed)) return false
-  // On macOS, Ctrl with a letter edits text: Ctrl+K cuts the rest of a line.
-  return !(isMac() && event.ctrlKey && !event.metaKey)
+  return !!key && !!pressed && sameShortcut(key, pressed)
 }
 
 /**
@@ -138,10 +136,12 @@ export function pressShortcut(
   repeat: boolean,
 ) {
   const parts = shortcut.toLowerCase().split("+")
+  const mod = parts.includes("mod")
   target.dispatchEvent(
     new KeyboardEvent("keydown", {
       key: parts.at(-1),
-      ctrlKey: parts.includes("mod"),
+      ctrlKey: mod && !isMac(),
+      metaKey: mod && isMac(),
       shiftKey: parts.includes("shift"),
       altKey: parts.includes("alt"),
       repeat,

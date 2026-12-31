@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { isShortcut, pressedShortcut } from "./shortcut-keys.ts"
+import { isShortcut, pressedShortcut, shortcutLabel } from "./shortcut-keys.ts"
+import { pressShortcut } from "./use-shortcuts.ts"
 
 const press = (key: string, options: KeyboardEventInit = {}) =>
   pressedShortcut(new KeyboardEvent("keydown", { key, ...options }))
@@ -57,5 +58,29 @@ describe("the shortcut a key press is", () => {
     expect(isShortcut("Delete", "tree")).toBe(true)
     expect(isShortcut("Delete")).toBe(false)
     expect(isShortcut("Mod+Delete", "editor")).toBe(false)
+  })
+})
+
+describe("on macOS", () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it("a shortcut is pressed with Cmd, and Ctrl is left to the system", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel")
+    expect(press("h", { metaKey: true })).toBe("Mod+H")
+    expect(press("h", { ctrlKey: true })).toBeUndefined()
+    expect(press("f", { ctrlKey: true, metaKey: true })).toBeUndefined()
+    expect(press("j", { altKey: true })).toBe("Alt+J")
+    expect(shortcutLabel("Mod+Shift+g")).toBe("Cmd+Shift+G")
+  })
+
+  it("a key that a plugin's page hands over is heard as Cmd", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel")
+    const heard: (string | undefined)[] = []
+    const target = document.createElement("div")
+    target.addEventListener("keydown", (event) =>
+      heard.push(pressedShortcut(event)),
+    )
+    pressShortcut(target, "Mod+W", false)
+    expect(heard).toEqual(["Mod+W"])
   })
 })
