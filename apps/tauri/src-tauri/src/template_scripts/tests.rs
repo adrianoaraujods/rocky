@@ -284,7 +284,7 @@ fn a_cancelled_script_ends_with_what_it_started() {
     let script = bench.write("A.sh", SLOW);
     bench.approve(&script);
     let pid = bench.folder().join("pid");
-    let run = bench.scripts.begin("main", 1);
+    let run = bench.scripts.begin("main", 1).unwrap();
     std::thread::scope(|scope| {
         let outcome = scope.spawn(|| bench.scripts.run(&run, &script, &input(), LIMIT, &host()));
         wait_until(|| pid.exists());
@@ -300,6 +300,18 @@ fn a_cancelled_script_ends_with_what_it_started() {
     let outcome = bench.scripts.run(&run, &script, &input(), LIMIT, &host());
     assert_eq!(outcome, Ok(Outcome::Cancelled));
     assert!(!pid.exists(), "one cancelled before it started never does");
+}
+
+#[test]
+fn a_run_asked_for_twice_is_one() {
+    let bench = Bench::new();
+    let run = bench.scripts.begin("main", 1).unwrap();
+    assert!(bench.scripts.begin("main", 1).is_none());
+    assert!(bench.scripts.begin("window-1", 1).is_some());
+    bench.scripts.stop_of("main");
+    assert!(run.stopped());
+    bench.scripts.end("main", 1);
+    assert!(bench.scripts.begin("main", 1).is_none());
 }
 
 #[test]

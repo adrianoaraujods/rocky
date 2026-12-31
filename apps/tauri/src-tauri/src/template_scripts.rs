@@ -10,7 +10,7 @@
 
 mod api;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{Read, Write as _};
@@ -259,6 +259,8 @@ struct Inner {
     saved: Mutex<Saved>,
     /// By the window's label and its number for the run.
     running: Mutex<HashMap<(String, u64), Arc<Run>>>,
+    /// Every run there was.
+    begun: Mutex<HashSet<(String, u64)>>,
     /// Asks for the folders that programs are looked for in.
     ask_path: Box<dyn Fn() -> OsString + Send + Sync>,
     /// What it said last.
@@ -285,6 +287,7 @@ impl TemplateScripts {
             file,
             saved: Mutex::new(saved),
             running: Mutex::default(),
+            begun: Mutex::default(),
             ask_path: Box::new(ask_path),
             search_path: Mutex::default(),
         }))
@@ -484,11 +487,17 @@ impl TemplateScripts {
         })
     }
 
-    /// The run `id` of `window`, which [`stop`](Self::stop) can end.
-    fn begin(&self, window: &str, id: u64) -> Arc<Run> {
+    /// The run `id` of `window`, which [`stop`](Self::stop) can end; `None` when
+    /// there was one already. A page that goes away while it waits for a run has
+    /// Tauri send the call again, and that one would have no window.
+    fn begin(&self, window: &str, id: u64) -> Option<Arc<Run>> {
+        let key = (window.to_owned(), id);
+        if !lock(&self.0.begun).insert(key.clone()) {
+            return None;
+        }
         let run = Arc::new(Run::default());
-        lock(&self.0.running).insert((window.to_owned(), id), run.clone());
-        run
+        lock(&self.0.running).insert(key, run.clone());
+        Some(run)
     }
 
     fn end(&self, window: &str, id: u64) {
@@ -782,7 +791,9 @@ pub async fn run_template_script(
     let label = window.label().to_owned();
     let scripts = scripts.inner().clone();
     // From here on, so that it can be cancelled while it waits.
-    let running = scripts.begin(&label, run);
+    let Some(running) = scripts.begin(&label, run) else {
+        return Err("This run of the script was already asked for.".into());
+    };
     let result = async {
         let (full, root) = script_at(&open, &script).await?;
         let host = Arc::new(Host {

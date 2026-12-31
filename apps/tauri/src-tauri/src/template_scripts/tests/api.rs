@@ -190,7 +190,7 @@ fn run_with(name: &str, text: &str, limit: Duration, answers: &[&str]) -> Result
     bench.approve(&script);
     let opening = Opening::new();
     let (host, told) = opening.host();
-    let run = bench.scripts.begin("main", 1);
+    let run = bench.scripts.begin("main", 1).unwrap();
     std::thread::scope(|scope| {
         let outcome = scope.spawn(|| {
             bench
@@ -533,24 +533,25 @@ fn the_limit_does_not_count_while_a_question_is_open() {
     let bench = Bench::new();
     let opening = Opening::new();
     let limit = Duration::from_secs(1);
-    let run_it = |name: &str, after: &str| {
+    let run_it = |id: u64, name: &str, after: &str| {
         let script = bench.write(name, &asks_then_sleeps(after));
         bench.approve(&script);
         let (host, told) = opening.host();
-        let run = bench.scripts.begin("main", 1);
+        let run = bench.scripts.begin("main", id).unwrap();
         std::thread::scope(|scope| {
             let outcome = scope.spawn(|| bench.scripts.run(&run, &script, &input(), limit, &host));
-            let Ok(Told::Asked { id, .. }) = told.recv_timeout(Duration::from_secs(10)) else {
+            let Ok(Told::Asked { id: question, .. }) = told.recv_timeout(Duration::from_secs(10))
+            else {
                 panic!("no question");
             };
             std::thread::sleep(limit * 2);
-            bench.scripts.answer("main", 1, id, "Ana".into());
+            bench.scripts.answer("main", id, question, "Ana".into());
             outcome.join().unwrap()
         })
     };
-    assert_eq!(values(run_it("A.sh", "0"))["answer"], "Ana");
+    assert_eq!(values(run_it(1, "A.sh", "0"))["answer"], "Ana");
     // It does again after the answer.
-    let error = run_it("B.sh", "20").unwrap_err();
+    let error = run_it(2, "B.sh", "20").unwrap_err();
     assert!(error.contains("ran for more than 1 seconds"), "{error}");
 }
 
@@ -561,7 +562,7 @@ fn a_script_cancelled_at_a_question_is_stopped() {
     bench.approve(&script);
     let opening = Opening::new();
     let (host, told) = opening.host();
-    let run = bench.scripts.begin("main", 1);
+    let run = bench.scripts.begin("main", 1).unwrap();
     std::thread::scope(|scope| {
         let outcome = scope.spawn(|| bench.scripts.run(&run, &script, &input(), LIMIT, &host));
         told.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -579,7 +580,7 @@ fn an_answer_after_6_minutes_reaches_node() {
     bench.approve(&script);
     let opening = Opening::new();
     let (host, told) = opening.host();
-    let run = bench.scripts.begin("main", 1);
+    let run = bench.scripts.begin("main", 1).unwrap();
     std::thread::scope(|scope| {
         let outcome = scope.spawn(|| bench.scripts.run(&run, &script, &input(), LIMIT, &host));
         let Ok(Told::Asked { id, .. }) = told.recv_timeout(Duration::from_secs(10)) else {

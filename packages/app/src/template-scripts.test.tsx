@@ -169,8 +169,10 @@ const allow = async () => {
 /** A script that runs until `finish`. */
 async function running() {
   const made = setup()
-  const { promise, resolve: finish } = Promise.withResolvers<ScriptOutcome>()
-  made.given.until = promise
+  let finish!: (outcome: ScriptOutcome) => void
+  made.given.until = new Promise((resolve) => {
+    finish = resolve
+  })
   const { answer } = await made.ask()
   await made.user.click(await allow())
   await waitFor(() => expect(made.given.ask).toBeDefined())
