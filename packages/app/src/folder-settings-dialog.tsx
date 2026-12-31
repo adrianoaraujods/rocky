@@ -24,7 +24,12 @@ import {
   useState,
 } from "react"
 
-import { FolderItems, type FolderOrder, orderOf } from "./folder-items.tsx"
+import {
+  FolderItems,
+  type FolderOrder,
+  isClone,
+  orderOf,
+} from "./folder-items.tsx"
 import { IconDialog } from "./icon-dialog.tsx"
 import type { NewFileType } from "./new-files.ts"
 import { IconOf, useIconOf } from "./note-icons.tsx"
@@ -43,6 +48,8 @@ export type FolderSettingsDialogProps = {
   startsAt?: "settings" | "items"
   /** Whether the file tree shows a node. */
   visible?: (node: TreeNode) => boolean
+  /** Whether hidden files are offered to be shown in the folder too. */
+  showHidden?: boolean
   /** The types of note that new ones can have. */
   types: readonly NewFileType[]
   /** The folder the templates are in; undefined while templates are off. */
@@ -94,10 +101,12 @@ function changesOf(
     )
   const to = now.order.items.map(({ item }) => item)
   if (JSON.stringify(to) !== JSON.stringify(items))
-    // Sorting by name takes the settings of those that are not shown too.
-    changes.items = now.order.sorted
-      ? { from: [...all], to: null }
-      : { from: items, to }
+    // Sorting by name takes the settings of those that are not shown too, but
+    // for clones, which are nowhere else.
+    changes.items =
+      now.order.sorted && !all.some(isClone)
+        ? { from: [...all], to: null }
+        : { from: items, to }
   return Object.keys(changes).length > 0 ? changes : undefined
 }
 
@@ -109,6 +118,7 @@ export function FolderSettingsDialog({
   folder,
   startsAt = "settings",
   visible = () => true,
+  showHidden = false,
   types,
   templatesFolder,
   finalFocus,
@@ -128,7 +138,7 @@ export function FolderSettingsDialog({
   const listed = useEffectEvent((items: readonly FolderItem[]) => {
     const hidden = new Set(
       node?.children.flatMap((child) =>
-        child.clone || visible(child) ? [] : [child.name],
+        visible(child) ? [] : [child.clone ? `/${child.path}` : child.name],
       ),
     )
     return items.filter((item) => !("path" in item && hidden.has(item.path)))
@@ -256,7 +266,10 @@ export function FolderSettingsDialog({
               </TabsPanel>
               <TabsPanel value="items" className="pt-3">
                 <FolderItems
+                  tree={tree}
                   folder={node}
+                  visible={visible}
+                  showHidden={showHidden}
                   order={chosen.order}
                   disabled={locked}
                   notes={notes}

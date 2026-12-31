@@ -140,6 +140,7 @@ function fakeClient(
     createChildNote: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveParent: unused,
     linkTarget: unused,

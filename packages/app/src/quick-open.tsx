@@ -59,7 +59,7 @@ export async function loadQuickOpenNotes(
 function notesOf(tree: TreeNode): QuickOpenNote[] {
   const paths: string[] = []
   function walk(node: TreeNode): void {
-    if (node.folderNote) paths.push(node.folderNote)
+    if (node.folderNote && !node.clone) paths.push(node.folderNote)
     if (node.kind === "note" && !node.clone) paths.push(node.path)
     for (const child of node.children) walk(child)
   }

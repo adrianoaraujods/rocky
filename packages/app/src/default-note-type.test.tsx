@@ -123,6 +123,7 @@ function fakeClient(initial: WorkspaceSettings) {
     trash: unused,
     trashed: async () => ({ system: false, entries: [] }),
     restore: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
     resolveParent: unused,

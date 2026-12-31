@@ -117,6 +117,7 @@ function fakeClient(): {
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
     resolveParent: unused,

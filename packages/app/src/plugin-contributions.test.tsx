@@ -137,6 +137,7 @@ function fakeClient(options: { enabled?: string[]; layout?: string } = {}) {
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
     resolveParent: unused,

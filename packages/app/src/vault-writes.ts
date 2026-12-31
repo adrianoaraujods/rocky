@@ -1,5 +1,7 @@
 import type { Client, VaultDelta } from "@rocky/client"
 
+import { parentFolder } from "./tree-rows.ts"
+
 /**
  * What Rocky itself did to the vault's files. `watchVault` only reports what
  * other programs did, so what shows files listens to both. A folder in a delta
@@ -22,6 +24,10 @@ function folderNamedAs(path: string): string | undefined {
   const isNamedAs = name?.replace(/\.[^.]*$/, "") === folder
   return isNamedAs ? path.slice(0, path.lastIndexOf("/")) : undefined
 }
+
+/** The file with the settings of `folder`. */
+const settingsOf = (folder: string) =>
+  folder ? `${folder}/.rocky.json` : ".rocky.json"
 
 /** The write itself landed, whatever `listener` makes of it. */
 function notify(listener: (delta: VaultDelta) => void, delta: VaultDelta) {
@@ -123,8 +129,7 @@ export function vaultWrites(): VaultWrites {
         },
         async changeFolderSettings(folder, changes) {
           await client.changeFolderSettings(folder, changes)
-          const file = folder ? `${folder}/.rocky.json` : ".rocky.json"
-          tell({ changed: [file] })
+          tell({ changed: [settingsOf(folder)] })
         },
         async createChildNote(parent, ...args) {
           const child = await client.createChildNote(parent, ...args)
@@ -142,9 +147,17 @@ export function vaultWrites(): VaultWrites {
           moved(path, to)
           return to
         },
+        async addClone(path, place) {
+          const child = await client.addClone(path, place)
+          moved(place, child.parent)
+          // The place is a folder, or the folder note of one.
+          const folders = [child.parent, parentFolder(child.parent)]
+          tell({ changed: folders.map(settingsOf) })
+          return child
+        },
         async removeClone(path, parent) {
           await client.removeClone(path, parent)
-          tell({ changed: [path] })
+          tell({ changed: [path, settingsOf(parent)] })
         },
         async convertDrawing(path, hash, drawing) {
           try {

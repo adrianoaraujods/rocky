@@ -114,6 +114,7 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     moveTo: unused,
     createChildNote: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     trashed: unused,
     restore: unused,

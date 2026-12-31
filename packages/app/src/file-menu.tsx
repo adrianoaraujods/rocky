@@ -11,6 +11,7 @@ import {
   FolderInputIcon,
   FileDownIcon,
   FolderSearchIcon,
+  FolderSymlinkIcon,
   SmilePlusIcon,
   SquarePlusIcon,
 } from "lucide-react"
@@ -194,6 +195,15 @@ export function MoveToItem({
       onClick={onClick}
     >
       {folder ? "Move folder to…" : "Move file to…"}
+    </ContextMenuItem>
+  )
+}
+
+/** Shows a file or folder in another folder too, which the user picks. */
+export function ShowAlsoInItem({ onClick }: { onClick: () => void }) {
+  return (
+    <ContextMenuItem icon={<FolderSymlinkIcon aria-hidden />} onClick={onClick}>
+      Show also in…
     </ContextMenuItem>
   )
 }

@@ -50,6 +50,7 @@ import {
   CopyPathItem,
   MakeCopyItem,
   MoveToItem,
+  ShowAlsoInItem,
   useOpenItems,
   useSystemItems,
 } from "./file-menu.tsx"
@@ -66,6 +67,7 @@ import {
   dropFolder,
   type EntryRow,
   folderShowing,
+  isAtHome,
   isSeparator,
   type LinkRow,
   linkTitle,
@@ -134,6 +136,8 @@ export type TreeViewProps = {
   onMove: (path: string, folder: string) => void
   /** Asks for the folder to move `node` to; the focus then goes to `opener`. */
   onMoveTo: (node: TreeNode, opener?: HTMLElement) => void
+  /** The same for a folder or note to show it in too. */
+  onShowAlsoIn: (node: TreeNode, opener?: HTMLElement) => void
   /** Asks for a template to make a file from in `folder`; the focus then goes to
    * `opener`. Without it none are offered. */
   onTemplate?: (folder: string, opener?: HTMLElement) => void
@@ -311,6 +315,7 @@ export function TreeView(props: TreeViewProps) {
     menuReturn.current = undefined
     props.onDraft({
       ...next,
+      at: menuRow?.id,
       opener: menuRow ? byId.get(menuRow.id) : undefined,
     })
   }
@@ -413,12 +418,17 @@ export function TreeView(props: TreeViewProps) {
     draft && "folder" in draft
       ? folderShowing(rows, draft.folder, root)
       : undefined
-  const createsIn = (row: TreeRow) =>
+  // The row that was asked for the new file, when it is a clone of the folder or
+  // in one, or else the folder's own.
+  const draftRow =
     draft?.action === "child"
-      ? draft.row === row.id
-      : draftFolder !== undefined &&
-        row.node?.kind === "folder" &&
-        draftFolder === row.node.path
+      ? draft.row
+      : draft && "folder" in draft
+        ? (rows.find(
+            ({ id, node }) => id === draft.at && node?.path === draft.folder,
+          )?.id ?? draftFolder)
+        : undefined
+  const createsIn = (row: TreeRow) => draftRow === row.id
   const list = useRef<HTMLUListElement>(null)
   const drawn = useRowWindow(list, lines.length)
   // Rows that stay while they are scrolled away: the tab stop, a row with a
@@ -441,7 +451,7 @@ export function TreeView(props: TreeViewProps) {
     shown.push(line)
   })
   if (gap > 0) shown.push({ gap, before: "" })
-  const createsAtRoot = draftFolder === root
+  const createsAtRoot = draftRow === root
 
   return (
     // The rows carry the roles and the keyboard; this only gathers drags, so
@@ -571,6 +581,9 @@ export function TreeView(props: TreeViewProps) {
           onMoveTo={(node) =>
             askFromMenu((opener) => props.onMoveTo(node, opener))
           }
+          onShowAlsoIn={(node) =>
+            askFromMenu((opener) => props.onShowAlsoIn(node, opener))
+          }
           onTemplate={
             props.onTemplate &&
             ((folder) =>
@@ -605,6 +618,7 @@ function RowMenu({
   onDraft,
   onCopy,
   onMoveTo,
+  onShowAlsoIn,
   onTemplate,
   onFolderSettings,
   onReorder,
@@ -622,6 +636,7 @@ function RowMenu({
   onDraft: (draft: Draft) => void
   onCopy: (path: string) => void
   onMoveTo: (node: TreeNode) => void
+  onShowAlsoIn: (node: TreeNode) => void
   onTemplate?: (folder: string) => void
   onFolderSettings: (folder: string) => void
   onReorder: (folder: string) => void
@@ -713,6 +728,7 @@ function RowMenu({
               clone={node.clone}
               onClick={() => onMoveTo(node)}
             />,
+            <ShowAlsoInItem key="show" onClick={() => onShowAlsoIn(node)} />,
           ],
         [
           node &&
@@ -1120,8 +1136,8 @@ const Row = memo(
         aria-posinset={row.position}
         aria-setsize={row.siblings}
         aria-expanded={row.expandable ? row.expanded : undefined}
-        // A clone shows the same note: only its home is the selected item.
-        aria-selected={active && !node.clone}
+        // A clone shows the same file: only its home is the selected item.
+        aria-selected={active && isAtHome(row)}
         tabIndex={tabIndex}
         data-row={id}
         data-path={node.path}
@@ -1198,7 +1214,7 @@ const Row = memo(
         {node.clone && (
           <span
             className="border-border text-muted-foreground ml-1.5 shrink-0 rounded border px-1 text-xs font-normal"
-            title="Extra tree position from the note's parents property; the note still has one home file"
+            title={`Also shown here. Its home is ${node.path}`}
           >
             Clone
           </span>
@@ -1215,6 +1231,12 @@ const Row = memo(
           <RowWarning
             className="text-muted-foreground"
             label={`Other notes are also named "${name}" (${node.sameName.join(", ")}), so links to "${name}" are ambiguous`}
+          />
+        )}
+        {row.cutShort && (
+          <RowWarning
+            className="text-muted-foreground"
+            label={`What is in "${name}" is not shown here, as there is too much in clones; it is shown at its home`}
           />
         )}
         {node.cutShort && (

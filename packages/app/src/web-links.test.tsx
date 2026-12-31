@@ -124,6 +124,7 @@ function fakeClient(enabled: string[]): Client {
     createChildNote: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveParent: unused,
     linkTarget: unused,

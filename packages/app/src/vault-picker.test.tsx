@@ -98,6 +98,7 @@ function fakeClient(
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     trashed: unused,
     restore: unused,

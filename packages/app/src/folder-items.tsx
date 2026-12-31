@@ -24,6 +24,7 @@ import {
   CircleQuestionMarkIcon,
   EllipsisIcon,
   FileIcon,
+  FolderSymlinkIcon,
   GlobeIcon,
   GripVerticalIcon,
   LinkIcon,
@@ -31,6 +32,8 @@ import {
   PencilIcon,
   SeparatorHorizontalIcon,
   Trash2Icon,
+  TriangleAlertIcon,
+  UnlinkIcon,
 } from "lucide-react"
 import {
   type CSSProperties,
@@ -44,13 +47,15 @@ import {
   useState,
 } from "react"
 
+import { showing } from "./clones.ts"
+import { FolderDialog } from "./folder-dialog.tsx"
 import { IconDialog } from "./icon-dialog.tsx"
 import { IconOf } from "./note-icons.tsx"
-import { linkTitle } from "./tree-rows.ts"
+import { linkTitle, parentFolder } from "./tree-rows.ts"
 import { NodeIcon } from "./tree-view.tsx"
 import { useRowDrag } from "./use-row-drag.ts"
 import { useRowWindow } from "./use-row-window.ts"
-import { displayName } from "./use-vault-sidebar.ts"
+import { displayName, fileAt } from "./use-vault-sidebar.ts"
 import { webAddress } from "./web-address.ts"
 
 /** An item of the folder, with what tells it from the others while it is
@@ -63,6 +68,10 @@ export type FolderOrder = {
   /** They are sorted by name, so there is no order to keep. */
   sorted: boolean
 }
+
+/** Whether `item` lives elsewhere, and is shown in the folder too. */
+export const isClone = (item: FolderItem): boolean =>
+  "path" in item && item.path.startsWith("/")
 
 let made = 0
 const withId = (item: FolderItem): OrderedItem => ({
@@ -79,7 +88,13 @@ export const orderOf = (items: readonly FolderItem[]): FolderOrder => ({
 const ITEM_REM = 2.25
 
 /** What an item is shown as. */
-type Shown = { name: string; detail?: string; icon: ReactNode }
+type Shown = {
+  name: string
+  detail?: string
+  icon: ReactNode
+  /** What it is a clone of is gone. */
+  isMissing?: boolean
+}
 
 const ICON = "text-muted-foreground size-4 shrink-0"
 
@@ -106,6 +121,19 @@ function shownOf(
       detail: "Not understood, and kept",
       icon: <CircleQuestionMarkIcon className={ICON} aria-hidden />,
     }
+  const home = isClone(item) ? item.path.slice(1) : undefined
+  if (home !== undefined && !node)
+    return {
+      name: home.slice(home.lastIndexOf("/") + 1),
+      detail: `Nothing is at ${home} any more`,
+      icon: (
+        <TriangleAlertIcon
+          className="text-destructive size-4 shrink-0"
+          aria-hidden
+        />
+      ),
+      isMissing: true,
+    }
   const own = node ? displayName(node) : item.path
   // Until the notes' names are known, the one chosen is taken to be there.
   const chosen =
@@ -114,7 +142,7 @@ function shownOf(
       : undefined
   const name = node?.title ?? chosen ?? own
   const details = [
-    name !== own && own,
+    home !== undefined ? `Clone of ${home}` : name !== own && own,
     item.inline && node?.kind === "folder" && "Shows its contents here",
   ].filter(Boolean)
   return {
@@ -147,12 +175,14 @@ function lostBySorting(items: readonly OrderedItem[]): string[] {
       "links",
     ),
     ...some(
-      count((item) => "path" in item && item.showAs !== undefined),
+      count(
+        (item) => "path" in item && !isClone(item) && item.showAs !== undefined,
+      ),
       "name chosen for a note",
       "names chosen for notes",
     ),
     ...some(
-      count((item) => "path" in item && item.inline === true),
+      count((item) => "path" in item && !isClone(item) && item.inline === true),
       "folder that shows its contents here",
       "folders that show their contents here",
     ),
@@ -169,6 +199,11 @@ function inAnyCase(a: string, b: string): number {
   return one < other ? -1 : one > other ? 1 : a < b ? -1 : 1
 }
 
+const lastOf = (path: string) => path.slice(path.lastIndexOf("/") + 1)
+
+const byName = (a: { path: string }, b: { path: string }) =>
+  inAnyCase(lastOf(a.path), lastOf(b.path))
+
 /** The separator or link that a dialog asks about. */
 type Editing = {
   /** The one there is; a new one goes after the current row. */
@@ -176,14 +211,22 @@ type Editing = {
   item: FolderSeparator | FolderLink
 }
 
-/** The items of a folder, to order and to add separators and links to. */
+/** The items of a folder, to order and to add separators, links and clones to. */
 export function FolderItems({
+  tree,
   folder,
+  visible,
+  showHidden,
   order,
   disabled,
   notes,
   onChange,
 }: {
+  /** The whole vault's tree. */
+  tree: TreeNode
+  /** Whether the file tree shows a node. */
+  visible: (node: TreeNode) => boolean
+  showHidden: boolean
   /** Undefined while the tree does not have it. */
   folder: TreeNode | undefined
   order: FolderOrder
@@ -203,6 +246,12 @@ export function FolderItems({
       ),
     [folder],
   )
+  const nodeOf = (item: FolderItem) =>
+    "path" in item
+      ? isClone(item)
+        ? fileAt(tree, item.path.slice(1))
+        : nodes.get(item.path)
+      : undefined
   const namesOf = useMemo(() => {
     const names = new Map(
       notes?.map(({ path, title, aliases }) => [
@@ -237,7 +286,7 @@ export function FolderItems({
   const set = (next: readonly OrderedItem[]) =>
     onChange({ items: next, sorted: false })
   const nameOf = ({ item }: OrderedItem) => {
-    const node = "path" in item ? nodes.get(item.path) : undefined
+    const node = nodeOf(item)
     return shownOf(item, node, namesOf(node)).name
   }
 
@@ -293,8 +342,6 @@ export function FolderItems({
     set(items.toSpliced(at, 1))
   }
 
-  const isFolder = (name: string) => nodes.get(name)?.kind === "folder"
-
   // The row that the dialog of a separator or link leaves the focus on, or else
   // it goes back to what opened that.
   const afterDialog = useRef<string>(undefined)
@@ -306,26 +353,50 @@ export function FolderItems({
   /** Keeps what the dialog of a separator or link says. */
   function edited(item: FolderSeparator | FolderLink) {
     if (editing?.id !== undefined) change(editing.id, item)
-    else {
-      const added = withId(item)
-      const at = items.findIndex((one) => one.id === currentId)
-      set(items.toSpliced(at < 0 ? items.length : at + 1, 0, added))
-      setCurrentId(added.id)
-      afterDialog.current = added.id
-      setTold(`${nameOf(added)} added`)
-    }
+    else insert(item)
   }
+
+  /** Puts a new item after the current row, which it then is. */
+  function insert(item: FolderItem) {
+    const added = withId(item)
+    const at = items.findIndex((one) => one.id === currentId)
+    set(items.toSpliced(at < 0 ? items.length : at + 1, 0, added))
+    setCurrentId(added.id)
+    afterDialog.current = added.id
+    setTold(`${nameOf(added)} added`)
+  }
+
+  const isFolder = (item: FolderItem) => nodeOf(item)?.kind === "folder"
+
+  const [adding, setAdding] = useState(false)
+  const isOffered = useMemo(() => {
+    if (!adding || !folder) return () => false
+    const around = showing(tree, folder.path)
+    const there = new Set(
+      items.flatMap(({ item }) => ("path" in item ? [item.path] : [])),
+    )
+    return (path: string, node: TreeNode) =>
+      path !== "" &&
+      visible(node) &&
+      parentFolder(path) !== folder.path &&
+      !around.has(path) &&
+      !there.has(`/${path}`)
+  }, [adding, tree, folder, items, visible])
 
   function sort() {
     // As the core does: folders first, then by name in any case.
-    const names = items.flatMap(({ item }) =>
-      "path" in item ? [item.path] : [],
+    const entries = items.flatMap(({ item }) =>
+      "path" in item ? [isClone(item) ? item : { path: item.path }] : [],
     )
-    const byName = [
-      ...names.filter(isFolder).toSorted(inAnyCase),
-      ...names.filter((name) => !isFolder(name)).toSorted(inAnyCase),
+    const sorted = [
+      ...entries.filter(isFolder).toSorted(byName),
+      ...entries.filter((item) => !isFolder(item)).toSorted(byName),
     ]
-    onChange({ items: byName.map((path) => withId({ path })), sorted: true })
+    onChange({
+      items: sorted.map(withId),
+      // Without an order there would be no clones.
+      sorted: !entries.some(isClone),
+    })
     setTold("Sorted by name")
   }
 
@@ -374,6 +445,18 @@ export function FolderItems({
         <Button
           variant="outline"
           size="sm"
+          disabled={!folder}
+          onClick={() => {
+            afterDialog.current = undefined
+            setAdding(true)
+          }}
+        >
+          <FolderSymlinkIcon aria-hidden />
+          Add existing file or folder…
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
           disabled={items.length === 0}
           onClick={() => {
             const lost = lostBySorting(items)
@@ -410,7 +493,7 @@ export function FolderItems({
               const row = items[at]
               if (!row) return null
               const { id, item } = row
-              const node = "path" in item ? nodes.get(item.path) : undefined
+              const node = nodeOf(item)
               const names = namesOf(node)
               return (
                 <ItemRow
@@ -434,6 +517,7 @@ export function FolderItems({
                     setCurrentId(id)
                     setMenuId(open ? id : undefined)
                   }}
+                  onRemove={() => remove(id)}
                   onPress={(event) => press(event, id)}
                   onKeyDown={(event) => onKeyDown(event, at)}
                   onFocus={() => setCurrentId(id)}
@@ -469,6 +553,28 @@ export function FolderItems({
           onDone={edited}
         />
       )}
+      {adding && (
+        <FolderDialog
+          asks="entry"
+          title="Add existing file or folder"
+          inputLabel="File or folder to show here too"
+          tree={tree}
+          vaultName=""
+          showHidden={showHidden}
+          offers={isOffered}
+          noneMessage="There is nothing else to show here"
+          finalFocus={() => afterDialog.current === undefined}
+          onClose={() => {
+            refocus.current = afterDialog.current
+            setAdding(false)
+          }}
+          onPick={(path) => {
+            insert({ path: `/${path}` })
+            refocus.current = afterDialog.current
+            setAdding(false)
+          }}
+        />
+      )}
       {sorting && (
         <AppDialog
           open
@@ -502,7 +608,7 @@ export function FolderItems({
 
 function ItemRow({
   id,
-  shown: { name, detail, icon },
+  shown: { name, detail, icon, isMissing },
   at,
   count,
   current,
@@ -511,6 +617,7 @@ function ItemRow({
   handles,
   menuOpen,
   onMenu,
+  onRemove,
   onPress,
   onKeyDown,
   onFocus,
@@ -527,6 +634,7 @@ function ItemRow({
   handles: Map<string, HTMLElement>
   menuOpen: boolean
   onMenu: (open: boolean) => void
+  onRemove: () => void
   onPress: (event: PointerEvent<HTMLElement>) => void
   onKeyDown: (event: KeyboardEvent) => void
   onFocus: () => void
@@ -582,6 +690,17 @@ function ItemRow({
       >
         {detail}
       </span>
+      {isMissing && (
+        <Button
+          variant="ghost"
+          size="sm"
+          tabIndex={current ? 0 : -1}
+          aria-label={`Remove ${name}`}
+          onClick={onRemove}
+        >
+          Remove
+        </Button>
+      )}
       <DropdownMenu
         open={menuOpen}
         onOpenChange={onMenu}
@@ -716,6 +835,11 @@ function ItemMenu({
             </ContextMenuItem>
           ),
         ],
+        entry && isClone(entry) && (
+          <ContextMenuItem icon={<UnlinkIcon aria-hidden />} onClick={onRemove}>
+            Remove clone
+          </ContextMenuItem>
+        ),
         !entry && [
           !("other" in item) && !("path" in item) && (
             <ContextMenuItem

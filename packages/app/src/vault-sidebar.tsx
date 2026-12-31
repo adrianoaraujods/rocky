@@ -16,8 +16,15 @@ import {
   FolderPlusIcon,
   TriangleAlertIcon,
 } from "lucide-react"
-import { type ReactNode, type RefObject, useCallback, useState } from "react"
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useMemo,
+  useState,
+} from "react"
 
+import { placesFor } from "./clones.ts"
 import { FolderDialog } from "./folder-dialog.tsx"
 import { FolderSettingsDialog } from "./folder-settings-dialog.tsx"
 import { isHidden } from "./hidden-files.ts"
@@ -92,6 +99,8 @@ export type SidebarActions = {
   /** Asks for the folder to move the file at `path` to; for a folder note with
    * its folder's name, its folder moves. */
   moveEntry: (path: string) => void
+  /** The same for a folder or note to show it in too. */
+  showAlsoIn: (path: string) => void
   /** Asks for the settings of the open file's folder. */
   showFolderSettings: () => void
   /** Asks for the order of what is in the open file's folder. */
@@ -291,6 +300,9 @@ export function VaultSidebar(props: VaultSidebarProps) {
     moveNode,
     moving,
     setMoving,
+    cloning,
+    setCloning,
+    showAlsoIn,
     folderAsked,
     setFolderAsked,
     changeFolder,
@@ -342,7 +354,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
   const rootFolder = vault ? folderAt(vault.tree, root) : undefined
   const top = rootFolder ?? NOTHING
   const treeNodes = top.children
-  const lines = treeLines(top, { root, opened, visible })
+  const home = (path: string) => vault && folderAt(vault.tree, path)
+  const lines = treeLines(top, { root, opened, visible, home })
   const rows = rowsOf(lines)
   const isListed = (path: string) => {
     const node = vault && entryAt(vault.tree, path)
@@ -363,10 +376,17 @@ export function VaultSidebar(props: VaultSidebarProps) {
     (folder: string) => dropVerdict(movingPath, folder) === "move",
     [movingPath],
   )
+  const shownPath = cloning?.node.path
+  const vaultTree = vault?.tree
+  const canShowIn = useMemo(
+    () => placesFor(vaultTree, shownPath),
+    [vaultTree, shownPath],
+  )
   const anyOpen = rows.some((row) => row.expanded)
 
   /** The tree's rows as they are with every one open. */
-  const allRows = () => rowsOf(treeLines(top, { root, opened: "all", visible }))
+  const allRows = () =>
+    rowsOf(treeLines(top, { root, opened: "all", visible, home }))
 
   /** Closes every row or, when none is open, opens every one. */
   function toggleAll() {
@@ -492,10 +512,31 @@ export function VaultSidebar(props: VaultSidebarProps) {
               }}
             />
           )}
+          {cloning && (
+            <FolderDialog
+              asks="place"
+              title={`Show ${displayName(cloning.node)} also in…`}
+              inputLabel={`Folder or note to show ${displayName(cloning.node)} in`}
+              tree={vault.tree}
+              vaultName={vaultName(vault.ref)}
+              showHidden={showHidden}
+              offers={canShowIn}
+              noneMessage="There is no other place to show it in"
+              finalFocus={() =>
+                cloning.opener?.isConnected ? cloning.opener : true
+              }
+              onClose={() => setCloning(undefined)}
+              onPick={(place) => {
+                setCloning(undefined)
+                void showAlsoIn(cloning.node, place)
+              }}
+            />
+          )}
           {folderAsked && folderAsked.what !== "icon" && (
             <FolderSettingsDialog
               startsAt={folderAsked.what}
               visible={visible}
+              showHidden={showHidden}
               client={client}
               tree={vault.tree}
               folder={folderAsked.folder}
@@ -615,6 +656,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
               onTrash={(node) => void trash(node)}
               onCopy={(path) => void makeCopy(path)}
               onMoveTo={(node, opener) => setMoving({ node, opener })}
+              onShowAlsoIn={(node, opener) => setCloning({ node, opener })}
               onTemplate={
                 hasTemplates
                   ? (folder, opener) => setTemplating({ folder, opener })

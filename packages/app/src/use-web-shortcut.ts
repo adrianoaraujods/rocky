@@ -31,7 +31,7 @@ export function useWebShortcut({
       (tree) => {
         const folders: CommandDialogEntry[] = []
         function addFolder(node: TreeNode) {
-          if (node.kind !== "folder") return
+          if (node.kind !== "folder" || node.clone) return
           folders.push({ id: node.path, label: node.path || "Vault root" })
           node.children.forEach(addFolder)
         }

@@ -312,6 +312,31 @@ describe("the items", () => {
     expect(changes).toEqual([{ items: { from: items, to: null } }])
   })
 
+  it("sort with the clones, which stay, as nothing else has them", async () => {
+    const items = [
+      { path: "Plan.typ" },
+      { separator: "S" },
+      { path: "/Far/Ideas too.typ", showAs: "Mine" },
+      { path: "Deep" },
+    ]
+    const { user, changes } = await showItems(items)
+    expect(names()).toEqual(["Plan", "S", "Ideas too.typ", "Deep"])
+    screen.getByText("Nothing is at Far/Ideas too.typ any more")
+    await user.click(screen.getByRole("button", { name: "Sort by name" }))
+    const asked = await screen.findByRole("dialog", { name: "Sort by name?" })
+    expect(asked.textContent).not.toContain("name chosen")
+    await user.click(
+      within(asked).getByRole("button", { name: "Sort by name" }),
+    )
+    await waitFor(() =>
+      expect(names()).toEqual(["Deep", "Ideas too.typ", "Plan"]),
+    )
+    await user.click(confirm())
+    expect(changes).toEqual([
+      { items: { from: items, to: [items[3], items[2], items[0]] } },
+    ])
+  })
+
   it("are drawn only where they can be seen in a large folder", async () => {
     await showItems(
       Array.from({ length: 5000 }, (_, at) => ({ path: `Note ${at}.typ` })),

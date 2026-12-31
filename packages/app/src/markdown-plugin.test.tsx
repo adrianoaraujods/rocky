@@ -157,6 +157,7 @@ function fakeClient(current: WorkspaceSettings = settings) {
     moveTo: unused,
     createChildNote: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
     resolveParent: unused,

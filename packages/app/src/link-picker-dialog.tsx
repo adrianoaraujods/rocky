@@ -19,6 +19,7 @@ export type LinkFile = { path: string; name: string }
 export function flattenFiles(tree: TreeNode): LinkFile[] {
   const files: LinkFile[] = []
   function walk(node: TreeNode): void {
+    if (node.clone) return
     // A folder's folder note is a note like any other: listed, linkable.
     if (node.folderNote) {
       files.push({ path: node.folderNote, name: fileName(node.folderNote) })

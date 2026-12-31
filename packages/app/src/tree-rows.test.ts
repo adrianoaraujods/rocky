@@ -334,3 +334,120 @@ describe("carriedFiles", () => {
     expect(carriedFiles(work)).toEqual(["Work/Ideas.typ"])
   })
 })
+
+const plain = (path: string, children: TreeNode[], extra = {}): TreeNode => ({
+  ...note(path),
+  kind: "folder",
+  children,
+  ...extra,
+})
+const clone = (path: string, cloneParent: string, extra = {}): TreeNode =>
+  plain(path, [], { clone: true, cloneParent, ...extra })
+
+function linesOf(
+  top: TreeNode[],
+  opened: "all" | string[] = "all",
+  visible = (node: TreeNode) => node.path !== "",
+) {
+  const find = (among: TreeNode[], path: string): TreeNode | undefined => {
+    for (const node of among) {
+      if (node.clone) continue
+      const found = node.path === path ? node : find(node.children, path)
+      if (found) return found
+    }
+    return undefined
+  }
+  return rowsOf(
+    treeLines(
+      { children: top },
+      {
+        root: "",
+        opened:
+          opened === "all" ? opened : new Map(opened.map((id) => [id, true])),
+        visible,
+        home: (path) => find(top, path),
+      },
+    ),
+  )
+}
+
+const idsOf = (...args: Parameters<typeof linesOf>) =>
+  linesOf(...args).map(({ id }) => id)
+
+describe("a folder's clones", () => {
+  it("lists what its home has, each row apart from the one there", () => {
+    const top = [
+      plain("A", [plain("A/In", [note("A/In/x.typ")])]),
+      plain("P", [clone("A", "P")]),
+    ]
+    expect(idsOf(top)).toEqual([
+      "A",
+      "A/In",
+      "A/In/x.typ",
+      "P",
+      "P>A",
+      "P>A>A/In",
+      "P>A>A/In>A/In/x.typ",
+    ])
+    expect(idsOf(top, ["P", "P>A"])).toEqual(["A", "P", "P>A", "P>A>A/In"])
+    // A file dropped there goes to the real folder.
+    expect(linesOf(top).slice(-3).map(dropFolder)).toEqual([
+      "A",
+      "A/In",
+      "A/In",
+    ])
+    expect(rowShowing(linesOf(top), "A/In/x.typ")?.id).toBe("A/In/x.typ")
+  })
+
+  it("stops where folders made by hand show each other", () => {
+    const top = [
+      plain("A", [plain("A/In", [clone("B", "A/In")])]),
+      plain("B", [clone("A", "B")]),
+    ]
+    expect(idsOf(top)).toEqual(["A", "A/In", "A/In>B", "B", "B>A", "B>A>A/In"])
+    const inline = [
+      plain("A", [clone("B", "A", { inline: true }), note("A/a.typ")]),
+      plain("B", [clone("A", "B", { inline: true }), note("B/b.typ")]),
+    ]
+    expect(idsOf(inline)).toEqual([
+      "A",
+      "A>B>B/b.typ",
+      "A/a.typ",
+      "B",
+      "B>A>A/a.typ",
+      "B/b.typ",
+    ])
+  })
+
+  it("shows a bounded part of folders that all show the ones after them", () => {
+    const names = Array.from({ length: 40 }, (_, at) => `F${at}`)
+    const top = names.map((name, at) =>
+      plain(
+        name,
+        names.slice(at + 1).map((other) => clone(other, name)),
+      ),
+    )
+    const all = linesOf(top)
+    expect(all.length).toBeLessThan(25_000)
+    expect(all.some((row) => row.node && row.cutShort)).toBe(true)
+    const inline = names.map((name, at) =>
+      plain(
+        name,
+        names
+          .slice(at + 1)
+          .map((other) => clone(other, name, { inline: true })),
+      ),
+    )
+    expect(linesOf(inline).length).toBeLessThan(100_000)
+    // Nothing in them is shown, which is found out without going over all.
+    linesOf(inline, [], (node) => node.kind === "folder")
+  })
+
+  it("keeps rows open in a clone as its folder is renamed", () => {
+    const opened = new Map([
+      ["P>A", true],
+      ["P>A>A/In", true],
+    ])
+    expect([...movedIds(opened, "A", "B").keys()]).toEqual(["P>B", "P>B>B/In"])
+  })
+})

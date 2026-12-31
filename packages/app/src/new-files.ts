@@ -105,7 +105,11 @@ export function freeFileName(
   extension = "",
 ): string {
   return free(
-    new Set(folder?.children.map((node) => node.name.toLowerCase())),
+    new Set(
+      folder?.children.flatMap(({ name, clone }) =>
+        clone ? [] : [name.toLowerCase()],
+      ),
+    ),
     extension,
   )
 }

@@ -284,6 +284,7 @@ export function useCommands({
         return fileMenu.exportPdf && { disabled: !typstTab }
       case "copy-file":
       case "move-file":
+      case "show-also-in":
         return { disabled: !client || openFilePath === undefined }
       case "use-as-folder-note":
         return {
@@ -460,6 +461,12 @@ export function useCommands({
         if (openFilePath)
           showTool("files", () =>
             sidebarActions.current?.moveEntry(openFilePath),
+          )
+        break
+      case "show-also-in":
+        if (openFilePath)
+          showTool("files", () =>
+            sidebarActions.current?.showAlsoIn(openFilePath),
           )
         break
       case "use-as-folder-note":

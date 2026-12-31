@@ -338,6 +338,7 @@ function memoryVault(files: Record<string, string>) {
       for (const at of Object.keys(files))
         if (mapped(at, path, "") !== at) delete files[at]
     },
+    addClone: unused,
     async removeClone(path, parent) {
       await before.removeClone?.()
       const kept = parentsIn(files[path]).filter((one) => one !== parent)

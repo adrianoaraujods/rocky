@@ -60,6 +60,11 @@
         "keywords": ["folder"]
       },
       {
+        "id": "show-also-in",
+        "title": "Show the open file also in…",
+        "keywords": ["clone", "folder", "place"]
+      },
+      {
         "id": "change-icon",
         "title": "Change the open file's icon",
         "keywords": ["note", "picture"]

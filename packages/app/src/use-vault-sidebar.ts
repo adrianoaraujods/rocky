@@ -1,4 +1,5 @@
 import {
+  type ChildNote,
   ClientError,
   type FolderChanges,
   type LinkRewrite,
@@ -28,7 +29,7 @@ import {
   nextFreeName,
   textOf,
 } from "./new-files.ts"
-import { movedIds, type OpenedRows, parentFolder } from "./tree-rows.ts"
+import { movedIds, noteOf, type OpenedRows, parentFolder } from "./tree-rows.ts"
 import { noteName } from "./paths.ts"
 import { localTime, type Template, typeOfTemplate } from "./templates.ts"
 import { applyProfile, type Profile } from "./profiles.ts"
@@ -43,6 +44,8 @@ export type Draft = {
   suggested?: string
   /** What asked for it, focused again on Escape when it is not the focus. */
   opener?: HTMLElement | null
+  /** The tree row it was asked for from, as a folder can be in several. */
+  at?: string
   /** Tells its field from the one of an earlier draft of the same kind. */
   opening?: number
 } & (
@@ -70,6 +73,8 @@ export function folderAt(tree: TreeNode, path: string): TreeNode | undefined {
   if (!path) return tree
   if (tree.path === path && tree.kind === "folder") return tree
   for (const child of tree.children) {
+    // What is in a folder is at its home.
+    if (child.clone) continue
     if (path !== child.path && !path.startsWith(`${child.path}/`)) continue
     const found = folderAt(child, path)
     if (found) return found
@@ -82,7 +87,14 @@ export function entryAt(tree: TreeNode, path: string): TreeNode | undefined {
   if (!path) return tree
   const folder = folderAt(tree, parentFolder(path))
   if (folder?.folderNote === path) return folder
-  return folder?.children.find((node) => node.path === path)
+  return folder?.children.find((node) => node.path === path && !node.clone)
+}
+
+/** The file or folder at `path` in `tree`: for a folder note that, and not its
+ * folder. */
+export function fileAt(tree: TreeNode, path: string): TreeNode | undefined {
+  const entry = entryAt(tree, path)
+  return entry && entry.folderNote === path ? noteOf(entry) : entry
 }
 
 function suggestedName(tree: TreeNode, draft: Draft): string | undefined {
@@ -253,6 +265,9 @@ export function useVaultSidebar({
   // What the folder dialog is open for.
   const [moving, setMoving] = useState<Moving>()
 
+  // What the dialog for another place to show something in is open for.
+  const [cloning, setCloning] = useState<Moving>()
+
   // What a folder's dialog is open for.
   const [folderAsked, setFolderAsked] = useState<FolderAsked>()
 
@@ -289,6 +304,7 @@ export function useVaultSidebar({
           : undefined,
       )
       if (next?.action === "child") toggleRow(next.row, true)
+      else if (next?.at?.includes(">")) toggleRow(next.at, true)
       else if (next && next.action !== "rename") {
         for (let at = next.folder; at; at = parentFolder(at))
           toggleRow(at, true)
@@ -392,6 +408,7 @@ export function useVaultSidebar({
       setSelected(undefined)
       setTarget(undefined)
       setMoving(undefined)
+      setCloning(undefined)
       setFolderAsked(undefined)
       setTemplating(undefined)
       setShowTrash(false)
@@ -562,22 +579,83 @@ export function useVaultSidebar({
     (path: string) => void chooseFolderNote(path),
   )
 
-  /** Asks for the folder to move what has the row of `path` to. */
-  const moveEntry = useEffectEvent((path: string) => {
+  /** Has `ask` ask for a folder for what has the row of `path`. */
+  function askFor(path: string, ask: (asked: Moving) => void) {
     const entry = shownTree && entryAt(shownTree, path)
-    // A folder note that was chosen moves without its folder.
-    const node: TreeNode | undefined =
+    // A folder note that was chosen is apart from its folder.
+    const node =
       entry?.folderNoteChosen && entry.folderNote === path
-        ? {
-            name: path.slice(path.lastIndexOf("/") + 1),
-            path,
-            kind: "note",
-            children: [],
-          }
+        ? noteOf(entry)
         : entry
-    if (node) setMoving({ node })
+    if (node) ask({ node })
     else setError(`${path} is not in the file tree.`)
-  })
+  }
+  const moveEntry = useEffectEvent((path: string) => askFor(path, setMoving))
+  const showEntryAlsoIn = useEffectEvent((path: string) =>
+    askFor(path, setCloning),
+  )
+
+  /**
+   * Puts something inside the note or folder at `parent` with `put`. A plain
+   * note may move for it (`X.typ` to `X/X.typ`): its tabs and the links to it
+   * follow. Its edits are saved first (`onBeforeRename`, `onBeforeRewrite`).
+   */
+  async function putInside(parent: string, put: () => Promise<ChildNote>) {
+    let failure: string | undefined
+    let parentMoved = false
+    const child = await whileMoving(parent, async () => {
+      const made = await put()
+      const { parent: now, rewrites } = made
+      if (now === parent) return made
+      parentMoved = true
+      moved(parent, now)
+      // Its own `parents` may be written anew for its new place.
+      onRewritten?.([now, ...rewrites.map(({ note }) => note)])
+      try {
+        if (rewrites.length > 0) await client.applyLinkRewrites(rewrites)
+      } catch (cause) {
+        // It is there all the same.
+        failure = linksNotUpdated(parent, cause)
+      }
+      return made
+    })
+    if (failure !== undefined) setError(failure)
+    else if (parentMoved) await tellUnread()
+    return child
+  }
+
+  /** Shows `node` in the folder or note at `place` too ("" for the vault root). */
+  async function showAlsoIn(node: TreeNode, place: string) {
+    const count = vaults.current
+    const isNote = shownTree && entryAt(shownTree, place)?.kind === "note"
+    let shownIn: string
+    try {
+      if (isNote) {
+        await onBeforeRename?.(place)
+        await onBeforeRewrite?.()
+      }
+      // It was in the vault that was open then.
+      if (vaults.current !== count) return
+      setError(undefined)
+      const put = () => client.addClone(node.path, place)
+      const { parent } = await (isNote ? putInside(place, put) : put())
+      if (vaults.current !== count) return
+      shownIn = isNote ? parentFolder(parent) : parent
+    } catch (cause) {
+      if (vaults.current === count)
+        setError(
+          `${displayName(node)} could not be shown in ${place ? displayNameOf(place) : "the top level"}: ${messageOf(cause)}`,
+        )
+      return
+    }
+    try {
+      await refreshTree()
+    } catch (cause) {
+      setError(`The file tree could not be read again: ${messageOf(cause)}`)
+      return
+    }
+    for (let at = shownIn; at; at = parentFolder(at)) toggleRow(at, true)
+  }
 
   // Hands the actions to whoever asked for them while a vault is open.
   useEffect(() => {
@@ -597,6 +675,7 @@ export function useVaultSidebar({
           showEntry: (path) => showEntry(path),
           makeCopy: (path) => copyEntry(path),
           moveEntry: (path) => moveEntry(path),
+          showAlsoIn: (path) => showEntryAlsoIn(path),
           showFolderSettings: () =>
             setFolderAsked({ folder: openIn, what: "settings" }),
           reorderItems: () => setFolderAsked({ folder: openIn, what: "items" }),
@@ -718,7 +797,7 @@ export function useVaultSidebar({
         if (!cloneParent) throw new Error("the clone's parent is unknown")
         await whileMoving(path, async () => {
           await client.removeClone(path, cloneParent)
-          onRewritten?.([path], "edits")
+          if (node.kind === "note") onRewritten?.([path], "edits")
         })
         setError(undefined)
       } catch (cause) {
@@ -1071,33 +1150,16 @@ export function useVaultSidebar({
         const template = await templateFor(asked.parent)
         // It was in the vault that was open then.
         if (vaults.current !== count) return
-        let failure: string | undefined
-        let parentMoved = false
-        const path = await whileMoving(asked.parent, async () => {
-          const child = await (template === null
+        const { path } = await putInside(asked.parent, () =>
+          template === null
             ? client.createChildNote(asked.parent, name)
             : client.createChildNote(
                 asked.parent,
                 name,
                 template,
                 localTime(new Date()),
-              ))
-          const { parent, rewrites } = child
-          if (parent === asked.parent) return child.path
-          parentMoved = true
-          moved(asked.parent, parent)
-          // Its own `parents` may be written anew for its new place.
-          onRewritten?.([parent, ...rewrites.map(({ note }) => note)])
-          try {
-            if (rewrites.length > 0) await client.applyLinkRewrites(rewrites)
-          } catch (cause) {
-            // The child is made all the same.
-            failure = linksNotUpdated(asked.parent, cause)
-          }
-          return child.path
-        })
-        if (failure !== undefined) setError(failure)
-        else if (parentMoved) await tellUnread()
+              ),
+        )
         // The parent's row may now be its folder's, which starts closed.
         toggleRow(parentFolder(path), true)
         onNoteCreated?.(path)
@@ -1188,6 +1250,9 @@ export function useVaultSidebar({
     moveNode,
     moving,
     setMoving,
+    cloning,
+    setCloning,
+    showAlsoIn,
     folderAsked,
     setFolderAsked,
     changeFolder,
