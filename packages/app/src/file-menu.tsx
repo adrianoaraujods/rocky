@@ -10,11 +10,15 @@ import {
   Columns2Icon,
   CopyPlusIcon,
   FolderInputIcon,
+  ListTreeIcon,
+  PencilIcon,
   FileDownIcon,
   FolderSearchIcon,
   FolderSymlinkIcon,
   SmilePlusIcon,
   SquarePlusIcon,
+  Trash2Icon,
+  UnlinkIcon,
 } from "lucide-react"
 import { createContext, type ReactNode, useContext } from "react"
 
@@ -187,6 +191,58 @@ export function MakeCopyItem({ onClick }: { onClick: () => void }) {
   return (
     <ContextMenuItem icon={<CopyPlusIcon aria-hidden />} onClick={onClick}>
       Make a copy
+    </ContextMenuItem>
+  )
+}
+
+/** Gives a file or folder another name, which the user types. */
+export function RenameItem({
+  shortcut,
+  onClick,
+}: {
+  shortcut?: string
+  onClick: () => void
+}) {
+  return (
+    <ContextMenuItem
+      icon={<PencilIcon aria-hidden />}
+      shortcut={shortcut}
+      onClick={onClick}
+    >
+      Rename…
+    </ContextMenuItem>
+  )
+}
+
+/** Sends a file or folder to the trash, or takes a clone away. */
+export function DeleteItem({
+  what,
+  shortcut,
+  onClick,
+}: {
+  what: "file" | "folder" | "clone"
+  shortcut?: string
+  onClick: () => void
+}) {
+  const clone = what === "clone"
+  return (
+    <ContextMenuItem
+      icon={clone ? <UnlinkIcon aria-hidden /> : <Trash2Icon aria-hidden />}
+      shortcut={shortcut}
+      // What a clone shows stays where it is.
+      destructive={!clone}
+      onClick={onClick}
+    >
+      {clone ? "Remove clone" : `Delete ${what}`}
+    </ContextMenuItem>
+  )
+}
+
+/** Goes to a file in the file tree, for menus that are elsewhere. */
+export function RevealItem({ onClick }: { onClick: () => void }) {
+  return (
+    <ContextMenuItem icon={<ListTreeIcon aria-hidden />} onClick={onClick}>
+      Reveal file in Files
     </ContextMenuItem>
   )
 }

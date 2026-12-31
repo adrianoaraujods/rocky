@@ -1265,7 +1265,7 @@ describe("A row's menu", () => {
     expect(await menuItems()).toEqual([
       "Typst note",
       "Folder",
-      "RenameF2",
+      "Rename…F2",
       "Move folder to…",
       "Show also in…",
       "Change icon",
@@ -1273,7 +1273,7 @@ describe("A row's menu", () => {
       "Reorder items…",
       "Collapse all",
       "Root file tree here",
-      "DeleteDelete",
+      "Delete folderDelete",
     ])
     await user.click(screen.getByRole("menuitem", { name: "Typst note" }))
     expect(focused()).toBe("Typst note name")

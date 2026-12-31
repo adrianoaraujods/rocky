@@ -351,6 +351,10 @@ export function TabStrip({
       menuTab && isClosable(menuTab, mainPanels)
         ? () => close(menuTab)
         : undefined,
+    takeFocus() {
+      menuFor.current = undefined
+      return (menuTab && buttonOf(menuTab.id)) ?? undefined
+    },
   })
 
   return (

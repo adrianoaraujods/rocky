@@ -162,6 +162,7 @@ import { type KeptTab, keptText } from "./tab-problems.ts"
 import { type Trail, withRename, withoutTrashed } from "./trail.ts"
 import { useLastVault } from "./use-last-vault.ts"
 import { useLeavingPage } from "./use-leaving-page.ts"
+import { PropertyAdds } from "./use-add-property.ts"
 import { ModeToggles } from "./use-mode-toggle.ts"
 import { placeIn, useOpening } from "./use-opening.ts"
 import { usePluginRegistry } from "./use-plugin-registry.ts"
@@ -191,6 +192,7 @@ import { useLinkPicker } from "./use-link-picker.ts"
 import { useOpenPath } from "./use-open-path.ts"
 import { usePhoneLayout } from "./use-phone-layout.ts"
 import { useTabDrag } from "./use-tab-drag.ts"
+import { useTabFiles } from "./use-tab-files.ts"
 import { useTabSplits } from "./use-tab-splits.ts"
 import { openDropped, useTreeDrop } from "./use-tree-drop.ts"
 import {
@@ -465,6 +467,7 @@ export function App({
   // The tab a drop has just moved, until the layout shows it in its place.
   const dropped = useRef<Tab | undefined>(undefined)
   const [modeToggles] = useState(() => new ModeToggles())
+  const [propertyAdds] = useState(() => new PropertyAdds())
   // Each panel's open text editor hands itself over through its own slot.
   const [saveSlots] = useState(
     () => new Map<string, { current: OpenEditor | undefined }>(),
@@ -1760,6 +1763,15 @@ export function App({
     }
   }
 
+  /** Whether the zone that has the tab can be seen. */
+  function zoneShows(tabId: string): boolean {
+    const edge = tabSidebarEdge(layoutRef.current, tabId)
+    if (!edge) return true
+    return narrow
+      ? phone.drawer === edge
+      : layoutRef.current.sidebars[edge]?.collapsed === false
+  }
+
   /**
    * Shows a sidebar tool, expanding the sidebar or drawer when necessary, and
    * then runs `then`: not when an edit that cannot be saved is in its place.
@@ -1867,6 +1879,13 @@ export function App({
     focusAfter,
     setNotice,
   })
+  const fileActions = useTabFiles({
+    layout: layoutState,
+    sidebarActions,
+    showTool,
+    activateTab,
+    adds: propertyAdds,
+  })
   const fileMenu = fileMenuActions({
     opensInTab: opensHere,
     openPath,
@@ -1914,6 +1933,8 @@ export function App({
     appZoom,
     fileMenu,
     tabMoves: tabMoves.moves,
+    tabSplits,
+    tabFiles: fileActions,
     hiddenFiles,
     modeToggles,
     sidebarActions,
@@ -2083,6 +2104,8 @@ export function App({
               dispatch({ type: "closePath", path })
               setContentRevision((revision) => revision + 1)
             }}
+            treeShown={() => active && zoneShows(tab.id)}
+            onProblem={setNotice}
             actionsRef={tab.content.permanent ? sidebarActions : undefined}
             onSettingsChanged={
               tab.content.permanent ? settingsChanged : undefined
@@ -2628,12 +2651,11 @@ export function App({
     <AppContexts
       zoom={appZoom}
       history={history}
-      showInTree={(path) =>
-        showTool("files", () => sidebarActions.current?.showEntry(path))
-      }
+      showInTree={fileActions.reveal}
       fileMenu={fileMenu}
       tabMoves={tabMoves.moves}
-      tabActions={{ splits: tabSplits }}
+      tabActions={{ splits: tabSplits, files: openVaultRef && fileActions }}
+      propertyAdds={propertyAdds}
       openTexts={openTexts}
       openPages={openPages}
       frameShortcuts={commands.frameShortcuts}

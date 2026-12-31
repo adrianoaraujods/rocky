@@ -33,7 +33,7 @@ type HiddenProperties = {
   revealed: boolean
   toggle: () => void
   /** Shows a property until it has been edited and left. */
-  hold: (key: string) => void
+  hold: (row: Row) => void
   /** Lets a property be hidden while the focus is still on it. */
   release: (key: string) => void
   /** Says that text is typed in a property's field and not entered yet. */

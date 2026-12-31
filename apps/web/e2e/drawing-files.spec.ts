@@ -531,7 +531,7 @@ test("renaming and moving the image keeps it connected, and it is a backlink", a
   await expect.poll(() => count(page)).toBe(1)
   const fileNow = async () => (await elements(page))[0]?.customData?.rocky?.file
 
-  await rowAction(page, "Rome.svg", "Rename")
+  await rowAction(page, "Rome.svg", "Rename…")
   await page.keyboard.press("ControlOrMeta+a")
   await page.keyboard.type("Roma")
   await page.keyboard.press("Enter")

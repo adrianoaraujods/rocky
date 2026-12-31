@@ -48,8 +48,10 @@ import { flushSync } from "react-dom"
 import {
   ChangeIconItem,
   CopyPathItem,
+  DeleteItem,
   MakeCopyItem,
   MoveToItem,
+  RenameItem,
   ShowAlsoInItem,
   useOpenItems,
   useSystemItems,
@@ -62,7 +64,6 @@ import {
 } from "./new-file-menu.tsx"
 import type { NewFileType } from "./new-files.ts"
 import { IconOf, NoteIcon, useIconOf } from "./note-icons.tsx"
-import { stemOf } from "./paths.ts"
 import {
   dropFolder,
   type EntryRow,
@@ -86,6 +87,7 @@ import {
   displayName,
   displayNameOf,
   type Draft,
+  nameToEdit,
   newDraft,
   titleOf,
 } from "./use-vault-sidebar.ts"
@@ -387,13 +389,7 @@ export function TreeView(props: TreeViewProps) {
     <NameField
       key={`${made.opening}:${made.action}:${"type" in made ? (made.type?.key ?? "") : ""}`}
       label={fieldLabel(made)}
-      initial={
-        made.action === "rename"
-          ? made.node.kind === "file"
-            ? stemOf(made.node.name)
-            : displayName(made.node)
-          : ""
-      }
+      initial={made.action === "rename" ? nameToEdit(made.node) : ""}
       level={level}
       icon={
         made.action === "rename" ? (
@@ -711,14 +707,11 @@ function RowMenu({
         ),
         row &&
           node && [
-            <ContextMenuItem
+            <RenameItem
               key="rename"
-              icon={<PencilIcon aria-hidden />}
               shortcut={renameLabel}
               onClick={() => onDraft({ action: "rename", node, row: row.id })}
-            >
-              Rename
-            </ContextMenuItem>,
+            />,
             node.kind !== "folder" && (
               <MakeCopyItem key="copy" onClick={() => onCopy(node.path)} />
             ),
@@ -793,19 +786,13 @@ function RowMenu({
           ),
         ],
         node && (
-          <ContextMenuItem
-            icon={
-              node.clone ? (
-                <UnlinkIcon aria-hidden />
-              ) : (
-                <Trash2Icon aria-hidden />
-              )
+          <DeleteItem
+            what={
+              node.clone ? "clone" : node.kind === "folder" ? "folder" : "file"
             }
             shortcut={deleteLabel}
             onClick={() => onTrash(node)}
-          >
-            {node.clone ? "Remove clone" : "Delete"}
-          </ContextMenuItem>
+          />
         ),
       ]}
     />

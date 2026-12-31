@@ -146,7 +146,7 @@ test("the tree has the order, separators and links of the dialog", async ({
   await name.fill("Aaa")
   await name.press("Enter")
   await expect(row(page, "Aaa")).toBeVisible()
-  await rowAction(page, "Alpha", "Rename")
+  await rowAction(page, "Alpha", "Rename…")
   const field = sidebar(page).getByRole("textbox", { name: /New name/ })
   await field.fill("Zeta")
   await field.press("Enter")

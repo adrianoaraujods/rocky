@@ -72,6 +72,10 @@ export const FIELD_COMMANDS = new Set([
   "copy-file",
   "insert-formula",
   "toggle-source",
+  "reveal-file",
+  "add-property",
+  "split-right",
+  "split-down",
   "new-tab",
 ])
 

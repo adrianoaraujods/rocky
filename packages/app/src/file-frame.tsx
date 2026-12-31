@@ -28,6 +28,7 @@ import {
   type PluginFrameProps,
 } from "./plugin-frame.tsx"
 import { messageOf } from "./tab-state.tsx"
+import { useAddProperty } from "./use-add-property.ts"
 import { useFileTurn } from "./use-file-turn.tsx"
 
 /** A plugin's page with a file open, as the app reaches it. */
@@ -165,6 +166,13 @@ export function FileFrame({
     return () => clearTimeout(timer)
   }, [going])
   const [showsProperties, setShowsProperties] = useState(false)
+  const [addsProperty, setAddsProperty] = useState(false)
+  useAddProperty(() => {
+    setShowsProperties(true)
+    setAddsProperty(true)
+    return true
+  })
+  const propertyAdded = useCallback(() => setAddsProperty(false), [])
   const {
     properties,
     flush: flushProperties,
@@ -296,6 +304,8 @@ export function FileFrame({
           properties={properties}
           revision={revision}
           links={{ client: NO_VAULT_LINKS, ...propertyLinks, path }}
+          adding={addsProperty}
+          onAdding={propertyAdded}
           onClose={closeProperties}
         />
       )}

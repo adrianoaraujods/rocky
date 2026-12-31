@@ -78,6 +78,8 @@ const ROW =
 export type PropertiesPanelHandle = {
   /** Makes the edits of what is typed in the fields and not entered yet. */
   enter: () => void
+  /** Goes to the empty property at the end, if properties can be added. */
+  add: () => void
 }
 
 export type PropertiesPanelProps = {
@@ -134,16 +136,8 @@ export function PropertiesPanel({
   const [added, setAdded] = useState<{ name: string; value: string }>()
   const enterField = useRef<() => void>(undefined)
   const enterNew = useRef<() => void>(undefined)
-  useImperativeHandle(
-    ref,
-    () => ({
-      enter() {
-        enterField.current?.()
-        enterNew.current?.()
-      },
-    }),
-    [],
-  )
+  // Goes up as the user is to be taken to the empty property.
+  const [asks, setAsks] = useState(0)
   // A header that could not be read in full is fixed in source view, so an
   // edit never overwrites what the panel could not show. Without that view, one
   // that was read, with a property of the wrong kind, is fixed here.
@@ -176,6 +170,16 @@ export function PropertiesPanel({
     menuKey: menuOpen ? menu?.property.key : undefined,
   })
   const { shown } = hidden
+  useImperativeHandle(ref, () => ({
+    enter() {
+      enterField.current?.()
+      enterNew.current?.()
+    },
+    add() {
+      hidden.hold(NEW)
+      setAsks((count) => count + 1)
+    },
+  }))
   const shownKeys = new Set(shown.map(({ key }) => key))
 
   const list = useRef<HTMLDListElement>(null)
@@ -388,6 +392,7 @@ export function PropertiesPanel({
         {!locked && (
           <NewProperty
             enterRef={enterNew}
+            asks={asks}
             out={hidden.newOut}
             focus={hidden.focusOf(NEW)}
             onTaken={hidden.hold}
@@ -906,6 +911,7 @@ function PropertyField({
 /** A name and a value for a new property. */
 function NewProperty({
   enterRef,
+  asks,
   out,
   focus,
   onTaken,
@@ -917,6 +923,8 @@ function NewProperty({
 }: {
   /** Receives what adds the property as it is typed, if it has a name. */
   enterRef: RefObject<(() => void) | undefined>
+  /** Goes up as its name field is to have the focus. */
+  asks: number
   /** Whether it is left out while nothing is typed in it. */
   out: boolean
   /** Takes the focus it gets and loses. */
@@ -936,6 +944,12 @@ function NewProperty({
   const errorId = useId()
   const nameField = useRef<HTMLInputElement>(null)
   const [name, setName] = useState("")
+  const answered = useRef(asks)
+  useEffect(() => {
+    if (answered.current === asks) return
+    answered.current = asks
+    focusQuietly(nameField.current)
+  }, [asks])
   const [value, setValue] = useState("")
   const [caret, setCaret] = useState(0)
   const valueField = useRef<HTMLInputElement>(null)

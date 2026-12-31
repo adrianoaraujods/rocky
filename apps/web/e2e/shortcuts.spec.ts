@@ -46,7 +46,7 @@ test("shortcuts are recorded, removed and shown where commands are", async ({
   const row = (name: string) =>
     sidebar(page).getByRole("treeitem", { name, exact: true })
   await row("Old").click({ button: "right" })
-  await expect(page.getByRole("menuitem", { name: "Rename" })).toContainText(
+  await expect(page.getByRole("menuitem", { name: "Rename…" })).toContainText(
     "F4",
   )
   await page.keyboard.press("Escape")

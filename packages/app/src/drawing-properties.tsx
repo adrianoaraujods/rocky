@@ -3,7 +3,10 @@ import { Button } from "@rocky/ui/components/button"
 import { XIcon } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
-import { PropertiesPanel } from "./properties-panel.tsx"
+import {
+  PropertiesPanel,
+  type PropertiesPanelHandle,
+} from "./properties-panel.tsx"
 import { type PropertyMove, withMoves } from "./property-moves.ts"
 import {
   type PropertyLinksOptions,
@@ -39,6 +42,8 @@ export function DrawingPropertiesPanel({
   properties: { read, change, move, typed, unsaved, leave },
   revision,
   links: linksOptions,
+  adding,
+  onAdding,
   onClose,
 }: {
   properties: DrawingProperties
@@ -46,6 +51,9 @@ export function DrawingPropertiesPanel({
   revision: number
   /** The drawing, and what follows and makes the links in its properties. */
   links: PropertyLinksOptions
+  /** The user is to be taken to the empty property, and then `onAdding`. */
+  adding: boolean
+  onAdding: () => void
   onClose: () => void
 }) {
   const panel = useRef<HTMLDialogElement>(null)
@@ -78,6 +86,12 @@ export function DrawingPropertiesPanel({
   }, [leave, onClose])
 
   useEffect(() => panel.current?.focus(), [])
+  const list = useRef<PropertiesPanelHandle>(null)
+  useEffect(() => {
+    if (!adding || !shown) return
+    list.current?.add()
+    onAdding()
+  }, [adding, shown, onAdding])
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       // A field with something to undo has taken it.
@@ -146,6 +160,7 @@ export function DrawingPropertiesPanel({
           )}
           {shown && (
             <PropertiesPanel
+              ref={list}
               read={shown}
               readOnly={false}
               source={false}

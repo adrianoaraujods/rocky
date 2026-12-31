@@ -101,7 +101,7 @@ test("a clone is added at a place, keeps it, and opens the one file", async ({
     ["Ideas", "Thoughts"],
     ["Work", "Job"],
   ]) {
-    await rowAction(page, name, "Rename")
+    await rowAction(page, name, "Rename…")
     const field = sidebar(page).getByRole("textbox", { name: /New name/ })
     await field.fill(now)
     await field.press("Enter")
@@ -116,7 +116,7 @@ test("a clone is added at a place, keeps it, and opens the one file", async ({
   expect(await readBrowserVault(page, "Job/Thoughts.typ")).not.toBeNull()
   await showAlsoIn(page, "Thoughts", "Place")
   await expect(row(page, "Thoughts, clone")).toBeVisible()
-  await rowAction(page, "Thoughts", "Delete")
+  await rowAction(page, "Thoughts", "Delete file")
   await expect(row(page, "Thoughts, clone")).toBeHidden()
   expect(await readBrowserVault(page, PLACE)).not.toContain("Thoughts")
 })

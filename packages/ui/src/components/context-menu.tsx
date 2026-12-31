@@ -183,6 +183,7 @@ export function ContextMenuItem({
   checked,
   toggles,
   unavailable,
+  destructive,
   disabled,
   children,
   ...props
@@ -199,6 +200,8 @@ export function ContextMenuItem({
    * pointer and with the keyboard on it.
    */
   unavailable?: string
+  /** It takes something away, which its colour says. */
+  destructive?: boolean
 }) {
   const item = (
     <MenuPrimitive.Item
@@ -209,7 +212,12 @@ export function ContextMenuItem({
         role: toggles ? "menuitemcheckbox" : "menuitemradio",
         "aria-checked": checked,
       })}
-      className={cn(ITEM, className)}
+      className={cn(
+        ITEM,
+        destructive &&
+          "text-destructive data-highlighted:text-destructive data-highlighted:bg-destructive/10 dark:data-highlighted:bg-destructive/20 [&>svg]:text-destructive",
+        className,
+      )}
       {...props}
     >
       {icon}

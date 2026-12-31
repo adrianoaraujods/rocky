@@ -219,7 +219,7 @@ test("a file made, trashed, restored and renamed in Rocky redraws the note that 
   await expect(errors(home)).toHaveCount(0)
 
   // The folder it is in goes to the trash, and comes back.
-  await rowAction(page, "Parts", "Delete")
+  await rowAction(page, "Parts", "Delete folder")
   await expect(errors(home)).not.toHaveCount(0)
   await page.getByRole("button", { name: "Trash", exact: true }).click()
   await page.getByRole("button", { name: "Restore Parts", exact: true }).click()
@@ -227,9 +227,9 @@ test("a file made, trashed, restored and renamed in Rocky redraws the note that 
   await expect(errors(home)).toHaveCount(0)
 
   // Another file takes its name.
-  await rowAction(page, "Part", "Delete")
+  await rowAction(page, "Part", "Delete file")
   await expect(errors(home)).not.toHaveCount(0)
-  await rowAction(page, "Keep", "Rename")
+  await rowAction(page, "Keep", "Rename…")
   const rename = sidebar(page).getByRole("textbox")
   await rename.fill("Part")
   await rename.press("Enter")

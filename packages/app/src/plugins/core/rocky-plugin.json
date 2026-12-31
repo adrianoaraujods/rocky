@@ -220,6 +220,16 @@
         "keywords": ["folder"]
       },
       {
+        "id": "reveal-file",
+        "title": "Reveal the open file in Files",
+        "keywords": ["show", "tree", "find"]
+      },
+      {
+        "id": "add-property",
+        "title": "Add a property to the open file",
+        "keywords": ["metadata", "header", "frontmatter"]
+      },
+      {
         "id": "show-also-in",
         "title": "Show the open file also in…",
         "keywords": ["clone", "folder", "place"]
@@ -298,6 +308,16 @@
       { "id": "back", "title": "Back" },
       { "id": "forward", "title": "Forward" },
       { "id": "split-panel", "title": "Split panel" },
+      {
+        "id": "split-right",
+        "title": "Split the tab to the right",
+        "keywords": ["beside", "twice", "panel"]
+      },
+      {
+        "id": "split-down",
+        "title": "Split the tab down",
+        "keywords": ["below", "twice", "panel"]
+      },
       { "id": "new-tab", "title": "New tab", "keywords": ["open"] },
       { "id": "close-tab", "title": "Close current tab" },
       { "id": "toggle-sidebar", "title": "Toggle left sidebar" },

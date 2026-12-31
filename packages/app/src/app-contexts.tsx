@@ -12,6 +12,7 @@ import { PropertyTypesProvider } from "./property-types.tsx"
 import { SpellingContext } from "./spelling.tsx"
 import { type TabActions, TabActionsContext } from "./tab-menu.tsx"
 import { NoteHistoryContext, ShowInTreeContext } from "./tab-toolbar.tsx"
+import { type PropertyAdds, PropertyAddsContext } from "./use-add-property.ts"
 import { FrameShortcuts, Keybindings } from "./use-shortcuts.ts"
 import { TabMovesContext } from "./windows/use-tab-moves.tsx"
 import { WritingContext } from "./writing/writing-menu.tsx"
@@ -31,6 +32,7 @@ export function AppContexts({
   writing,
   openTexts,
   openPages,
+  propertyAdds,
   children,
   ...content
 }: {
@@ -47,6 +49,7 @@ export function AppContexts({
   writing: ComponentProps<typeof WritingContext>["value"]
   openTexts: OpenTexts
   openPages: OpenPages
+  propertyAdds: PropertyAdds
   children: ReactNode
 } & ComponentProps<typeof NoteIconsProvider>) {
   return (
@@ -67,7 +70,9 @@ export function AppContexts({
                                 <OpenTextsContext value={openTexts}>
                                   <OpenPagesContext value={openPages}>
                                     <TabActionsContext value={tabActions}>
-                                      {children}
+                                      <PropertyAddsContext value={propertyAdds}>
+                                        {children}
+                                      </PropertyAddsContext>
                                     </TabActionsContext>
                                   </OpenPagesContext>
                                 </OpenTextsContext>

@@ -70,7 +70,7 @@ test("a folder shows what is chosen for it, and keeps that when renamed", async 
       .getByRole("button", { name: "All of it", exact: true }),
   ).toHaveAttribute("title", "Show Work in the file tree")
 
-  await rowAction(page, "All of it", "Rename")
+  await rowAction(page, "All of it", "Rename…")
   const field = sidebar(page).getByRole("textbox", {
     name: "New name for Work",
   })

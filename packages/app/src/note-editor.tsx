@@ -72,6 +72,7 @@ import {
   goOn,
   useCarriedMode,
 } from "./windows/carried-views.ts"
+import { useAddProperty } from "./use-add-property.ts"
 import { useModeToggle } from "./use-mode-toggle.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 import type { ViewMode } from "./view-mode.ts"
@@ -311,6 +312,16 @@ export function NoteEditor({
     setMode(next)
   }
   const takeFocus = useModeToggle(mode, changeMode)
+  useAddProperty(() => {
+    if (mode !== "live") {
+      changeMode("live")
+      // The properties are at the top, wherever the text was.
+      anchor.current = undefined
+      return false
+    }
+    panel.current?.add()
+    return panel.current !== null
+  })
   const speller = use(SpellingContext)
   const writing = use(WritingContext)
   // Not the sample, nor a file from outside.

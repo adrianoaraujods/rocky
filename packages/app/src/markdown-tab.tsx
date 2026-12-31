@@ -63,6 +63,7 @@ import { usePropertyWrites } from "./use-property-writes.ts"
 import type { PickerRequest } from "./use-link-picker.ts"
 import { readVaultText } from "./vault-text.ts"
 import { heldChanges } from "./use-pressed.ts"
+import { useAddProperty } from "./use-add-property.ts"
 import { useModeToggle } from "./use-mode-toggle.ts"
 import type { VaultWrites } from "./vault-writes.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
@@ -363,6 +364,21 @@ export function MarkdownTab({
 
   // Frontmatter that cannot be read is left to the text.
   const [readable, setReadable] = useState(false)
+  // Whether a note without properties is about to get one.
+  const [adding, setAdding] = useState(false)
+  useAddProperty(() => {
+    // A drawing covers them.
+    if (covered !== undefined) return true
+    if (mode === "source") {
+      changeMode("live")
+      // The properties are at the top, wherever the text was.
+      releaseScroll.current?.()
+      return false
+    }
+    if (!panel.current) setAdding(true)
+    panel.current?.add()
+    return panel.current !== null
+  })
   const headerSave = useRef<HeaderSave>(undefined)
   // Goes up as an edit is given up: a new panel has nothing typed in it.
   const [discarded, setDiscarded] = useState(0)
@@ -463,7 +479,9 @@ export function MarkdownTab({
         }
         header={
           read &&
-          ((read.header && readable) || read.error || writeError) && (
+          (((read.header || adding) && readable) ||
+            read.error ||
+            writeError) && (
             <PropertiesPanel
               ref={panel}
               key={discarded}

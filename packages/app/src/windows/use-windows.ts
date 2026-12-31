@@ -49,7 +49,7 @@ export function usePeers(windows: AppWindows | undefined): Peers | undefined {
 }
 
 /** The sidebar actions that say nothing in the main window by themselves. */
-const QUIET: ReadonlySet<SidebarAction> = new Set(["showMoved"])
+const QUIET: ReadonlySet<SidebarAction> = new Set(["showMoved", "trashEntry"])
 
 /** Those that show in no tool. */
 const NO_TOOL: ReadonlySet<SidebarAction> = new Set([
@@ -57,6 +57,8 @@ const NO_TOOL: ReadonlySet<SidebarAction> = new Set([
   "showTrash",
   "switchVault",
   "showMoved",
+  "renameEntry",
+  "trashEntry",
 ])
 
 /**
@@ -78,6 +80,11 @@ export function sidebarElsewhere(
     showEntry: (path) => ask("showEntry", path),
     makeCopy: (path) => ask("makeCopy", path),
     moveEntry: (path) => ask("moveEntry", path),
+    renameEntry: (path) => ask("renameEntry", path),
+    trashEntry: async (path) => {
+      ask("trashEntry", path)
+      return true
+    },
     showAlsoIn: (path) => ask("showAlsoIn", path),
     showFolderSettings: () => ask("showFolderSettings", folder()),
     reorderItems: () => ask("reorderItems", folder()),
@@ -167,7 +174,10 @@ export function useWindows({
       const act = sidebarActions.current?.[action] as
         | ((...args: string[]) => unknown)
         | undefined
-      void act?.(...args)
+      // What a quiet one could not do is told in this window.
+      void Promise.resolve(act?.(...args)).then(
+        (done) => done === false && focus(),
+      )
     }
     if (NO_TOOL.has(action)) run()
     else showTool("files", run)

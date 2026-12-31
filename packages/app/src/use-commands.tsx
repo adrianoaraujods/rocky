@@ -55,6 +55,10 @@ import type { usePluginRegistry } from "./use-plugin-registry.ts"
 import { ignoresKey, useShortcuts } from "./use-shortcuts.ts"
 import type { useTabSaves } from "./use-tab-saves.ts"
 import type { SidebarActions } from "./vault-sidebar.tsx"
+import type { TabFiles } from "./use-tab-files.ts"
+import type { TabSplits } from "./use-tab-splits.ts"
+import { whyNoProperties } from "./use-add-property.ts"
+import { filePathOf } from "./use-open-path.ts"
 import type { TabMoves } from "./windows/use-tab-moves.tsx"
 import {
   isWritingCommand,
@@ -97,6 +101,8 @@ type CommandsHost = Pick<
     appZoom: ReturnType<typeof useAppZoom>
     fileMenu: FileMenuActions
     tabMoves: TabMoves | undefined
+    tabSplits: TabSplits | undefined
+    tabFiles: TabFiles
     hiddenFiles: ReturnType<typeof useHiddenFiles>
     modeToggles: ModeToggles
     sidebarActions: RefObject<SidebarActions | undefined>
@@ -155,6 +161,8 @@ export function useCommands({
   appZoom,
   fileMenu,
   tabMoves,
+  tabSplits,
+  tabFiles,
   hiddenFiles,
   modeToggles,
   sidebarActions,
@@ -324,7 +332,27 @@ export function useCommands({
               tabMoves.toMain.not(focusedTab) !== undefined,
           }
         )
+      case "split-right":
+      case "split-down":
+        return (
+          tabSplits && {
+            disabled:
+              !client ||
+              !focusedTab ||
+              !tabSplits.fits(focusedTab) ||
+              tabSplits.not(focusedTab) !== undefined,
+          }
+        )
+      case "add-property":
+        return {
+          disabled:
+            !openVaultRef ||
+            !focusedTab ||
+            filePathOf(focusedTab) === undefined ||
+            whyNoProperties(focusedTab) !== undefined,
+        }
       case "copy-file":
+      case "reveal-file":
       case "move-file":
       case "show-also-in":
         return { disabled: !client || openFilePath === undefined }
@@ -511,6 +539,20 @@ export function useCommands({
         if (openFilePath)
           showTool("files", () =>
             sidebarActions.current?.moveEntry(openFilePath),
+          )
+        break
+      case "reveal-file":
+        if (openFilePath) tabFiles.reveal(openFilePath)
+        break
+      case "add-property":
+        if (focusedTab) tabFiles.addProperty(focusedTab)
+        break
+      case "split-right":
+      case "split-down":
+        if (focusedTab)
+          tabSplits?.run(
+            focusedTab,
+            runs === "split-right" ? "right" : "bottom",
           )
         break
       case "show-also-in":

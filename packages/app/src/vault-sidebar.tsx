@@ -58,6 +58,7 @@ import {
   type TreeRow,
   treeLines,
 } from "./tree-rows.ts"
+import { RenameDialog } from "./rename-dialog.tsx"
 import { TreeView } from "./tree-view.tsx"
 import { TrashView } from "./trash-view.tsx"
 import { useHeldWhilePressed } from "./use-pressed.ts"
@@ -66,6 +67,7 @@ import {
   displayNameOf,
   entryAt,
   folderAt,
+  nameToEdit,
   newDraft,
   useVaultSidebar,
 } from "./use-vault-sidebar.ts"
@@ -99,7 +101,14 @@ export type SidebarActions = {
   makeCopy: (path: string) => void
   /** Asks for the folder to move the file at `path` to; for a folder note with
    * its folder's name, its folder moves. */
-  moveEntry: (path: string) => void
+  moveEntry: (path: string, opener?: HTMLElement) => void
+  /** Has the name of the file at `path` typed anew: in the tree when that shows,
+   * else in a dialog, after which `opener` has the focus. For a folder note with
+   * its folder's name, that of its folder. */
+  renameEntry: (path: string, opener?: HTMLElement) => void
+  /** Sends the file at `path` to the trash; false when that failed, which the
+   * user is told. */
+  trashEntry: (path: string) => Promise<boolean>
   /** The same for a folder or note to show it in too. */
   showAlsoIn: (path: string) => void
   /** Asks for the settings of `folder`, or the open file's. */
@@ -233,6 +242,10 @@ export type VaultSidebarProps = {
   onTrashed?: (path: string) => void
   /** Something came back from the trash. */
   onRestored?: () => void
+  /** Whether the tree can be seen; what goes wrong while it cannot is told
+   * through `onProblem` too. */
+  treeShown?: () => boolean
+  onProblem?: (message: string) => void
   /** Receives the sidebar's actions while a vault is open (see
    * `SidebarActions`), so shortcuts outside can invoke them. */
   actionsRef?: RefObject<SidebarActions | undefined>
@@ -305,6 +318,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
     setMoving,
     cloning,
     setCloning,
+    renaming,
+    setRenaming,
     showAlsoIn,
     folderAsked,
     setFolderAsked,
@@ -512,6 +527,20 @@ export function VaultSidebar(props: VaultSidebarProps) {
               onPick={(folder) => {
                 setMoving(undefined)
                 void moveNode(moving.node.path, folder)
+              }}
+            />
+          )}
+          {renaming && (
+            <RenameDialog
+              name={displayName(renaming.node)}
+              initial={nameToEdit(renaming.node)}
+              finalFocus={() =>
+                renaming.opener?.isConnected ? renaming.opener : true
+              }
+              onClose={() => setRenaming(undefined)}
+              onSubmit={(name) => {
+                const { node } = renaming
+                return submit({ action: "rename", node, row: node.path }, name)
               }}
             />
           )}

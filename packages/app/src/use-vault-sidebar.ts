@@ -31,7 +31,7 @@ import {
   textOf,
 } from "./new-files.ts"
 import { movedIds, noteOf, type OpenedRows, parentFolder } from "./tree-rows.ts"
-import { noteName } from "./paths.ts"
+import { noteName, stemOf } from "./paths.ts"
 import { localTime, type Template, typeOfTemplate } from "./templates.ts"
 import { applyProfile, type Profile } from "./profiles.ts"
 import sampleNote from "./sample-note.typ?raw"
@@ -217,6 +217,8 @@ export function useVaultSidebar({
   plugins = BUILT_IN_PLUGINS,
   settings: givenSettings,
   showHidden = false,
+  treeShown,
+  onProblem,
 }: VaultSidebarProps) {
   const [vault, setVault] = useState<
     { ref: VaultRef; tree: TreeNode } | undefined
@@ -235,6 +237,16 @@ export function useVaultSidebar({
     initialVault ? "loading" : "ready",
   )
   const [error, setError] = useState<string>()
+  const elsewhere = useRef({ treeShown, onProblem })
+  useEffect(() => {
+    elsewhere.current = { treeShown, onProblem }
+  })
+  /** Tells of what went wrong, elsewhere too when the tree does not show. */
+  const fail = useCallback((message: string) => {
+    setError(message)
+    const { treeShown: shows, onProblem: tell } = elsewhere.current
+    if (shows && !shows()) tell?.(message)
+  }, [])
   const [draft, setOpenDraft] = useState<Draft>()
   const openings = useRef(0)
   /** Counts the vaults opened and closed. */
@@ -273,6 +285,9 @@ export function useVaultSidebar({
 
   // What a folder's dialog is open for.
   const [folderAsked, setFolderAsked] = useState<FolderAsked>()
+
+  // What is renamed in a dialog, where the tree does not show to do it in.
+  const [renaming, setRenaming] = useState<Moving>()
 
   // What the template dialog is open for.
   const [templating, setTemplating] = useState<Templating>()
@@ -412,6 +427,7 @@ export function useVaultSidebar({
       setTarget(undefined)
       setMoving(undefined)
       setCloning(undefined)
+      setRenaming(undefined)
       setFolderAsked(undefined)
       setTemplating(undefined)
       setShowTrash(false)
@@ -464,11 +480,11 @@ export function useVaultSidebar({
       )
       if (unread.length === 0) return
       for (const one of unread.slice(0, UNREAD_NAMED)) said.add(keyOf(one))
-      setError(unreadLinks(unread))
+      fail(unreadLinks(unread))
     } catch (cause) {
-      setError(`What links could not be updated is not known: ${String(cause)}`)
+      fail(`What links could not be updated is not known: ${String(cause)}`)
     }
-  }, [client])
+  }, [client, fail])
 
   /**
    * Goes to the entry at `asked`, with the rows it is in open. For one that is
@@ -591,9 +607,28 @@ export function useVaultSidebar({
         ? noteOf(entry)
         : entry
     if (node) ask({ node })
-    else setError(`${path} is not in the file tree.`)
+    else fail(`${path} is not in the file tree.`)
   }
-  const moveEntry = useEffectEvent((path: string) => askFor(path, setMoving))
+  const moveEntry = useEffectEvent((path: string, opener?: HTMLElement) =>
+    askFor(path, ({ node }) => setMoving({ node, opener })),
+  )
+  /** Has the name of the file at `path` typed: in the tree, when that shows. */
+  const renameEntry = useEffectEvent((path: string, opener?: HTMLElement) =>
+    askFor(path, ({ node }) => {
+      if (!treeShown?.() || (!showHidden && isHidden(node.path)))
+        return setRenaming({ node, opener })
+      // The rows it is in open first, or there is none to have the field.
+      flushSync(() => goTo(node.path))
+      setDraft({ action: "rename", node, row: node.path, opener })
+    }),
+  )
+  /** Deletes the file at `path`; false when it could not be. */
+  const trashEntry = useEffectEvent(async (path: string) => {
+    const node = shownTree && fileAt(shownTree, path)
+    if (node) return trash(node)
+    fail(`${path} is not in the file tree.`)
+    return false
+  })
   const showEntryAlsoIn = useEffectEvent((path: string) =>
     askFor(path, setCloning),
   )
@@ -676,7 +711,9 @@ export function useVaultSidebar({
           newFromTemplate: (folder = openIn) => setTemplating({ folder }),
           showEntry: (path) => showEntry(path),
           makeCopy: (path) => copyEntry(path),
-          moveEntry: (path) => moveEntry(path),
+          moveEntry: (path, opener) => moveEntry(path, opener),
+          renameEntry: (path, opener) => renameEntry(path, opener),
+          trashEntry: (path) => trashEntry(path),
           showAlsoIn: (path) => showEntryAlsoIn(path),
           showFolderSettings: (folder = openIn) =>
             setFolderAsked({ folder, what: "settings" }),
@@ -782,7 +819,7 @@ export function useVaultSidebar({
       if (updateLinks) await tellUnread()
     } catch (cause) {
       const name = displayNameOf(action.from)
-      setError(
+      fail(
         done.landed === undefined
           ? `${name} could not be updated: ${String(cause)}`
           : linksNotUpdated(action.from, cause),
@@ -792,8 +829,12 @@ export function useVaultSidebar({
     if (done.landed !== undefined) entryMoved(action.from, done.landed)
   }
 
-  /** Removes a clone position, or sends a home note, file or folder to trash. */
-  async function trash(node: TreeNode) {
+  /**
+   * Removes a clone position, or sends a home note, file or folder to trash.
+   * False when it could not.
+   */
+  async function trash(node: TreeNode): Promise<boolean> {
+    let done = true
     if (node.clone) {
       const { path, cloneParent } = node
       try {
@@ -806,10 +847,11 @@ export function useVaultSidebar({
         })
         setError(undefined)
       } catch (cause) {
+        done = false
         setError(`${displayName(node)} could not be unlinked: ${String(cause)}`)
       }
       await refreshTree()
-      return
+      return done
     }
     try {
       await onBeforeTrash?.(node.path)
@@ -817,9 +859,11 @@ export function useVaultSidebar({
       onTrashed?.(node.path)
       setError(undefined)
     } catch (cause) {
-      setError(`${displayName(node)} could not be deleted: ${String(cause)}`)
+      done = false
+      fail(`${displayName(node)} could not be deleted: ${String(cause)}`)
     }
     await refreshTree()
+    return done
   }
 
   /** Moves the entry at `path` into `folder` ("" for the vault root). */
@@ -1260,6 +1304,8 @@ export function useVaultSidebar({
     setMoving,
     cloning,
     setCloning,
+    renaming,
+    setRenaming,
     showAlsoIn,
     folderAsked,
     setFolderAsked,
@@ -1286,6 +1332,11 @@ export function displayNameOf(path: string): string {
 /** A note by its note name, anything else by its file or folder name. */
 export function displayName(node: TreeNode): string {
   return node.kind === "note" ? noteName(node.name) : node.name
+}
+
+/** What the field for a new name of `node` starts with: no file's extension. */
+export function nameToEdit(node: TreeNode): string {
+  return node.kind === "file" ? stemOf(node.name) : displayName(node)
 }
 
 /** What the tree shows for `node`: the name chosen for it in the folder it is in,
