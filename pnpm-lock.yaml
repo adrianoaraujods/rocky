@@ -230,6 +230,9 @@ importers:
       '@rocky/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@rocky/spelling':
+        specifier: workspace:*
+        version: link:../../packages/spelling
       '@rocky/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -282,6 +285,9 @@ importers:
       '@rocky/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@rocky/spelling':
+        specifier: workspace:*
+        version: link:../../packages/spelling
       '@rocky/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -355,6 +361,9 @@ importers:
       '@rocky/excalidraw-frame':
         specifier: workspace:*
         version: link:../excalidraw-frame
+      '@rocky/spelling':
+        specifier: workspace:*
+        version: link:../spelling
       '@rocky/spreadsheet-frame':
         specifier: workspace:*
         version: link:../spreadsheet-frame
@@ -542,6 +551,21 @@ importers:
       '@vitejs/plugin-react':
         specifier: 6.3.1
         version: 6.3.1(vite@8.4.2(@types/node@26.6.11)(jiti@2.7.0))
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vite:
+        specifier: 8.4.2
+        version: 8.4.2(@types/node@26.6.11)(jiti@2.7.0)
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1(@napi-rs/canvas@1.2.1)(@noble/hashes@1.8.0))(vite@8.4.2(@types/node@26.6.11)(jiti@2.7.0))
+
+  packages/spelling:
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
       typescript:
         specifier: 6.0.3
         version: 6.0.3

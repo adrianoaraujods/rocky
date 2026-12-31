@@ -173,6 +173,7 @@ function fakeEngine(): Engine {
   return {
     compile: async () => ({ frames: [], defs: null, diagnostics: [] }),
     highlight: async () => [],
+    prose: async () => [],
     complete: async () => null,
     hover: async () => null,
     configure: async () => {},

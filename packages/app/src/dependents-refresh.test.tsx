@@ -206,6 +206,7 @@ function fakeEngine(): Engine & {
       return { frames: [], defs: null, diagnostics: [] }
     },
     highlight: async () => [],
+    prose: async () => [],
     complete: async () => null,
     hover: async () => null,
     configure: async () => {},

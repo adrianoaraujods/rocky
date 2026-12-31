@@ -12,6 +12,7 @@ import type {
   EngineConfig,
   FileRequest,
   Highlight,
+  TextSpan,
 } from "./types.ts"
 
 /** The parts of the generated WASM bindings the engine uses. */
@@ -141,6 +142,12 @@ class EngineHost {
     for (const { from, to } of this.state.extractEquations(id, text))
       tokens.push({ from, to, tag: "typ-equation" })
     return tokens
+  }
+
+  prose({ path, text }: Calls["prose"]["args"]): TextSpan[] {
+    return this.state
+      .extractProse(this.note(path).id, text)
+      .map(({ from, to }) => ({ from, to }))
   }
 
   complete({
@@ -354,6 +361,8 @@ export function serveEngine(
         return engine.renderPdf(request.args)
       case "highlight":
         return engine.highlight(request.args)
+      case "prose":
+        return engine.prose(request.args)
       case "complete":
         return engine.complete(request.args)
       case "hover":

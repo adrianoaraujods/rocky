@@ -15,6 +15,7 @@
     "@rocky/app": "workspace:*",
     "@rocky/client": "workspace:*",
     "@rocky/engine": "workspace:*",
+    "@rocky/spelling": "workspace:*",
     "@rocky/ui": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1"

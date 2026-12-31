@@ -116,6 +116,9 @@ export type Highlight = {
   tag: string
 }
 
+/** A piece of a note's source, in UTF-16 offsets. */
+export type TextSpan = { from: number; to: number }
+
 /** A position in a note, for completion and hover. */
 export type NotePosition = NoteText & {
   /** UTF-16 offset of the cursor. */
@@ -183,6 +186,11 @@ export type Engine = {
   compile(note: NoteInput): Promise<CompileResult>
   /** Tags a note's syntax for highlighting. */
   highlight(note: NoteText): Promise<Highlight[]>
+  /**
+   * The parts of a note that are read as text: no code, maths, links' targets,
+   * labels or comments.
+   */
+  prose(note: NoteText): Promise<TextSpan[]>
   /**
    * Completions at a position: functions, their parameters, variables and
    * more. `explicit` is true when the user asked for them (Ctrl+Space);

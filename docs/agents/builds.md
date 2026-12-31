@@ -5,9 +5,9 @@ Setup and commands that only some tasks need. The everyday checks are in `AGENTS
 ## WebAssembly
 
 `pnpm build` compiles `rocky-engine` into `packages/engine/wasm/` and `rocky-wasm` (the
-vault core for the web) into `packages/client/wasm/`, both gitignored. Typst's own fonts, for
-PDF exports, are copied next to the engine from its `typst-assets` crate. It needs
-`wasm-bindgen-cli` at the exact `wasm-bindgen` version in `Cargo.lock`:
+vault core for the web) into `packages/client/wasm/` and `rocky-spelling` into
+`packages/spelling/wasm/`, all gitignored. Typst's own fonts, for PDF exports, are copied
+next to the engine from its `typst-assets` crate. It needs `wasm-bindgen-cli` at the exact `wasm-bindgen` version in `Cargo.lock`:
 `cargo install --locked wasm-bindgen-cli --version <version>`.
 
 `cargo test -p rocky-core --target wasm32-unknown-unknown` runs the `rocky-core` suite on

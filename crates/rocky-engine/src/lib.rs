@@ -69,6 +69,7 @@ pub mod bindings;
 pub mod flatten;
 pub mod fonts;
 pub mod prelude;
+mod prose;
 pub mod renderer;
 pub mod source;
 pub mod state;

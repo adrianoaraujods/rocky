@@ -13,6 +13,7 @@ import type {
   NotePosition,
   NoteText,
   PdfError,
+  TextSpan,
 } from "./types.ts"
 
 /** A file the host fetched in answer to a `FileRequest`. */
@@ -37,6 +38,7 @@ export type Calls = {
     }
   }
   highlight: { args: NoteText; result: Highlight[] }
+  prose: { args: NoteText; result: TextSpan[] }
   complete: {
     args: NotePosition & { explicit: boolean }
     result: Completions | null

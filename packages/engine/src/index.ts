@@ -34,4 +34,5 @@ export type {
   PdfError,
   PdfExporter,
   PdfResult,
+  TextSpan,
 } from "./types.ts"

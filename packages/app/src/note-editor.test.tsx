@@ -11,6 +11,7 @@ it("still opens the text when the renderer cannot start, and says so", async () 
   const engine: Engine = {
     compile: async () => ({ frames: [], defs: null, diagnostics: [] }),
     highlight: async () => [],
+    prose: async () => [],
     complete: async () => null,
     hover: async () => null,
     configure: async () => {
@@ -46,6 +47,7 @@ it("drops the render error once the note renders again", async () => {
       return { frames: [], defs: null, diagnostics: [] }
     },
     highlight: async () => [],
+    prose: async () => [],
     complete: async () => null,
     hover: async () => null,
     configure: async () => {},
@@ -76,6 +78,7 @@ it("hands back the text with the file's own line endings", async () => {
   const engine: Engine = {
     compile: async () => ({ frames: [], defs: null, diagnostics: [] }),
     highlight: async () => [],
+    prose: async () => [],
     complete: async () => null,
     hover: async () => null,
     configure: async () => {},

@@ -57,6 +57,7 @@ function fakeEngine(answers: Answers = {}): Engine & { completions: number } {
   const engine = {
     completions: 0,
     compile: (input: NoteInput) => Promise.resolve(render(input, answers)),
+    prose: () => Promise.resolve([]),
     highlight: ({ text }: { text: string }) =>
       Promise.resolve(answers.highlight?.(text) ?? []),
     complete: ({ text, pos }: { text: string; pos: number }) => {

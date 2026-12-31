@@ -38,9 +38,9 @@ starts them and gives each one problem; it points them at this file and at `AGEN
 
 ## Building and testing in a tree
 
-- `export ROCKY_CLIENT_WASM_PREBUILT=1 ROCKY_ENGINE_WASM_PREBUILT=1`, always: the copied
-  wasm is used while it matches the Rust sources, and built again when it does not. Leave
-  `CARGO_TARGET_DIR` unset.
+- `export ROCKY_CLIENT_WASM_PREBUILT=1 ROCKY_ENGINE_WASM_PREBUILT=1
+  ROCKY_SPELLING_WASM_PREBUILT=1`, always: the copied wasm is used while it
+  matches the Rust sources, and built again when it does not. Leave `CARGO_TARGET_DIR` unset.
 - `pnpm e2e <files>` builds the app, runs those specs in both suites and browsers on ports
   of its own, and prints only the failures. One run at a time gets the machine; the others
   wait for it. Start it in the background and go on with something else: you are told when

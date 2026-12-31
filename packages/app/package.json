@@ -24,6 +24,7 @@
     "@rocky/editor": "workspace:*",
     "@rocky/engine": "workspace:*",
     "@rocky/excalidraw-frame": "workspace:*",
+    "@rocky/spelling": "workspace:*",
     "@rocky/spreadsheet-frame": "workspace:*",
     "@rocky/ui": "workspace:*",
     "@xterm/addon-fit": "0.11.0",

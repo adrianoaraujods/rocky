@@ -38,6 +38,7 @@ function engine(): Engine {
         diagnostics: [],
       }),
     highlight: () => Promise.resolve([]),
+    prose: () => Promise.resolve([]),
     complete: () => Promise.resolve(null),
     hover: () => Promise.resolve(null),
     configure: () => Promise.resolve(),

@@ -60,6 +60,7 @@ function fakeEngine(): Engine {
   return {
     compile: () => Promise.resolve({ frames: [], defs: null, diagnostics: [] }),
     highlight: () => Promise.resolve([]),
+    prose: () => Promise.resolve([]),
     complete: () => Promise.resolve(null),
     hover: () => Promise.resolve(null),
     configure: () => Promise.resolve(),

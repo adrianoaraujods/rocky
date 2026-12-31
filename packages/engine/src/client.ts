@@ -235,6 +235,7 @@ function openEngine(
     },
 
     highlight: (note) => call("highlight", note),
+    prose: (note) => call("prose", note),
     complete: (at) => call("complete", at),
     hover: (at) => call("hover", at),
 

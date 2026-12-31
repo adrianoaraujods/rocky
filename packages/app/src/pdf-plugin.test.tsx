@@ -175,6 +175,7 @@ function fakeEngine(): Engine {
       }
     },
     highlight: async () => [],
+    prose: async () => [],
     complete: async () => null,
     hover: async () => null,
     configure: async () => {},

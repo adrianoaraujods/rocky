@@ -891,3 +891,23 @@ describe("language help", () => {
     expect(doc).toBeNull()
   })
 })
+
+describe("prose", () => {
+  it("is what a note says, without its code, maths and links", async () => {
+    const text = [
+      "= Olá",
+      "",
+      'Não é *d\'água*: #link("https://a.example")[o site] #let x = "y"',
+      "$ alpha $ <label>",
+    ].join("\n")
+    const spans = await engine().prose({ path: "p.typ", text })
+    const said = spans.map(({ from, to }) => text.slice(from, to).trim())
+    expect(said.filter(Boolean)).toEqual([
+      "Olá",
+      "Não é",
+      "d'água",
+      ":",
+      "o site",
+    ])
+  })
+})

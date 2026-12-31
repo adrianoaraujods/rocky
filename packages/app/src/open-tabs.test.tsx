@@ -407,6 +407,7 @@ function memoryVault(files: Record<string, string>) {
 const engine: Engine = {
   compile: async () => ({ frames: [], defs: null, diagnostics: [] }),
   highlight: async () => [],
+  prose: async () => [],
   complete: async () => null,
   hover: async () => null,
   configure: async () => {},
