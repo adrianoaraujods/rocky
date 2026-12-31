@@ -49,6 +49,7 @@ mod path;
 mod plugins;
 mod properties;
 mod property_links;
+mod property_type;
 mod search;
 mod search_text;
 mod settings;
@@ -80,6 +81,7 @@ pub use properties::{
     HeaderFormat, NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
 pub use property_links::YamlQuote;
+pub use property_type::PropertyType;
 pub use search::{SearchMatch, SearchResult};
 pub use settings::{LinkTargetStyle, MarkdownLinks, NameCollisions, Settings};
 pub use snippets::Snippet;
@@ -89,6 +91,6 @@ pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeChanges, TreeNode};
 pub use turn::Turn;
 pub use vault::{
-    ChildNote, DrawingConversion, IndexDelta, LinkRewrite, NoteSummary, PartLink, PropertyUse,
-    SheetBacklink, SweepStep, UnreadLinks, Unreadable, ValueUse, Vault, sweep_pause,
+    ChildNote, DrawingConversion, IndexDelta, LinkRewrite, NoteSummary, PartLink, PropertyTypes,
+    PropertyUse, SheetBacklink, SweepStep, UnreadLinks, Unreadable, ValueUse, Vault, sweep_pause,
 };

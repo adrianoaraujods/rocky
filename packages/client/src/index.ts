@@ -30,6 +30,8 @@ export {
   type NameCollisions,
   type NoteProperties,
   type NoteSummary,
+  type PropertyType,
+  type PropertyTypes,
   type PropertyUse,
   type SheetBacklink,
   type Unreadable,

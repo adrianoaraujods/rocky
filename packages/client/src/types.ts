@@ -294,6 +294,19 @@ export interface Client {
   listProperties(): Promise<PropertyUse[]>
 
   /**
+   * What is known of the type of each property key that a note uses or that has
+   * one, by key; reserved keys have none. Notes count as in `listProperties`.
+   */
+  propertyTypes(): Promise<PropertyTypes[]>
+
+  /**
+   * Chooses the type of the property `key` for every note, in the vault's
+   * `.rocky/properties.json`; null leaves it to what the notes use. No note is
+   * written.
+   */
+  setPropertyType(key: string, type: PropertyType | null): Promise<void>
+
+  /**
    * Searches every note's content for `query`, case-insensitively (issue
    * #71). Matching notes are sorted by path and carry each matching line as
    * context. Other files are not searched; an empty query matches nothing.
@@ -747,6 +760,31 @@ export type NoteSummary = {
   /** Its `title` property; null when it has none. */
   title: string | null
   aliases: string[]
+}
+
+/** What a property key holds in the whole vault. */
+export type PropertyType =
+  | "checkbox"
+  | "date"
+  | "datetime"
+  | "list"
+  | "number"
+  | "text"
+
+/**
+ * What is known of the type of a property key. The first there is of `chosen`,
+ * `obsidian` and `used` is the key's.
+ */
+export type PropertyTypes = {
+  key: string
+  /** How many notes have the key, whatever it holds. */
+  notes: number
+  /** The one the user chose. */
+  chosen?: PropertyType
+  /** The one it has in Obsidian. */
+  obsidian?: PropertyType
+  /** The one most notes use. None when all they hold is empty or nested. */
+  used?: PropertyType
 }
 
 /** A property key that notes use. */

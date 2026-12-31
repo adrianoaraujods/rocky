@@ -1,16 +1,21 @@
 import "./link.css"
 
-import type { NoteProperties, Property, PropertyValue } from "@rocky/client"
+import type {
+  NoteProperties,
+  Property,
+  PropertyType,
+  PropertyValue,
+} from "@rocky/client"
 import { describeLinkState, type LinkChipState } from "@rocky/editor"
 import { focusQuietly } from "@rocky/ui/components/autocomplete"
 import { Button } from "@rocky/ui/components/button"
 import { Input } from "@rocky/ui/components/input"
 import { cn } from "@rocky/ui/lib/utils"
-import { PlusIcon, XIcon } from "lucide-react"
+import { PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react"
 import {
+  type ComponentProps,
   type FormEvent,
   type KeyboardEvent,
-  type MouseEvent,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -28,7 +33,6 @@ import { DatePicker } from "./date-picker.tsx"
 import { IconSuggestions } from "./icon-suggestions.tsx"
 import { readIsoDate } from "./iso-date.ts"
 import { asksNewTab } from "./new-tab-click.ts"
-import { propertyKind } from "./property-kind.ts"
 import {
   isScalar,
   listItems,
@@ -37,7 +41,10 @@ import {
   propertyPieces,
   propertyText as show,
 } from "./property-links.ts"
+import { KindIcon, PropertyButton, PropertyMenu } from "./property-menu.tsx"
 import { KeySuggestions, ValueSuggestions } from "./property-suggestions.tsx"
+import { type KeyType, misfit, usePropertyTypes } from "./property-types.tsx"
+import { messageOf } from "./tab-state.tsx"
 import { usePropertyDrag } from "./use-property-drag.ts"
 
 /** Reserved properties that hold a list of text (ADR-0020). */
@@ -146,6 +153,32 @@ export function PropertiesPanel({
     onMove(key, before)
   }
   const { drag, press } = usePropertyDrag(list, movable, move)
+  const { typeOf, choose } = usePropertyTypes()
+  // Why the last type chosen could not be kept, and for which property.
+  const [typeError, setTypeError] = useState<{ key: string; text: string }>()
+  const choosing = useRef(0)
+  const chooseType = (key: string, type: PropertyType | null) => {
+    const request = ++choosing.current
+    choose(key, type).then(
+      () => {
+        if (request === choosing.current) setTypeError(undefined)
+      },
+      (cause: unknown) => {
+        if (request === choosing.current)
+          setTypeError({
+            key,
+            text: `The type could not be changed: ${messageOf(cause)}`,
+          })
+      },
+    )
+  }
+  // The property whose menu is open, or closing, and what then has the focus.
+  const [menu, setMenu] = useState<{
+    property: Property
+    button: HTMLElement
+    focus: HTMLElement | null | undefined
+  }>()
+  const [menuOpen, setMenuOpen] = useState(false)
   // Where the keyboard moved a property to, for screen readers.
   const [told, setTold] = useState("")
   const step = (event: KeyboardEvent<HTMLElement>, key: string) => {
@@ -173,19 +206,21 @@ export function PropertiesPanel({
       key,
     )
   }
-  const remove = (key: string, event: MouseEvent<HTMLElement>) => {
-    // The button goes with its row, so focus moves to a field that stays.
-    const row = event.currentTarget.closest("[data-property]")
+  const remove = (key: string, from: HTMLElement) => {
+    // What removed it goes with its row, so focus moves to a field that stays.
+    const row = from.closest("[data-property]")
     const next =
       row?.nextElementSibling ??
       row?.previousElementSibling ??
       row?.closest("section")?.querySelector("form")
-    focusQuietly(next?.querySelector("input"))
+    const field = next?.querySelector("input")
+    focusQuietly(field)
     setEdited(key)
     onChange(
       properties.filter((property) => property.key !== key),
       key,
     )
+    return field
   }
   const saveError =
     writeError && `The properties could not be saved: ${writeError}`
@@ -194,6 +229,11 @@ export function PropertiesPanel({
     saveError && !beside && added && added.name === edited
       ? { ...added, error: saveError }
       : undefined
+
+  // The menu stays until it has closed, also when its property is gone.
+  const inMenu =
+    menu &&
+    (properties.find(({ key }) => key === menu.property.key) ?? menu.property)
 
   return (
     <section
@@ -224,19 +264,31 @@ export function PropertiesPanel({
                   <LandingLine className="-bottom-0.5" />
                 )}
                 <dt className="text-muted-foreground flex min-w-0 items-center gap-1.5 px-2 pt-1 @xs:py-1.5">
-                  {movable ? (
-                    <button
-                      type="button"
-                      aria-label={`Move ${key}`}
-                      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-                      className="focus-visible:ring-ring -m-1 cursor-grab rounded-sm p-1 outline-none select-none focus-visible:ring-2"
-                      onPointerDown={(event) => press(event, key)}
-                      onKeyDown={(event) => step(event, key)}
-                    >
-                      <KindIcon name={key} value={value} />
-                    </button>
+                  {locked ? (
+                    <KindIcon
+                      name={key}
+                      value={value}
+                      type={typeOf(key, value)?.type}
+                    />
                   ) : (
-                    <KindIcon name={key} value={value} />
+                    <PropertyButton
+                      name={key}
+                      value={value}
+                      type={typeOf(key, value)?.type}
+                      open={menuOpen && menu?.property.key === key}
+                      onOpen={(button) => {
+                        setMenu({
+                          property: { key, value },
+                          button,
+                          focus: button,
+                        })
+                        setMenuOpen(true)
+                      }}
+                      onPress={
+                        movable ? (event) => press(event, key) : undefined
+                      }
+                      onStep={movable ? (event) => step(event, key) : undefined}
+                    />
                   )}
                   <span title={key} className="truncate">
                     {key}
@@ -247,10 +299,14 @@ export function PropertiesPanel({
                   value={value}
                   readOnly={locked}
                   source={source}
+                  keyType={typeOf(key, value)}
                   error={key === edited ? saveError : undefined}
+                  typeError={
+                    typeError?.key === key ? typeError.text : undefined
+                  }
                   links={links}
                   onCommit={(next) => change(key, next)}
-                  onRemove={(event) => remove(key, event)}
+                  onRemove={(from) => remove(key, from)}
                   onTyped={(enter) => {
                     enterField.current = enter
                     onTyped?.(enter)
@@ -259,6 +315,21 @@ export function PropertiesPanel({
               </div>
             ))}
           </dl>
+        )}
+        {menu && inMenu && (
+          <PropertyMenu
+            open={menuOpen && !locked && !inText}
+            anchor={menu.button}
+            name={inMenu.key}
+            value={inMenu.value}
+            keyType={typeOf(inMenu.key, inMenu.value)}
+            onClose={() => setMenuOpen(false)}
+            focusAfter={() => focusQuietly(menu.focus)}
+            onChoose={(type) => chooseType(inMenu.key, type)}
+            onRemove={() =>
+              setMenu({ ...menu, focus: remove(inMenu.key, menu.button) })
+            }
+          />
         )}
         <span aria-live="polite" className="sr-only">
           {told}
@@ -269,9 +340,11 @@ export function PropertiesPanel({
             taken={properties.map((property) => property.key)}
             failed={failedAdd}
             links={links}
+            typeOf={(key) => typeOf(key, undefined)?.type}
             onAdd={(name, text, picked) => {
               setAdded({ name, value: text })
-              change(name, parse(name, text, undefined, picked))
+              const type = typeOf(name, undefined)?.type
+              change(name, parse(name, text, undefined, picked, type))
             }}
           />
         )}
@@ -294,20 +367,6 @@ function LandingLine({ className }: { className: string }) {
   )
 }
 
-/** What the property `name` holds, as an icon before its name. */
-function KindIcon({ name, value }: { name: string; value: PropertyValue }) {
-  const kind = propertyKind(name, value)
-  return (
-    <span title={kind.name} className="shrink-0">
-      <kind.Icon
-        className="size-4"
-        aria-hidden={false}
-        aria-label={kind.name}
-      />
-    </span>
-  )
-}
-
 /** Whether suggestions show under `field`, which Escape then puts away. */
 const suggests = (field: HTMLInputElement) =>
   field.getAttribute("aria-expanded") === "true"
@@ -325,51 +384,54 @@ function FieldError({ id, children }: { id?: string; children: ReactNode }) {
   )
 }
 
-/** Whether the property `key`, which holds `value`, is shown as a list. */
-function isList(key: string, value: PropertyValue | undefined): boolean {
-  return LISTS.has(key) || Array.isArray(value)
+/** Whether the property `key`, which holds `value`, is edited as a list. */
+function isList(
+  key: string,
+  value: PropertyValue | undefined,
+  type: PropertyType | undefined,
+): boolean {
+  return LISTS.has(key) || Array.isArray(value) || type === "list"
 }
 
 /** The items of `value`, a list's, as they are shown. */
 function itemTexts(value: PropertyValue | undefined): string[] {
-  if (value === undefined || value === null) return []
+  if (value === undefined || value === null || value === "") return []
   return (Array.isArray(value) ? value : [value]).map((item) => show(item))
 }
 
 /**
- * The value typed for `key`, given what it held before: lists split at
- * commas, but for those inside an item it had or was `picked`, and numbers and
- * true/false keep their kind.
+ * The value typed for `key`, given what it held before and its type. Lists split
+ * at commas, but for those inside an item it had or was `picked`. What does not
+ * fit the type is text.
  */
 function parse(
   key: string,
   text: string,
   before: PropertyValue | undefined,
   picked: readonly string[],
+  type: PropertyType | undefined,
 ): PropertyValue {
   const trimmed = text.trim()
-  if (isList(key, before)) {
+  if (isList(key, before, type)) {
     const had = itemTexts(before)
-    return listItems(text, had, picked).map(({ from, to }) => {
+    const items = listItems(text, had, picked).map(({ from, to }) => {
       const item = text.slice(from, to)
       const same = LISTS.has(key) ? -1 : had.indexOf(item)
       return Array.isArray(before) ? (before[same] ?? item) : item
     })
+    // A list where the type is another stays one while it has several items.
+    if (LISTS.has(key) || type === "list" || !type || items.length > 1)
+      return items
   }
-  const wasDate = typeof before === "string" && readIsoDate(before)
-  if (trimmed === "" && (before === null || before === undefined || wasDate))
-    return null
+  const noText = before === null || before === undefined
+  if (trimmed === "" && (noText || (type && type !== "text"))) return null
   // It is text even when it is all digits (ADR-0020).
   if (key === "title" || key === ICON) return text
   const number = Number(trimmed)
-  if (
-    (typeof before === "number" || before === undefined) &&
-    trimmed !== "" &&
-    Number.isFinite(number)
-  )
+  if ((!type || type === "number") && trimmed !== "" && Number.isFinite(number))
     return number
   if (
-    (typeof before === "boolean" || before === undefined) &&
+    (!type || type === "checkbox") &&
     (trimmed === "true" || trimmed === "false")
   )
     return trimmed === "true"
@@ -485,12 +547,30 @@ type PropertyFieldProps = {
   value: PropertyValue
   readOnly: boolean
   source: boolean
+  /** The type of its key; none for a reserved one. */
+  keyType: KeyType | undefined
   /** Why this property's last edit could not be saved. */
   error?: string
+  /** Why the type chosen last could not be kept. */
+  typeError?: string
   links?: PropertyLinks
   onCommit: (value: PropertyValue) => void
-  onRemove: (event: MouseEvent<HTMLElement>) => void
+  /** Removes the property, whose row holds the given element. */
+  onRemove: (from: HTMLElement) => void
   onTyped: PropertiesPanelProps["onTyped"]
+}
+
+/** The field of a value that is true or false. */
+function Checkbox(props: ComponentProps<"input">) {
+  return (
+    <span className="flex h-8 items-center px-2">
+      <input
+        type="checkbox"
+        className="accent-primary size-4 pointer-coarse:size-5"
+        {...props}
+      />
+    </span>
+  )
 }
 
 /** One property's value; Enter or leaving the field saves it. */
@@ -499,14 +579,19 @@ function PropertyField({
   value,
   readOnly,
   source,
+  keyType,
   error,
+  typeError,
   links,
   onCommit,
   onRemove,
   onTyped,
 }: PropertyFieldProps) {
   const errorId = useId()
+  const warningId = useId()
   const saved = show(value)
+  const type = keyType?.type
+  const warning = keyType && misfit(keyType, value)
   // Nested mappings and lists are edited in source view.
   const nested =
     !isScalar(value) && !(Array.isArray(value) && value.every(isScalar))
@@ -531,10 +616,10 @@ function PropertyField({
 
   const items = useMemo(
     () =>
-      !nested && isList(name, value)
+      !nested && isList(name, value, type)
         ? listItems(shown, itemTexts(value), picked)
         : undefined,
-    [nested, name, value, shown, picked],
+    [nested, name, value, type, shown, picked],
   )
   const pieces = useMemo(
     () => (!links || nested ? [] : propertyPieces(name, shown, items)),
@@ -543,7 +628,13 @@ function PropertyField({
   const linked = pieces.some((piece) => typeof piece !== "string")
   const editing = focused && !readOnly
   const dated =
-    !readOnly && !nested && !isList(name, value) && readIsoDate(shown)
+    !readOnly &&
+    !warning &&
+    (type === "date" || type === "datetime") &&
+    (shown.trim() === "" || readIsoDate(shown) !== undefined)
+  const described =
+    [error && errorId, warning && warningId].filter(Boolean).join(" ") ||
+    undefined
 
   const commit = (retry: boolean) => {
     if (readOnly || nested) return
@@ -552,7 +643,7 @@ function PropertyField({
     save(shown, picked)
   }
   const save = (text: string, whole: readonly string[]) => {
-    const next = parse(name, text, value, whole)
+    const next = parse(name, text, value, whole, type)
     // The same value, written another way ("a,b" for "a, b").
     if (show(next) === saved && !error) {
       setDraft(undefined)
@@ -599,7 +690,8 @@ function PropertyField({
       ref={input}
       aria-label={name}
       aria-invalid={error ? true : undefined}
-      aria-describedby={error ? errorId : undefined}
+      aria-describedby={described}
+      inputMode={type === "number" ? "decimal" : undefined}
       title={nested && source ? "Edit this property in source view" : shown}
       value={shown}
       readOnly={readOnly || nested}
@@ -636,6 +728,18 @@ function PropertyField({
     />
   )
 
+  const checkbox = type === "checkbox" && !warning && (
+    <Checkbox
+      ref={input}
+      aria-label={name}
+      aria-invalid={error ? true : undefined}
+      aria-describedby={described}
+      checked={saved === "true"}
+      disabled={readOnly}
+      onChange={(event) => onCommit(event.currentTarget.checked)}
+    />
+  )
+
   return (
     <dd className="min-w-0 @xs:col-span-3">
       <div className="flex items-center gap-1">
@@ -664,7 +768,9 @@ function PropertyField({
               )}
             </div>
           )}
-          {readOnly || nested || name === PARENTS ? (
+          {checkbox ? (
+            checkbox
+          ) : readOnly || nested || name === PARENTS ? (
             control
           ) : name === ICON ? (
             <IconSuggestions
@@ -691,6 +797,7 @@ function PropertyField({
           <DatePicker
             name={name}
             value={shown}
+            timed={type === "datetime" || !keyType?.fixed}
             field={input}
             onPick={(text) => save(text, picked)}
             // What is saved is no draft: it would hide a newer value.
@@ -709,13 +816,26 @@ function PropertyField({
             // Out of the way until its row is in use, where there is a
             // pointer that can hover; its place is always kept.
             className="text-muted-foreground pointer-fine:not-group-hover/row:not-group-focus-within/row:opacity-0"
-            onClick={onRemove}
+            onClick={(event) => onRemove(event.currentTarget)}
           >
             <XIcon />
           </Button>
         )}
       </div>
+      {warning && (
+        <p
+          id={warningId}
+          className="text-muted-foreground flex gap-1 px-2 py-0.5 text-xs"
+        >
+          <TriangleAlertIcon
+            aria-hidden
+            className="text-warning mt-0.5 size-3 shrink-0"
+          />
+          <span className="min-w-0 break-words">{warning}</span>
+        </p>
+      )}
       {error && <FieldError id={errorId}>{error}</FieldError>}
+      {typeError && <FieldError>{typeError}</FieldError>}
     </dd>
   )
 }
@@ -731,6 +851,7 @@ function NewProperty({
   taken,
   failed,
   links,
+  typeOf,
   onAdd,
 }: {
   /** Receives what adds the property as it is typed, if it has a name. */
@@ -740,6 +861,8 @@ function NewProperty({
   /** The property last added, when it could not be saved. */
   failed?: { name: string; value: string; error: string }
   links?: PropertyLinks
+  /** The type that the vault has for a key, if any. */
+  typeOf: (key: string) => PropertyType | undefined
   /** `picked` is what the link picker put in the value. */
   onAdd: (name: string, value: string, picked: readonly string[]) => void
 }) {
@@ -760,7 +883,8 @@ function NewProperty({
         setValue(text)
       }),
   )
-  const list = isList(name.trim(), undefined)
+  const type = typeOf(name.trim())
+  const list = isList(name.trim(), undefined, type)
   const items = useMemo(
     () => (list ? listItems(value, [], picked) : undefined),
     [list, value, picked],
@@ -820,6 +944,7 @@ function NewProperty({
       ref={valueField}
       aria-label="New property value"
       placeholder="Value"
+      inputMode={type === "number" ? "decimal" : undefined}
       value={value}
       className={FIELD}
       onKeyDown={undo}
@@ -862,7 +987,15 @@ function NewProperty({
         {error && <FieldError id={errorId}>{error}</FieldError>}
       </div>
       <div className="flex items-center gap-1 @xs:col-span-3">
-        {name.trim() === ICON ? (
+        {type === "checkbox" ? (
+          <Checkbox
+            ref={valueField}
+            aria-label="New property value"
+            checked={value.trim() === "true"}
+            onKeyDown={undo}
+            onChange={(event) => setValue(String(event.currentTarget.checked))}
+          />
+        ) : name.trim() === ICON ? (
           <IconSuggestions value={value} typed onPick={setValue}>
             {valueControl}
           </IconSuggestions>
@@ -886,17 +1019,17 @@ function NewProperty({
             {valueControl}
           </ValueSuggestions>
         )}
-        {!LISTS.has(name.trim()) &&
-          name.trim() !== ICON &&
-          (value === "" || readIsoDate(value)) && (
-            <DatePicker
-              name={name.trim() || "the new property"}
-              value={value}
-              field={valueField}
-              onPick={setValue}
-              onType={setValue}
-            />
-          )}
+        {(type === "date" || type === "datetime"
+          ? value === "" || readIsoDate(value)
+          : !type && !list && name.trim() !== ICON && readIsoDate(value)) && (
+          <DatePicker
+            name={name.trim() || "the new property"}
+            value={value}
+            field={valueField}
+            onPick={setValue}
+            onType={setValue}
+          />
+        )}
         <Button
           type="submit"
           variant="ghost"

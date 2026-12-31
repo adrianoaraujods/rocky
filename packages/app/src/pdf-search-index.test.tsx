@@ -116,6 +116,8 @@ function fakeClient(
         : { status: "missing", heading: null }
     },
     listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
     listNotes: async () => [],
     async readProperties() {
       return { properties: [], title: null, header: null, error: null }

@@ -38,7 +38,7 @@ async function open(page: Page, files: Record<string, string>, name: string) {
 }
 
 const grip = (panel: Locator, key: string) =>
-  panel.getByRole("button", { name: `Move ${key}`, exact: true })
+  panel.getByRole("button", { name: `Options for ${key}`, exact: true })
 
 const keysOf = (panel: Locator) =>
   panel

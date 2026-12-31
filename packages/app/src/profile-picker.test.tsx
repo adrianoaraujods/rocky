@@ -92,6 +92,8 @@ function fakeClient(initial: WorkspaceSettings, hasSaved: boolean) {
       return []
     },
     listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
     listNotes: async () => [],
     async readProperties() {
       return { properties: [], title: null, header: null, error: null }

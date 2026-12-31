@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use rocky_core::{
     FolderStorage, Heading, IndexDelta, NodeKind, NoteSummary, ParentResolution, PluginFolder,
-    PropertyUse, ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TemplateValues,
-    TrashEntry, UnreadLinks, Unreadable, Vault, VaultPath,
+    PropertyType, PropertyTypes, PropertyUse, ResolvedLink, SearchResult, Settings, SheetBacklink,
+    Snippet, TemplateValues, TrashEntry, UnreadLinks, Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -422,6 +422,23 @@ pub async fn list_notes(open: tauri::State<'_, OpenVault>) -> Result<Vec<NoteSum
 #[tauri::command]
 pub async fn list_properties(open: tauri::State<'_, OpenVault>) -> Result<Vec<PropertyUse>> {
     Ok(open.turn("listProperties").await?.list_properties())
+}
+
+/// The type of each property key in the vault (issue #155).
+#[tauri::command]
+pub async fn property_types(open: tauri::State<'_, OpenVault>) -> Result<Vec<PropertyTypes>> {
+    Ok(open.turn("propertyTypes").await?.property_types().await?)
+}
+
+/// Chooses the type of a property for every note.
+#[tauri::command]
+pub async fn set_property_type(
+    open: tauri::State<'_, OpenVault>,
+    key: String,
+    r#type: Option<PropertyType>,
+) -> Result<()> {
+    let mut vault = open.turn("setPropertyType").await?;
+    Ok(vault.set_property_type(&key, r#type).await?)
 }
 
 /// The notes that link to the note at `path`, sorted by path (issue #65):

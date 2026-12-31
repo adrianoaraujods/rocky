@@ -114,13 +114,15 @@ for (const [index, { kind, file, start, end }] of KINDS.entries()) {
         )
 
       // A new one.
-      await field(page, "New property name").fill("done")
-      await picker(page, "done").click()
-      const today = calendar(page).locator("[data-today]")
       const iso = await page.evaluate(() =>
         // Swedish writes dates as ISO does.
         new Date().toLocaleDateString("sv-SE"),
       )
+      await field(page, "New property name").fill("done")
+      await expect(picker(page, "done")).toHaveCount(0)
+      await field(page, "New property value").fill(iso.replace(/..$/, "15"))
+      await picker(page, "done").click()
+      const today = calendar(page).locator("[data-today]")
       await expect(today).toHaveAttribute("data-day", iso)
       await today.getByRole("button").click()
       await expect(field(page, "New property value")).toHaveValue(iso)

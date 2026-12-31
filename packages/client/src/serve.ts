@@ -237,6 +237,10 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().listNotes()
       case "listProperties":
         return open().listProperties()
+      case "propertyTypes":
+        return open().propertyTypes()
+      case "setPropertyType":
+        return open().setPropertyType(...request.args)
       case "search":
         return open().search(...request.args)
       case "pendingText":

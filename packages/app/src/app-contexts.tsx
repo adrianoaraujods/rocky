@@ -5,6 +5,7 @@ import { FileMenuContext } from "./file-menu.tsx"
 import { NoteIconsProvider } from "./note-icons.tsx"
 import { type PdfPlaces, PdfPlacesContext } from "./pdf-places.ts"
 import { PropertyUsesProvider } from "./property-suggestions.tsx"
+import { PropertyTypesProvider } from "./property-types.tsx"
 import { SpellingContext } from "./spelling.tsx"
 import { NoteHistoryContext, ShowInTreeContext } from "./tab-toolbar.tsx"
 import { FrameShortcuts, Keybindings } from "./use-shortcuts.ts"
@@ -41,11 +42,13 @@ export function AppContexts({
               <FileMenuContext value={fileMenu}>
                 <NoteIconsProvider {...content}>
                   <PropertyUsesProvider {...content}>
-                    <PdfPlacesContext value={pdfPlaces}>
-                      <SpellingContext value={spelling}>
-                        {children}
-                      </SpellingContext>
-                    </PdfPlacesContext>
+                    <PropertyTypesProvider {...content}>
+                      <PdfPlacesContext value={pdfPlaces}>
+                        <SpellingContext value={spelling}>
+                          {children}
+                        </SpellingContext>
+                      </PdfPlacesContext>
+                    </PropertyTypesProvider>
                   </PropertyUsesProvider>
                 </NoteIconsProvider>
               </FileMenuContext>

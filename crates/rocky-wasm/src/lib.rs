@@ -289,6 +289,31 @@ export interface PropertyUse {
   values: { value: string; notes: number }[]
 }
 
+/** What a property key holds in the whole vault. */
+export type PropertyType =
+  | "checkbox"
+  | "date"
+  | "datetime"
+  | "list"
+  | "number"
+  | "text"
+
+/**
+ * What is known of the type of a property key. The first there is of `chosen`,
+ * `obsidian` and `used` is the key's.
+ */
+export interface PropertyTypes {
+  key: string
+  /** How many notes have the key, whatever it holds. */
+  notes: number
+  /** The one the user chose. */
+  chosen?: PropertyType
+  /** The one it has in Obsidian. */
+  obsidian?: PropertyType
+  /** The one most notes use. None when all they hold is empty or nested. */
+  used?: PropertyType
+}
+
 /** A cell of a spreadsheet with a link. */
 export interface SheetBacklink {
   path: string;
@@ -1077,6 +1102,45 @@ impl Vault {
             .list_properties()
             .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
             .map_err(JsValue::from)
+    }
+
+    /// The type of each property key that a note uses or that has one, but for
+    /// reserved keys.
+    #[wasm_bindgen(js_name = propertyTypes, unchecked_return_type = "Promise<PropertyTypes[]>")]
+    pub fn property_types(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            vault
+                .property_types()
+                .await
+                .map_err(to_js)?
+                .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+                .map_err(JsValue::from)
+        })
+    }
+
+    /// Chooses the type of the property `key` for every note; `null` leaves it
+    /// to what the notes use.
+    #[wasm_bindgen(js_name = setPropertyType, unchecked_return_type = "Promise<void>")]
+    pub fn set_property_type(
+        &self,
+        key: String,
+        #[wasm_bindgen(js_name = type, unchecked_param_type = "PropertyType | null")]
+        chosen: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let chosen = serde_wasm_bindgen::from_value(chosen).map_err(|error| {
+                named_error(
+                    "InvalidProperties",
+                    &format!("not a property type: {error}"),
+                )
+            })?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.set_property_type(&key, chosen).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
     }
 
     /// The notes that link to the note at `path`, sorted by path (issue

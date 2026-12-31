@@ -70,7 +70,7 @@ const panelWith = (inText: boolean, writeError?: string) => (
   />
 )
 
-const grips = () => screen.queryAllByRole("button", { name: /^Move / })
+const grips = () => screen.queryAllByRole("button", { name: /^Options for / })
 const still = (props: { read: NoteProperties; readOnly: boolean }) => (
   <PropertiesPanel {...props} onMove={() => {}} onChange={() => {}} />
 )
@@ -142,7 +142,7 @@ describe("the properties panel", () => {
     )
     const order = () =>
       [...container.querySelectorAll("dt")].map((name) => name.textContent)
-    const grip = screen.getByRole("button", { name: "Move a" })
+    const grip = screen.getByRole("button", { name: "Options for a" })
     act(() => grip.focus())
     await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
     expect(order()).toEqual(["b", "a", "c"])
@@ -214,8 +214,7 @@ describe("the properties panel", () => {
 
     await user.clear(field("rating"))
     await user.type(field("rating"), "5{Enter}")
-    await user.clear(field("done"))
-    await user.type(field("done"), "true{Enter}")
+    await user.click(screen.getByRole("checkbox", { name: "done" }))
     expect(onSave).toHaveBeenLastCalledWith([
       { key: "rating", value: 5 },
       { key: "done", value: true },

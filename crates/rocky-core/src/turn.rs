@@ -30,10 +30,10 @@ impl Turn {
             | "readProperties" | "writeProperties" | "exportVault" | "recentVaults"
             | "removeRecentVault" | "lastVault" => Self::Files,
             "resolveLink" | "resolveParent" | "linkTarget" | "noteHeadings" | "listNotes"
-            | "listProperties" | "search" | "pendingText" | "contentHash" | "setText"
-            | "clearText" | "backlinks" | "sheetBacklinks" | "unreadLinks" | "unreadable"
-            | "usedBy" | "dependents" | "trashed" | "renameRewrites" | "moveRewrites"
-            | "drawingConversion" => Self::Notes,
+            | "listProperties" | "propertyTypes" | "search" | "pendingText" | "contentHash"
+            | "setText" | "clearText" | "backlinks" | "sheetBacklinks" | "unreadLinks"
+            | "unreadable" | "usedBy" | "dependents" | "trashed" | "renameRewrites"
+            | "moveRewrites" | "drawingConversion" => Self::Notes,
             _ => Self::Changes,
         }
     }
@@ -49,6 +49,7 @@ mod tests {
             "backlinks",
             "listNotes",
             "listProperties",
+            "propertyTypes",
             "resolveLink",
             "search",
             "trashed",
@@ -62,7 +63,14 @@ mod tests {
 
     #[test]
     fn one_that_rewrites_links_or_is_not_known_goes_before_the_later_ones() {
-        for call in ["rename", "moveTo", "trash", "writeSettings", "newCall"] {
+        for call in [
+            "rename",
+            "moveTo",
+            "trash",
+            "writeSettings",
+            "setPropertyType",
+            "newCall",
+        ] {
             assert_eq!(Turn::of(call), Turn::Changes, "{call}");
         }
     }

@@ -34,10 +34,10 @@ impl<S: Storage> Vault<S> {
         let mut keys: HashMap<&str, (usize, HashMap<&str, usize>)> = HashMap::new();
         let notes = self.index.notes().iter();
         for (_, note) in notes.filter(|(path, _)| self.offers(path) && !self.is_template(path)) {
-            for (key, values) in &note.properties {
-                let (uses, known) = keys.entry(key).or_default();
+            for property in &note.properties {
+                let (uses, known) = keys.entry(&property.key).or_default();
                 *uses += 1;
-                for value in values {
+                for value in &property.values {
                     *known.entry(value).or_default() += 1;
                 }
             }

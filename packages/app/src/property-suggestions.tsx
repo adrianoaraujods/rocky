@@ -14,6 +14,7 @@ import {
 } from "react"
 
 import { readIsoDate } from "./iso-date.ts"
+import { useVaultAnswer } from "./use-vault-answer.ts"
 
 /** The keys Rocky gives meaning to, suggested before any note has them. */
 const RESERVED = ["title", "aliases", "tags", "icon", "cssclasses", "parents"]
@@ -41,34 +42,12 @@ export function PropertyUsesProvider({
   revision: number
   children: ReactNode
 }) {
-  const [wanting, setWanting] = useState(0)
-  const [read, setRead] = useState<{
-    vault: VaultRef
-    uses: readonly PropertyUse[]
-  }>()
-  const wanted = wanting > 0
-  useEffect(() => {
-    if (!client || !vault || !wanted) return
-    let stale = false
-    client.listProperties().then(
-      (uses) => {
-        if (!stale) setRead({ vault, uses })
-      },
-      // Only suggestions: what is known stays, and the next field asks again.
-      (cause: unknown) =>
-        console.warn(`The properties could not be listed: ${String(cause)}`),
-    )
-    return () => {
-      stale = true
-    }
-    // A new revision means the vault changed, so what was read may be old.
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies
-  }, [client, vault, revision, wanted])
-  const [want] = useState(() => () => {
-    setWanting((count) => count + 1)
-    return () => setWanting((count) => count - 1)
-  })
-  const uses = read && read.vault === vault ? read.uses : undefined
+  const { answer: uses, want } = useVaultAnswer(
+    vault,
+    revision,
+    "The properties",
+    client && (() => client.listProperties()),
+  )
   const value = useMemo(() => ({ uses, want }), [uses, want])
   return <PropertyUsesContext value={value}>{children}</PropertyUsesContext>
 }

@@ -93,6 +93,8 @@ export function createWorkerClient(port: Port): Client {
     noteHeadings: (path) => call("noteHeadings", path),
     listNotes: () => call("listNotes"),
     listProperties: () => call("listProperties"),
+    propertyTypes: () => call("propertyTypes"),
+    setPropertyType: (key, type) => call("setPropertyType", key, type),
     search: (query) => call("search", query),
     pendingText: (documentType) => call("pendingText", documentType),
     contentHash: (path) => call("contentHash", path),

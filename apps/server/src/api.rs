@@ -15,9 +15,9 @@ use axum::routing::{get, post};
 use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
-    DocumentType, FolderStorage, Heading, NoteSummary, ParentResolution, PluginFolder, PropertyUse,
-    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TemplateValues, TrashEntry,
-    TreeChanges, UnreadLinks, Unreadable, Vault, VaultPath,
+    DocumentType, FolderStorage, Heading, NoteSummary, ParentResolution, PluginFolder,
+    PropertyType, PropertyTypes, PropertyUse, ResolvedLink, SearchResult, Settings, SheetBacklink,
+    Snippet, TemplateValues, TrashEntry, TreeChanges, UnreadLinks, Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -133,6 +133,8 @@ pub fn router(state: State) -> Router {
         .route("/vault/noteHeadings", post(note_headings))
         .route("/vault/listNotes", post(list_notes))
         .route("/vault/listProperties", post(list_properties))
+        .route("/vault/propertyTypes", post(property_types))
+        .route("/vault/setPropertyType", post(set_property_type))
         .route("/vault/search", post(search))
         .route("/vault/pendingText", post(pending_text))
         .route("/vault/contentHash", post(content_hash))
@@ -504,6 +506,27 @@ async fn list_notes(Extract(state): Extract<State>) -> Result<Vec<NoteSummary>> 
 /// Each property key with its values and how many notes use them.
 async fn list_properties(Extract(state): Extract<State>) -> Result<Vec<PropertyUse>> {
     Ok(Json(state.vault.lock().await.list_properties()))
+}
+
+/// The type of each property key in the vault (issue #155).
+async fn property_types(Extract(state): Extract<State>) -> Result<Vec<PropertyTypes>> {
+    Ok(Json(state.vault.lock().await.property_types().await?))
+}
+
+#[derive(Deserialize)]
+struct SetPropertyType {
+    key: String,
+    r#type: Option<PropertyType>,
+}
+
+/// Chooses the type of a property for every note.
+async fn set_property_type(
+    Extract(state): Extract<State>,
+    Json(args): Json<SetPropertyType>,
+) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault.set_property_type(&args.key, args.r#type).await?;
+    Ok(Json(()))
 }
 
 /// The notes that link to the note at `path`, sorted by path (issue #65).

@@ -15,7 +15,7 @@ use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 
 use crate::drawing::{Drawing, EMPTY_DRAWING};
 use crate::markdown::{atx_title, with_line_feeds};
-use crate::{DocumentType, Error, Result, yaml_edit};
+use crate::{DocumentType, Error, PropertyType, Result, yaml_edit};
 
 /// The keys Rocky gives meaning to. Every other key is an attribute.
 pub const RESERVED_PROPERTIES: [&str; 6] =
@@ -92,6 +92,18 @@ pub enum Value {
     String(String),
     List(Vec<Value>),
     Map(Vec<(String, Value)>),
+}
+
+/// What the index keeps of a property.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IndexedProperty {
+    pub key: String,
+    /// The values it holds as text, each once: a list's items, or its one
+    /// value. What does not fit in a field is left out: it is nested, blank,
+    /// very long or has several lines.
+    pub values: Vec<String>,
+    /// The type of its value.
+    pub holds: Option<PropertyType>,
 }
 
 /// Entries of which each key has one, also when there are thousands.
@@ -233,10 +245,8 @@ impl Properties {
         }
     }
 
-    /// Every key, in order, with the values it holds as text, each once: a
-    /// list's items, or its one value. What does not fit in a field is left
-    /// out: it is nested, blank, very long or has several lines.
-    pub(crate) fn field_texts(&self) -> Vec<(String, Vec<String>)> {
+    /// Every key, in order, with what the index keeps of its value.
+    pub(crate) fn indexed(&self) -> Vec<IndexedProperty> {
         /// In bytes. Anything longer is prose, not a name to use again.
         const LONGEST: usize = 200;
         let text = |value: &Value| {
@@ -259,7 +269,11 @@ impl Properties {
                 let mut texts: Vec<String> = values.iter().filter_map(text).collect();
                 texts.sort_unstable();
                 texts.dedup();
-                (key.to_owned(), texts)
+                IndexedProperty {
+                    key: key.to_owned(),
+                    values: texts,
+                    holds: PropertyType::of(value),
+                }
             })
             .collect()
     }

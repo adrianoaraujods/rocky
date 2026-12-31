@@ -110,6 +110,8 @@ function fakeClient(): Client {
     createChildNote: unused,
     readProperties: unused,
     listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,

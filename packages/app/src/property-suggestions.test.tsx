@@ -114,6 +114,8 @@ it("suggests a key's values from when its field has the focus, and as others are
       use("mood", "x"),
     ],
   )
+  // Past its icon.
+  await user.tab()
   await user.tab()
   expect(document.activeElement).toBe(field("status"))
   await offers("done")

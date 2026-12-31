@@ -320,6 +320,8 @@ function memoryVault(files: Record<string, string>) {
       return { path: child, parent, rewrites }
     },
     listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
     listNotes: async () =>
       Object.keys(files)
         .filter(isNote)

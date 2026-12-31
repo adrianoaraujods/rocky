@@ -12,7 +12,7 @@ use crate::drawing::Drawing;
 use crate::headings::Heading;
 use crate::links::Link;
 use crate::markdown::{extract_markdown_headings, extract_markdown_links};
-use crate::properties::header_span;
+use crate::properties::{IndexedProperty, header_span};
 use crate::property_links::{header_links, parent_links};
 use crate::source::read_source;
 use crate::spreadsheet::{LARGEST_FILE, SheetLinks, TOO_LARGE};
@@ -30,9 +30,8 @@ pub(crate) struct NoteIndex {
     pub aliases: Vec<String>,
     /// The `icon` property: a name, an emoji or characters.
     pub icon: Option<String>,
-    /// Every property's key, with the values in it that a field can hold, as
-    /// text and each once.
-    pub properties: Vec<(String, Vec<String>)>,
+    /// Every property, in order.
+    pub properties: Vec<IndexedProperty>,
     /// The `parents` targets. They resolve against the current index
     /// whenever the tree is built, so moves and newly-created parents cannot
     /// leave a resolved clone edge stale (issue #69).
@@ -142,7 +141,7 @@ impl NoteIndex {
             title: properties.title().map(str::to_owned),
             aliases: owned(properties.aliases()),
             icon: properties.icon().map(str::to_owned),
-            properties: properties.field_texts(),
+            properties: properties.indexed(),
             parents: header_span(text, format)
                 .map(|span| parent_links(text, span.yaml, properties))
                 .unwrap_or_default(),
@@ -172,7 +171,7 @@ impl NoteIndex {
             title: properties.title().map(str::to_owned),
             aliases: aliases.into_iter().map(str::to_owned).collect(),
             icon: properties.icon().map(str::to_owned),
-            properties: properties.field_texts(),
+            properties: properties.indexed(),
             parents: drawing
                 .header()
                 .map(|span| parent_links(text, span.yaml, properties))
