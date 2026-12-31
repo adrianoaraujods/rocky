@@ -208,6 +208,10 @@ _Avoid_: Contents, summary, table of contents (as the tool's name)
 A file or folder whose name starts with a dot, or that is inside such a folder. It is in the vault index, but the tree and search leave it out unless the user asks for it, with one choice for the tree (and the folders a file can be moved to) and another for search, quick open and the link picker.
 _Avoid_: Ignored file (an ignore pattern takes a file out of the index)
 
+**Writing menu**:
+The menu of a note's text, from a right click, a long press or the keyboard's menu key: links, formats, kinds of paragraph, things to insert and the clipboard. It writes the note's own syntax, and leaves out what that syntax lacks: a Typst note has no external link, task list or callout there, and all that is written in it compiles in plain Typst (ADR-0024). Each item is also a command. In a table's cell its items come after those of the row and column.
+_Avoid_: Context menu (every menu from a right click is one), formatting toolbar
+
 **Template**:
 Any file in the vault's templates folder (`Templates`, unless the workspace settings name another), used to start a new file or to fill in part of a note. Its marks, `{{ title }}`, `{{ today }}` and `{{ now }}`, are filled in for the new file or the note it is inserted in, and the first `{{ cursor }}` in a note's text is where the cursor goes; `{{ today("DD/MM/YYYY") }}` gives a date another form, and `\{{` is a plain `{{`. **Insert template…** puts one in the open note, of the same type: its text at the cursor, and its properties merged, where the note's own values win and lists are combined. It stays what it is: a template that is a note is still a note, opened, searched and linked to, but its properties are not suggested for other notes, and an alias with a mark is no name. Templates are a built-in plugin, on by default.
 _Avoid_: Profile, Typst template (a Typst file that notes import)
