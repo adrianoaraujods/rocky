@@ -6,10 +6,12 @@ import {
   dragScrollStep,
   dropFolder,
   dropVerdict,
+  folderShowing,
   movedIds,
   rowShowing,
   treeMove,
-  treeRows,
+  rowsOf,
+  treeLines,
   typeAhead,
 } from "./tree-rows.ts"
 
@@ -38,11 +40,16 @@ const nodes = [
   note("photo.png", { kind: "file" }),
 ]
 const rows = (opened?: string[]) =>
-  treeRows(nodes, {
-    root: "",
-    opened: opened ? new Map(opened.map((id) => [id, true])) : "all",
-    visible: (node) => node.kind !== "file",
-  })
+  rowsOf(
+    treeLines(
+      { children: nodes },
+      {
+        root: "",
+        opened: opened ? new Map(opened.map((id) => [id, true])) : "all",
+        visible: (node) => node.kind !== "file",
+      },
+    ),
+  )
 const ids = (opened?: string[]) => rows(opened).map((row) => row.id)
 
 describe("treeRows", () => {
@@ -146,7 +153,12 @@ describe("a folder's settings", () => {
     { ...folder("Work", [note("Work/Ideas.typ")]), title: "Business" },
   ]
   const shown = (opened: [string, boolean][]) =>
-    treeRows(set, { root: "", opened: new Map(opened), visible: () => true })
+    rowsOf(
+      treeLines(
+        { children: set },
+        { root: "", opened: new Map(opened), visible: () => true },
+      ),
+    )
 
   it("open it until the user opens or closes it", () => {
     expect(shown([]).map((row) => row.id)).toEqual([
@@ -163,6 +175,81 @@ describe("a folder's settings", () => {
   it("let it be found by its title and by its name", () => {
     expect(typeAhead(shown([]), "Archive", "bus")?.id).toBe("Work")
     expect(typeAhead(shown([]), "Archive", "wor")?.id).toBe("Work")
+  })
+})
+
+describe("the order and the extras of a folder", () => {
+  const top = {
+    extras: [
+      { at: 0, separator: "First" },
+      { at: 1, link: "https://www.example.com/" },
+      { at: 3, separator: "" },
+    ],
+    children: [
+      note("b.typ", { showAs: "Bee" }),
+      {
+        ...folder("In", [note("In/x.typ"), note("In/.y.typ")]),
+        inline: true,
+        extras: [{ at: 1, separator: "Inside" }],
+      },
+      note("a.typ"),
+    ],
+  }
+  const lines = (visible: (node: TreeNode) => boolean = () => true) =>
+    treeLines(top, { root: "", opened: new Map(), visible })
+  const shown = lines().map((line) =>
+    "separator" in line ? `-${line.separator}` : (line.node?.path ?? line.id),
+  )
+
+  it("shows what is in a folder in its place, its note too", () => {
+    expect(shown).toEqual([
+      "-First",
+      "b.typ",
+      ">extra 1",
+      "In/In.typ",
+      "In/x.typ",
+      "-Inside",
+      "In/.y.typ",
+      "a.typ",
+      "-",
+    ])
+    // Files dropped or made there go in that folder.
+    expect(rowsOf(lines()).map(dropFolder)).toEqual([
+      "",
+      "",
+      "In",
+      "In",
+      "In",
+      "",
+    ])
+    expect(folderShowing(rowsOf(lines()), "In", "")).toBe("")
+  })
+
+  it("counts the items and not the separators, which the keys skip", () => {
+    const listed = rowsOf(lines())
+    expect(listed.map(({ position }) => position)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(listed.every(({ siblings }) => siblings === 6)).toBe(true)
+    expect(treeMove(listed, "In/x.typ", "ArrowDown")).toEqual({
+      type: "focus",
+      id: "In/.y.typ",
+    })
+    expect(treeMove(listed, "b.typ", "Home")).toBeUndefined()
+  })
+
+  it("keeps the separators in their place beside what is not visible", () => {
+    expect(
+      lines(({ path }) => path !== "b.typ" && path !== "In").map((line) =>
+        "separator" in line ? line.separator : line.id,
+      ),
+    ).toEqual(["First", ">extra 1", "a.typ", ""])
+  })
+
+  it("lets items be found by the name they are shown with", () => {
+    const listed = rowsOf(lines())
+    expect(typeAhead(listed, "b.typ", "exa")?.link?.link).toBe(
+      "https://www.example.com/",
+    )
+    expect(typeAhead(listed, "a.typ", "bee")?.id).toBe("b.typ")
   })
 })
 

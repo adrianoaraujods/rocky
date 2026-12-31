@@ -57,7 +57,7 @@ import {
   useFocusLeavesHidden,
   useHiddenProperties,
 } from "./use-hidden-properties.ts"
-import { usePropertyDrag } from "./use-property-drag.ts"
+import { useRowDrag } from "./use-row-drag.ts"
 
 /** Reserved properties that hold a list of text (ADR-0020). */
 const LISTS: ReadonlySet<string> = new Set([
@@ -198,7 +198,7 @@ export function PropertiesPanel({
     setEdited(key)
     onMove(key, before)
   }
-  const { drag, press } = usePropertyDrag(list, movable, move)
+  const { drag, press } = useRowDrag(list, movable, move)
   const choosing = useRef(0)
   const keep = (key: string, choice: Promise<void>, failed: string) => {
     const request = ++choosing.current

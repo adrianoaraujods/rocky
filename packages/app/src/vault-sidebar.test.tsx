@@ -111,6 +111,7 @@ function fakeClient(): Client {
     folderSettings: async () => ({
       settings: { templates: {} },
       inherited: {},
+      items: [],
     }),
     changeFolderSettings: async () => {},
     listNotes: unused,
@@ -283,6 +284,7 @@ function moveFakeClient(
     folderSettings: async () => ({
       settings: { templates: {} },
       inherited: {},
+      items: [],
     }),
     changeFolderSettings: async () => {},
     listNotes: unused,
@@ -461,6 +463,7 @@ function linkFakeClient(
     folderSettings: async () => ({
       settings: { templates: {} },
       inherited: {},
+      items: [],
     }),
     changeFolderSettings: async () => {},
     listNotes: unused,

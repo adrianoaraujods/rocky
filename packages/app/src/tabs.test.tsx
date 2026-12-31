@@ -144,6 +144,7 @@ function fakeClient(): Client {
     folderSettings: async () => ({
       settings: { templates: {} },
       inherited: {},
+      items: [],
     }),
     changeFolderSettings: async () => {},
     listNotes: unused,

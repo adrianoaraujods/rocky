@@ -2,7 +2,8 @@ import type { PointerEvent as ReactPointerEvent } from "react"
 
 import type { Point } from "./tab-drop.ts"
 
-// Rocky: a drag inside the app, of a tab (issue #83, ADR-0028) or a property.
+// Rocky: a drag inside the app, of a tab (issue #83, ADR-0028), a property or an item
+// of a folder.
 // It uses pointer events with capture, not HTML5 drag and drop: that one is
 // unreliable in WebKitGTK, and a sandboxed frame or a PDF would swallow its
 // events.

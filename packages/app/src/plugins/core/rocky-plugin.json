@@ -75,6 +75,11 @@
         "keywords": ["title", "icon", "template", "directory"]
       },
       {
+        "id": "reorder-items",
+        "title": "Reorder the items of the open file's folder…",
+        "keywords": ["order", "sort", "separator", "link", "directory"]
+      },
+      {
         "id": "copy-vault-path",
         "title": "Copy the open file's path from the vault folder",
         "keywords": ["clipboard"]

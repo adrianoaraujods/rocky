@@ -141,6 +141,7 @@ function fakeClient(start: Partial<WorkspaceSettings>) {
     folderSettings: async () => ({
       settings: { templates: {} },
       inherited: {},
+      items: [],
     }),
     changeFolderSettings: async () => {},
     listNotes: unused,

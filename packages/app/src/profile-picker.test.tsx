@@ -99,6 +99,7 @@ function fakeClient(initial: WorkspaceSettings, hasSaved: boolean) {
     folderSettings: async () => ({
       settings: { templates: {} },
       inherited: {},
+      items: [],
     }),
     changeFolderSettings: async () => {},
     listNotes: async () => [],

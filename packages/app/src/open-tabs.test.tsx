@@ -327,6 +327,7 @@ function memoryVault(files: Record<string, string>) {
     folderSettings: async () => ({
       settings: { templates: {} },
       inherited: {},
+      items: [],
     }),
     changeFolderSettings: async () => {},
     listNotes: async () =>

@@ -1,7 +1,19 @@
-import type { FolderChanges, FolderDetails, TreeNode } from "@rocky/client"
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import type {
+  FolderChanges,
+  FolderDetails,
+  FolderItem,
+  TreeNode,
+} from "@rocky/client"
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, expect, it } from "vitest"
+import type { ComponentProps } from "react"
+import { afterEach, describe, expect, it } from "vitest"
 
 import { FolderSettingsDialog } from "./folder-settings-dialog.tsx"
 import { newFileTypes } from "./new-files.ts"
@@ -30,7 +42,11 @@ const tree = node("", "folder", [
   },
 ])
 
-async function show(details: Partial<FolderDetails>, folder = "Work") {
+async function show(
+  details: Partial<FolderDetails>,
+  folder = "Work",
+  more: Partial<ComponentProps<typeof FolderSettingsDialog>> = {},
+) {
   const changes: FolderChanges[] = []
   const state = { closed: 0, failure: undefined as string | undefined }
   render(
@@ -39,6 +55,7 @@ async function show(details: Partial<FolderDetails>, folder = "Work") {
         folderSettings: async () => ({
           settings: { templates: {} },
           inherited: {},
+          items: [],
           ...details,
         }),
         listNotes: async () => [
@@ -55,9 +72,10 @@ async function show(details: Partial<FolderDetails>, folder = "Work") {
         if (state.failure) throw new Error(state.failure)
         changes.push(change)
       }}
+      {...more}
     />,
   )
-  await screen.findByLabelText("Typst note")
+  await screen.findByRole("tab", { name: "Items" })
   return { changes, state, user: userEvent.setup() }
 }
 
@@ -158,4 +176,146 @@ it("has only templates for the vault itself", async () => {
   await show({}, "")
   expect(screen.queryByLabelText("Title")).toBeNull()
   expect(screen.queryByLabelText("Folder note")).toBeNull()
+})
+
+const names = () =>
+  screen
+    .getAllByRole("button", { name: /^Move / })
+    .map((handle) => handle.getAttribute("aria-label")?.slice(5))
+const handle = (name: string) =>
+  screen.getByRole("button", { name: `Move ${name}` })
+/** Picks `action` in the menu of the item `name`. */
+async function pick(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  action: string,
+) {
+  await user.click(screen.getByRole("button", { name: `Options for ${name}` }))
+  await user.click(await screen.findByText(action))
+}
+
+describe("the items", () => {
+  const files = ["Deep", "Ideas.typ", "Plan.typ", ".secret"]
+  const work = node("Work", "folder", [
+    node("Work/Deep", "folder"),
+    node("Work/Ideas.typ"),
+    node("Work/Plan.typ"),
+    node("Work/.secret", "file"),
+  ])
+  const paths = files.map((path) => ({ path }))
+  const seen = paths.slice(0, 3)
+
+  const showItems = async (items: FolderItem[] = paths) => {
+    const shown = await show({ items }, "Work", {
+      tree: node("", "folder", [work]),
+      startsAt: "items",
+      visible: ({ name }) => !name.startsWith("."),
+      client: {
+        folderSettings: async () => ({
+          settings: { templates: {} },
+          inherited: {},
+          items,
+        }),
+        listNotes: async () => [
+          { path: "Work/Ideas.typ", title: "All ideas", aliases: ["Thoughts"] },
+        ],
+      },
+    })
+    await screen.findByRole("list", { name: "Items" })
+    return shown
+  }
+  it("are moved with the keyboard, and written once confirmed", async () => {
+    const { user, changes } = await showItems()
+    expect(names()).toEqual(["Deep", "Ideas", "Plan"])
+    handle("Deep").focus()
+    await user.keyboard("{ArrowDown}{ArrowDown}")
+    expect(document.activeElement).toBe(handle("Plan"))
+    await user.keyboard("{Alt>}{ArrowUp}{/Alt}")
+    expect(names()).toEqual(["Deep", "Plan", "Ideas"])
+    expect(document.activeElement).toBe(handle("Plan"))
+    expect(screen.getByRole("status").textContent).toBe("Plan: 2 of 3")
+    await user.keyboard("{Alt>}{Home}{/Alt}")
+    expect(names()).toEqual(["Plan", "Deep", "Ideas"])
+    expect(changes).toEqual([])
+    await user.click(confirm())
+    // The hidden file is left out of both.
+    expect(changes).toEqual([
+      {
+        items: {
+          from: seen,
+          to: [{ path: "Plan.typ" }, { path: "Deep" }, { path: "Ideas.typ" }],
+        },
+      },
+    ])
+  })
+
+  it("get separators and links after the row the keys were on", async () => {
+    const { user, changes } = await showItems()
+    handle("Deep").focus()
+    await user.click(screen.getByRole("button", { name: "Add separator" }))
+    await user.type(
+      await screen.findByLabelText("Label (optional)"),
+      "Rest{Enter}",
+    )
+    await waitFor(() => expect(document.activeElement).toBe(handle("Rest")))
+    await user.click(screen.getByRole("button", { name: "Add link" }))
+    await user.type(
+      await screen.findByLabelText("Address"),
+      "javascript:x{Enter}",
+    )
+    expect((await screen.findByRole("alert")).textContent).toContain("https://")
+    await user.clear(screen.getByLabelText("Address"))
+    await user.type(screen.getByLabelText("Address"), "example.com{Enter}")
+    expect(names()).toEqual(["Deep", "Rest", "example.com", "Ideas", "Plan"])
+    await pick(user, "Rest", "Edit…")
+    await user.clear(await screen.findByLabelText("Label (optional)"))
+    await user.click(screen.getByRole("button", { name: "Done" }))
+    await pick(user, "example.com", "Remove")
+    expect(changes).toEqual([])
+    await user.click(confirm())
+    expect(changes[0]?.items?.to).toEqual([
+      { path: "Deep" },
+      { separator: "" },
+      { path: "Ideas.typ" },
+      { path: "Plan.typ" },
+    ])
+  })
+
+  it("show a note as one of its names, and a folder as its contents", async () => {
+    const { user, changes } = await showItems([
+      { path: "Deep" },
+      { path: "Ideas.typ", showAs: "Gone" },
+    ])
+    // It has no such name any more.
+    await waitFor(() => expect(names()).toEqual(["Deep", "Ideas"]))
+    await pick(user, "Ideas", "Show as Thoughts")
+    await waitFor(() => expect(names()).toEqual(["Deep", "Thoughts"]))
+    await pick(user, "Deep", "Show its contents here")
+    await user.click(confirm())
+    expect(changes[0]?.items?.to).toEqual([
+      { path: "Deep", inline: true },
+      { path: "Ideas.typ", showAs: "Thoughts" },
+    ])
+  })
+
+  it("are sorted by name once the user knows what goes with that", async () => {
+    const items = [{ path: "Plan.typ" }, { separator: "S" }, { path: "Deep" }]
+    const { user, changes } = await showItems(items)
+    await user.click(screen.getByRole("button", { name: "Sort by name" }))
+    const asked = await screen.findByRole("dialog", { name: "Sort by name?" })
+    expect(asked.textContent).toContain("1 separator")
+    await user.click(
+      within(asked).getByRole("button", { name: "Sort by name" }),
+    )
+    await waitFor(() => expect(names()).toEqual(["Deep", "Plan"]))
+    await user.click(confirm())
+    expect(changes).toEqual([{ items: { from: items, to: null } }])
+  })
+
+  it("are drawn only where they can be seen in a large folder", async () => {
+    await showItems(
+      Array.from({ length: 5000 }, (_, at) => ({ path: `Note ${at}.typ` })),
+    )
+    expect(names().length).toBeLessThan(200)
+  })
 })

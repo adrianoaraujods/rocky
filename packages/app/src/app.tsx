@@ -1874,6 +1874,10 @@ export function App({
               setOpenVaultRef(ref)
               listedVault.current = undefined
             }}
+            onOpenWebLink={(url, system) => {
+              openWebAnywhere(url, system)
+              closeCover()
+            }}
             activePath={openFilePath}
             root={tab.content.root ?? ""}
             onRootChange={(root) =>
@@ -2000,11 +2004,7 @@ export function App({
             <PdfOutline
               file={focusedTab.content.file}
               active={active}
-              onOpenWeb={(url, system) => {
-                if (openWebLink(url, system)) return
-                if (openExternal) void openInBrowser(url)
-                else window.open(url, "_blank", "noopener,noreferrer")
-              }}
+              onOpenWeb={openWebAnywhere}
               onWent={closeCover}
             />
           )
@@ -2209,6 +2209,13 @@ export function App({
     } catch (cause) {
       setNotice(`${url} could not be opened: ${String(cause)}`)
     }
+  }
+
+  /** Opens a web link of something that is no page's own link. */
+  function openWebAnywhere(url: string, system: boolean) {
+    if (openWebLink(url, system)) return
+    if (openExternal) void openInBrowser(url)
+    else window.open(url, "_blank", "noopener,noreferrer")
   }
 
   /**

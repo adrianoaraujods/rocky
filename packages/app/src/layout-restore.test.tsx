@@ -146,6 +146,7 @@ function fakeClient(saved: string | null = null): [Client, FakeVault] {
     folderSettings: async () => ({
       settings: { templates: {} },
       inherited: {},
+      items: [],
     }),
     changeFolderSettings: async () => {},
     listNotes: unused,

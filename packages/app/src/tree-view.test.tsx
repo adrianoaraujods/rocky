@@ -1269,6 +1269,7 @@ describe("A row's menu", () => {
       "Move folder to…",
       "Change icon",
       "Folder settings…",
+      "Reorder items…",
       "Collapse all",
       "Root file tree here",
       "DeleteDelete",

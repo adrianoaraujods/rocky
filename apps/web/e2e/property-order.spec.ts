@@ -231,7 +231,7 @@ test.describe("with a finger", () => {
       .toBe(0)
     const from = await middle("key24")
     await touch("touchStart", [from])
-    await expect(page.locator("html[data-property-drag]")).toHaveCount(1)
+    await expect(page.locator("html[data-row-drag]")).toHaveCount(1)
     const to = await halfOf(panel, "key22", "upper")
     for (let step = 1; step <= 6; step++)
       await touch("touchMove", [

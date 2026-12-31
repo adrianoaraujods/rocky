@@ -2,6 +2,7 @@ import type {
   Client,
   FolderChanges,
   FolderDetails,
+  FolderItem,
   NoteSummary,
   TreeNode,
 } from "@rocky/client"
@@ -10,10 +11,12 @@ import { Button } from "@rocky/ui/components/button"
 import { AppDialog, type AppDialogProps } from "@rocky/ui/components/dialog"
 import { Input } from "@rocky/ui/components/input"
 import { NativeSelect } from "@rocky/ui/components/native-select"
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@rocky/ui/components/tabs"
 import { FolderIcon } from "lucide-react"
 import {
   type ReactNode,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -21,6 +24,7 @@ import {
   useState,
 } from "react"
 
+import { FolderItems, type FolderOrder, orderOf } from "./folder-items.tsx"
 import { IconDialog } from "./icon-dialog.tsx"
 import type { NewFileType } from "./new-files.ts"
 import { IconOf, useIconOf } from "./note-icons.tsx"
@@ -35,6 +39,10 @@ export type FolderSettingsDialogProps = {
   tree: TreeNode
   /** The folder; "" is the vault itself. */
   folder: string
+  /** The tab it opens on. */
+  startsAt?: "settings" | "items"
+  /** Whether the file tree shows a node. */
+  visible?: (node: TreeNode) => boolean
   /** The types of note that new ones can have. */
   types: readonly NewFileType[]
   /** The folder the templates are in; undefined while templates are off. */
@@ -53,16 +61,19 @@ type Chosen = {
   index: string | undefined
   open: boolean
   templates: Record<string, string | false | undefined>
+  order: FolderOrder
 }
 
 const nameIn = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 
 const firstField = (form: HTMLFormElement | null) =>
-  form?.querySelector<HTMLElement>("input, select")
+  form?.querySelector<HTMLElement>(
+    "input, select, [data-item] button:not([tabindex='-1'])",
+  )
 
 /** What of `now` is not in the settings that were read. */
 function changesOf(
-  { settings }: FolderDetails,
+  { settings, items }: FolderDetails,
   now: Chosen,
 ): FolderChanges | undefined {
   const changes: FolderChanges = {}
@@ -78,6 +89,9 @@ function changesOf(
     changes.templates = Object.fromEntries(
       templates.map(([type, template]) => [type, template ?? null]),
     )
+  const to = now.order.items.map(({ item }) => item)
+  if (JSON.stringify(to) !== JSON.stringify(items))
+    changes.items = { from: items, to: now.order.sorted ? null : to }
   return Object.keys(changes).length > 0 ? changes : undefined
 }
 
@@ -87,6 +101,8 @@ export function FolderSettingsDialog({
   client,
   tree,
   folder,
+  startsAt = "settings",
+  visible = () => true,
   types,
   templatesFolder,
   finalFocus,
@@ -99,7 +115,18 @@ export function FolderSettingsDialog({
   const [saving, setSaving] = useState(false)
   const [pickingIcon, setPickingIcon] = useState(false)
   const form = useRef<HTMLFormElement>(null)
+  const node = folderAt(tree, folder)
+  const notes = useNotes(client)
 
+  // The rest stays where it is in the folder's file.
+  const listed = useEffectEvent((items: readonly FolderItem[]) => {
+    const hidden = new Set(
+      node?.children.flatMap((child) =>
+        child.clone || visible(child) ? [] : [child.name],
+      ),
+    )
+    return items.filter((item) => !("path" in item && hidden.has(item.path)))
+  })
   useEffect(() => {
     let stale = false
     client.folderSettings(folder).then(
@@ -112,8 +139,10 @@ export function FolderSettingsDialog({
           open = false,
           templates,
         } = read.settings
-        setDetails(read)
-        setChosen({ title, icon, index, open, templates })
+        const items = listed(read.items)
+        setDetails({ ...read, items })
+        const order = orderOf(items)
+        setChosen({ title, icon, index, open, templates, order })
       },
       (cause: unknown) => {
         if (!stale)
@@ -182,39 +211,53 @@ export function FolderSettingsDialog({
         }}
       >
         {details && chosen ? (
-          <fieldset
-            disabled={locked}
-            className="flex min-w-0 flex-col gap-4 text-sm"
-          >
-            {folder && (
-              <OwnFields
-                client={client}
-                tree={tree}
-                folder={folder}
-                chosen={chosen}
-                onChange={change}
-                onPickIcon={() => setPickingIcon(true)}
-              />
-            )}
-            {templatesFolder === undefined ? (
-              <p className="text-muted-foreground text-xs">
-                New notes can start from a template once the Templates plugin is
-                on, in the workspace settings.
-              </p>
-            ) : (
-              <TemplateFields
-                tree={tree}
-                types={types}
-                templatesFolder={templatesFolder}
-                inherited={details.inherited}
-                chosen={chosen.templates}
-                onChange={(type, template) =>
-                  change({
-                    templates: { ...chosen.templates, [type]: template },
-                  })
-                }
-              />
-            )}
+          <fieldset disabled={locked} className="min-w-0 text-sm">
+            <Tabs defaultValue={startsAt}>
+              <TabsList>
+                <TabsTab value="settings">Settings</TabsTab>
+                <TabsTab value="items">Items</TabsTab>
+              </TabsList>
+              <TabsPanel value="settings" className="flex flex-col gap-4 pt-3">
+                {folder && (
+                  <OwnFields
+                    notes={notes}
+                    tree={tree}
+                    folder={folder}
+                    chosen={chosen}
+                    onChange={change}
+                    onPickIcon={() => setPickingIcon(true)}
+                  />
+                )}
+                {templatesFolder === undefined ? (
+                  <p className="text-muted-foreground text-xs">
+                    New notes can start from a template once the Templates
+                    plugin is on, in the workspace settings.
+                  </p>
+                ) : (
+                  <TemplateFields
+                    tree={tree}
+                    types={types}
+                    templatesFolder={templatesFolder}
+                    inherited={details.inherited}
+                    chosen={chosen.templates}
+                    onChange={(type, template) =>
+                      change({
+                        templates: { ...chosen.templates, [type]: template },
+                      })
+                    }
+                  />
+                )}
+              </TabsPanel>
+              <TabsPanel value="items" className="pt-3">
+                <FolderItems
+                  folder={node}
+                  order={chosen.order}
+                  disabled={locked}
+                  notes={notes}
+                  onChange={(order) => change({ order })}
+                />
+              </TabsPanel>
+            </Tabs>
           </fieldset>
         ) : (
           error === undefined && (
@@ -244,14 +287,14 @@ export function FolderSettingsDialog({
 
 /** What only a folder has, and not the vault itself. */
 function OwnFields({
-  client,
+  notes: known,
   tree,
   folder,
   chosen,
   onChange,
   onPickIcon,
 }: {
-  client: FolderSettingsDialogProps["client"]
+  notes: readonly NoteSummary[] | undefined
   tree: TreeNode
   folder: string
   chosen: Chosen
@@ -275,7 +318,7 @@ function OwnFields({
       ? named
       : `${folder}/${chosen.index}`
   const noteIcon = useIconOf(note ?? "")
-  const summary = useSummaryOf(client, note)
+  const summary = known?.find(({ path }) => path === note)
   // What was there before filters nothing.
   const [typed, setTyped] = useState(false)
   const names = new Set([summary?.title ?? "", ...(summary?.aliases ?? [])])
@@ -393,11 +436,10 @@ function OwnFields({
   )
 }
 
-/** The names of the note at `path`, read again when that is another. */
-function useSummaryOf(
+/** The names that the notes have, once they are read. */
+function useNotes(
   client: Pick<Client, "listNotes">,
-  path: string | undefined,
-): NoteSummary | undefined {
+): readonly NoteSummary[] | undefined {
   const [notes, setNotes] = useState<readonly NoteSummary[]>()
   useEffect(() => {
     let stale = false
@@ -412,7 +454,7 @@ function useSummaryOf(
       stale = true
     }
   }, [client])
-  return notes?.find((note) => note.path === path)
+  return notes
 }
 
 /** What new notes start from, for each type of note. */

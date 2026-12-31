@@ -14,11 +14,11 @@ import type { Point } from "./tab-drop.ts"
 const SCROLL_ZONE = 32
 const SCROLL_SPEED = 10
 
-/** A property being dragged, and where it would land. */
-export type PropertyDrag = {
+/** A row being dragged, and where it would land. */
+export type RowDrag = {
   key: string
   /**
-   * The property it would go before, or null to go last. Undefined where it
+   * The row it would go before, or null to go last. Undefined where it
    * would stay in its place.
    */
   before: string | null | undefined
@@ -47,19 +47,21 @@ function scrollNear(scroller: HTMLElement | undefined, y: number) {
     (above < below ? -1 : 1)
 }
 
-/** Drags the rows of `list` that show, each with its key in `data-property`. */
-export function usePropertyDrag(
+/** Drags the rows of `list` that show, each with its key in the data attribute
+ * that `rows` names. */
+export function useRowDrag(
   list: RefObject<HTMLElement | null>,
   /** False while nothing can be moved; that ends a drag too. */
   enabled: boolean,
-  /** The property was let go before another, or last. */
+  /** The row was let go before another, or last. */
   onMove: (key: string, before: string | undefined) => void,
+  rows: "property" | "item" = "property",
 ): {
-  drag: PropertyDrag | undefined
-  /** Starts watching a press on the property `key`. */
+  drag: RowDrag | undefined
+  /** Starts watching a press on the row `key`. */
   press: (event: ReactPointerEvent<HTMLElement>, key: string) => void
 } {
-  const [drag, setDrag] = useState<PropertyDrag>()
+  const [drag, setDrag] = useState<RowDrag>()
   const latest = useRef(onMove)
   useEffect(() => {
     latest.current = onMove
@@ -80,26 +82,26 @@ export function usePropertyDrag(
 
       /** Finds the place under the pointer; false when the row is gone. */
       const resolve = () => {
-        const rows = [
+        const shown = [
           ...(list.current?.querySelectorAll<HTMLElement>(
-            "[data-property]:not([hidden])",
+            `[data-${rows}]:not([hidden])`,
           ) ?? []),
         ]
-        const from = rows.findIndex((row) => row.dataset.property === key)
+        const from = shown.findIndex((row) => row.dataset[rows] === key)
         if (from < 0) return false
-        const under = rows.findIndex((row) => {
+        const under = shown.findIndex((row) => {
           const { top, height } = row.getBoundingClientRect()
           return pointer.y < top + height / 2
         })
-        const to = under < 0 ? rows.length : under
+        const to = under < 0 ? shown.length : under
         before =
           to === from || to === from + 1
             ? undefined
-            : (rows[to]?.dataset.property ?? null)
+            : (shown[to]?.dataset[rows] ?? null)
         const next = before
-        setDrag((shown) =>
-          shown?.key === key && shown.before === next
-            ? shown
+        setDrag((known) =>
+          known?.key === key && known.before === next
+            ? known
             : { key, before: next },
         )
         return true
@@ -113,7 +115,7 @@ export function usePropertyDrag(
         event,
         {
           begin(point) {
-            document.documentElement.dataset.propertyDrag = ""
+            document.documentElement.dataset.rowDrag = ""
             return moveTo(point)
           },
           move: moveTo,
@@ -122,7 +124,7 @@ export function usePropertyDrag(
             return resolve()
           },
           end() {
-            delete document.documentElement.dataset.propertyDrag
+            delete document.documentElement.dataset.rowDrag
             setDrag(undefined)
           },
           drop() {
@@ -134,7 +136,7 @@ export function usePropertyDrag(
         },
       )
     },
-    [list],
+    [list, rows],
   )
 
   return { drag, press }

@@ -266,6 +266,7 @@ export function useCommands({
       case "new-spreadsheet":
       case "new-from-template":
       case "folder-settings":
+      case "reorder-items":
       case "insert-link":
       case "workspace-settings":
       case "trash":
@@ -469,6 +470,9 @@ export function useCommands({
         break
       case "folder-settings":
         showTool("files", () => sidebarActions.current?.showFolderSettings())
+        break
+      case "reorder-items":
+        showTool("files", () => sidebarActions.current?.reorderItems())
         break
       case "new-drawing":
         showTool("files", () =>

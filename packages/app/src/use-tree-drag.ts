@@ -10,7 +10,6 @@ import {
 import {
   carriedFiles,
   dragScrollStep,
-  dropFolder,
   type DropVerdict,
   dropVerdict,
   type TreeRow,
@@ -124,15 +123,15 @@ function scrollBy(tree: Element, y: number) {
  * Dragging inside the file tree. Outside it, `useTreeDrop` follows the drag.
  * The
  * handlers go on the element around the rows: `rowAt` finds the row an event is
- * on, and anywhere else is the tree's root folder.
+ * on, and `folderAt` the folder a drop there goes to.
  */
 export function useTreeDrag({
-  root,
+  folderAt,
   rowAt,
   onOpen,
   onMove,
 }: {
-  root: string
+  folderAt: (target: EventTarget) => string
   rowAt: (target: EventTarget) => TreeRow | undefined
   /** Opens the closed row a drag rests on. */
   onOpen: (id: string) => void
@@ -178,7 +177,7 @@ export function useTreeDrag({
       onPointerDown: letMovesThrough,
       onDragStart(event: DragEvent) {
         const row = rowAt(event.target)
-        if (!row || row.node.clone) return
+        if (!row?.node || row.node.clone) return
         const { path } = row.node
         event.dataTransfer.setData(ROCKY_DRAG_PATH_TYPE, path)
         // The browser only honours effects the source allows: a move here, a
@@ -215,7 +214,7 @@ export function useTreeDrag({
         if (!event.dataTransfer.types.includes(ROCKY_DRAG_PATH_TYPE)) return
         event.preventDefault()
         const row = rowAt(event.target)
-        const folder = row ? dropFolder(row) : root
+        const folder = folderAt(event.target)
         const verdict = dropVerdict(path, folder)
         event.dataTransfer.dropEffect = verdict === "move" ? "move" : "none"
         scroll.current = { tree: event.currentTarget, y: event.clientY }
@@ -226,7 +225,7 @@ export function useTreeDrag({
         )
           setDrop({ path, folder, verdict })
         setResting(
-          row?.expandable && !row.expanded && row.node.path !== path
+          row?.expandable && !row.expanded && row.node?.path !== path
             ? row.id
             : undefined,
         )
@@ -239,8 +238,7 @@ export function useTreeDrag({
         const path = event.dataTransfer.getData(ROCKY_DRAG_PATH_TYPE)
         if (!path) return
         event.preventDefault()
-        const row = rowAt(event.target)
-        const folder = row ? dropFolder(row) : root
+        const folder = folderAt(event.target)
         setDragged(undefined)
         setDragging(undefined)
         leave()

@@ -44,6 +44,7 @@ function vaultWith(icons: Record<string, string | undefined>) {
     folderSettings: async () => ({
       settings: { templates: {} },
       inherited: {},
+      items: [],
     }),
     changeFolderSettings: async () => {},
     listNotes: async () =>

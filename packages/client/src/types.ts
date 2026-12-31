@@ -600,9 +600,53 @@ export type TreeNode = {
    * a clone of a clone too many times over.
    */
   cutShort?: boolean
-  /** Folders first, then files, each by name ignoring case. */
+  /** The name to show instead of a note's own, one that it has, from the
+   * settings of the folder it is in. */
+  showAs?: string
+  /** Whether what is in this folder is to be listed in its place, from the
+   * settings of the folder it is in. */
+  inline?: boolean
+  /** The separators and links of a folder, in order. */
+  extras?: TreeExtra[]
+  /**
+   * In the order of the folder's settings, and after that what those do not
+   * name: folders first, then files, each by name ignoring case.
+   */
   children: TreeNode[]
 }
+
+/** A separator or link of a folder, before the child `at` of all it has. */
+export type TreeExtra = { at: number } & (FolderSeparator | FolderLink)
+
+/** A line between the items of a folder, whose label can be empty. */
+export type FolderSeparator = { separator: string }
+
+/** A link to a web page among the items of a folder. */
+export type FolderLink = {
+  /** An `http:` or `https:` address. */
+  link: string
+  title?: string
+  /** As a note's `icon` property. */
+  icon?: string
+}
+
+/** A file or folder among the items of the folder it is in. */
+export type FolderEntry = {
+  /** Its name, with its extension. */
+  path: string
+  /** The title or alias that is shown for a note. */
+  showAs?: string
+  /** Whether what is in a folder is listed in its place. */
+  inline?: boolean
+}
+
+/** One of the items of a folder; `other` is the text of one in its file that
+ * Rocky does not understand, and keeps. */
+export type FolderItem =
+  | FolderEntry
+  | FolderSeparator
+  | FolderLink
+  | { other: string }
 
 /** The open vault's trash (ADR-0019). */
 export type Trash = {
@@ -652,6 +696,12 @@ export type FolderChanges = {
   index?: string | null
   open?: boolean | null
   templates?: Record<string, string | false | null>
+  /**
+   * What the user made of `from`, the items that `folderSettings` gave: what
+   * changed in the folder since then stays. With null for `to` there is no order
+   * any more; that fails when it would take something that is not in `from`.
+   */
+  items?: { from: FolderItem[]; to: FolderItem[] | null }
 }
 
 export type FolderDetails = {
@@ -661,6 +711,11 @@ export type FolderDetails = {
    * nothing of itself.
    */
   inherited: Record<string, { template: string | false; folder: string }>
+  /**
+   * All that is in it, in the order of the tree, with the separators and links.
+   * Neither its folder note nor its settings are there.
+   */
+  items: FolderItem[]
   /**
    * Why its file cannot be read. It has no settings then, and none can be
    * written.

@@ -46,9 +46,10 @@ import type { ChangeOf } from "./text-merge.ts"
 import {
   dropFolder,
   dropVerdict,
+  rowsOf,
   rowsWithin,
   type TreeRow,
-  treeRows,
+  treeLines,
 } from "./tree-rows.ts"
 import { TreeView } from "./tree-view.tsx"
 import { TrashView } from "./trash-view.tsx"
@@ -93,6 +94,8 @@ export type SidebarActions = {
   moveEntry: (path: string) => void
   /** Asks for the settings of the open file's folder. */
   showFolderSettings: () => void
+  /** Asks for the order of what is in the open file's folder. */
+  reorderItems: () => void
   /** Has the note at `path` be the folder note of its folder. */
   makeFolderNote: (path: string) => void
   /** Reads the tree again, after a file was made outside it. */
@@ -162,6 +165,8 @@ export type VaultSidebarProps = {
     note: NoteToOpen | undefined,
     newTab?: boolean,
   ) => boolean | void | Promise<boolean | void>
+  /** Opens the web page `url`; `system` asks for the system's browser. */
+  onOpenWebLink?: (url: string, system: boolean) => void
   /** A note was made at `path` and is about to open, to be written in. */
   onNoteCreated?: (path: string) => void
   onOpenInternetShortcut?: (path: string) => Promise<void>
@@ -244,6 +249,8 @@ export type VaultSidebarProps = {
   /** The app's window, for its settings; only on the desktop. */
   appWindow?: AppWindow
 }
+
+const NOTHING = { children: [] }
 
 const expandableIds = (rows: readonly TreeRow[]) =>
   rows.filter((row) => row.expandable).map(({ id }) => id)
@@ -333,8 +340,10 @@ export function VaultSidebar(props: VaultSidebarProps) {
   const visible = (node: TreeNode) =>
     (showHidden || !isHidden(node.path)) && showable(node)
   const rootFolder = vault ? folderAt(vault.tree, root) : undefined
-  const treeNodes = root && !rootFolder ? [] : (rootFolder?.children ?? [])
-  const rows = treeRows(treeNodes, { root, opened, visible })
+  const top = rootFolder ?? NOTHING
+  const treeNodes = top.children
+  const lines = treeLines(top, { root, opened, visible })
+  const rows = rowsOf(lines)
   const isListed = (path: string) => {
     const node = vault && entryAt(vault.tree, path)
     return node !== undefined && visible(node)
@@ -357,7 +366,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
   const anyOpen = rows.some((row) => row.expanded)
 
   /** The tree's rows as they are with every one open. */
-  const allRows = () => treeRows(treeNodes, { root, opened: "all", visible })
+  const allRows = () => rowsOf(treeLines(top, { root, opened: "all", visible }))
 
   /** Closes every row or, when none is open, opens every one. */
   function toggleAll() {
@@ -483,8 +492,10 @@ export function VaultSidebar(props: VaultSidebarProps) {
               }}
             />
           )}
-          {folderAsked?.what === "settings" && (
+          {folderAsked && folderAsked.what !== "icon" && (
             <FolderSettingsDialog
+              startsAt={folderAsked.what}
+              visible={visible}
               client={client}
               tree={vault.tree}
               folder={folderAsked.folder}
@@ -587,7 +598,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
             </TreeMessage>
           ) : (
             <TreeView
-              rows={rows}
+              lines={lines}
               root={root}
               onToggle={toggleRow}
               onToggleAll={toggleAllIn}
@@ -613,6 +624,10 @@ export function VaultSidebar(props: VaultSidebarProps) {
               onFolderSettings={(folder, opener) =>
                 setFolderAsked({ folder, what: "settings", opener })
               }
+              onReorder={(folder, opener) =>
+                setFolderAsked({ folder, what: "items", opener })
+              }
+              onOpenLink={(url, system) => props.onOpenWebLink?.(url, system)}
               onFolderIcon={(folder, opener) =>
                 setFolderAsked({ folder, what: "icon", opener })
               }

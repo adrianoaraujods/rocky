@@ -151,10 +151,10 @@ type Moving = {
   opener?: HTMLElement
 }
 
-/** The folder whose settings, or whose icon, the user is asked for. */
+/** The folder whose settings, or what of them, the user is asked for. */
 type FolderAsked = {
   folder: string
-  what: "settings" | "icon"
+  what: "settings" | "items" | "icon"
   /** As in `Moving`. */
   opener?: HTMLElement
 }
@@ -599,6 +599,7 @@ export function useVaultSidebar({
           moveEntry: (path) => moveEntry(path),
           showFolderSettings: () =>
             setFolderAsked({ folder: openIn, what: "settings" }),
+          reorderItems: () => setFolderAsked({ folder: openIn, what: "items" }),
           makeFolderNote: (path) => makeFolderNote(path),
           refreshTree: async () => void (await refreshTree()),
           showMoved: async () => {
@@ -1214,7 +1215,8 @@ export function displayName(node: TreeNode): string {
   return node.kind === "note" ? noteName(node.name) : node.name
 }
 
-/** What the tree shows for `node`: the title of a folder that has one. */
+/** What the tree shows for `node`: the name chosen for it in the folder it is in,
+ * or the title of a folder that has one. */
 export function titleOf(node: TreeNode): string {
-  return node.title ?? displayName(node)
+  return node.title ?? node.showAs ?? displayName(node)
 }
