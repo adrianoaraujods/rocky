@@ -139,7 +139,7 @@ A CSS class a note declares in its own properties. It is applied only while that
 _Avoid_: cssclass (the Obsidian key name), tag
 
 **Properties**:
-A note's YAML header, written at the very top of the file between `/*---` and `---*/` so the file stays valid Typst. The app shows it as a properties panel, or as text where the source shows, never both. In the panel an icon before each key says its property type, or that the property is a reserved one. A click on that icon opens the property's menu; dragging it, or Alt+Up and Alt+Down on it, moves the property in the panel and in the file. While a key or value is typed there, those that other notes have are suggested, the most used first; hidden notes do not count.
+A note's YAML header, written at the very top of the file between `/*---` and `---*/` so the file stays valid Typst. The app shows it as a properties panel, or as text where the source shows, never both. In the panel an icon before each key says its property type, or that the property is a reserved one. A click on that icon opens the property's menu; dragging it, or Alt+Up and Alt+Down on it, moves the property in the panel and in the file. That menu can also hide the property in every note's panel, always or only while it is empty (no value, an empty text or an empty list); it is kept in `.rocky/properties.json` and changes no note. A line at the panel's end, as "2 hidden", shows the hidden ones dimmed until the note is left. One that is being edited or has an error is not hidden. While a key or value is typed there, those that other notes have are suggested, the most used first; hidden notes do not count.
 _Avoid_: Frontmatter (implies bare `---`, which is not valid Typst), metadata
 
 **Reserved property**:

@@ -47,7 +47,7 @@ function scrollNear(scroller: HTMLElement | undefined, y: number) {
     (above < below ? -1 : 1)
 }
 
-/** Drags the rows of `list`, each with its key in `data-property`. */
+/** Drags the rows of `list` that show, each with its key in `data-property`. */
 export function usePropertyDrag(
   list: RefObject<HTMLElement | null>,
   /** False while nothing can be moved; that ends a drag too. */
@@ -81,8 +81,9 @@ export function usePropertyDrag(
       /** Finds the place under the pointer; false when the row is gone. */
       const resolve = () => {
         const rows = [
-          ...(list.current?.querySelectorAll<HTMLElement>("[data-property]") ??
-            []),
+          ...(list.current?.querySelectorAll<HTMLElement>(
+            "[data-property]:not([hidden])",
+          ) ?? []),
         ]
         const from = rows.findIndex((row) => row.dataset.property === key)
         if (from < 0) return false

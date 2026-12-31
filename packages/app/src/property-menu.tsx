@@ -1,11 +1,11 @@
-import type { PropertyType, PropertyValue } from "@rocky/client"
+import type { PropertyHiding, PropertyType, PropertyValue } from "@rocky/client"
 import {
   ContextMenu,
   ContextMenuItem,
   ContextMenuSections,
 } from "@rocky/ui/components/context-menu"
 import { cn } from "@rocky/ui/lib/utils"
-import { SparklesIcon, Trash2Icon } from "lucide-react"
+import { EyeIcon, EyeOffIcon, SparklesIcon, Trash2Icon } from "lucide-react"
 import type { KeyboardEvent, PointerEvent } from "react"
 
 import { propertyKind, TYPE_KINDS } from "./property-kind.ts"
@@ -97,8 +97,8 @@ export function PropertyButton({
 }
 
 /**
- * The menu of a property: its type, in every note, and what removes it from
- * this one.
+ * The menu of a property: its type and whether it is hidden, in every note, and
+ * what removes it from this one.
  */
 export function PropertyMenu({
   open,
@@ -106,9 +106,12 @@ export function PropertyMenu({
   name,
   value,
   keyType,
+  hiding,
+  hidden,
   onClose,
   focusAfter,
   onChoose,
+  onHide,
   onRemove,
 }: {
   open: boolean
@@ -117,10 +120,15 @@ export function PropertyMenu({
   value: PropertyValue
   /** None for a reserved key, whose type cannot be changed. */
   keyType: KeyType | undefined
+  /** When it is hidden; none when it always shows. */
+  hiding: PropertyHiding | undefined
+  /** Whether that is now, with the value it has. */
+  hidden: boolean
   onClose: () => void
   /** Gives the focus to what has it once the menu has closed. */
   focusAfter: () => void
   onChoose: (type: PropertyType | null) => void
+  onHide: (hiding: PropertyHiding | null) => void
   onRemove: () => void
 }) {
   const automatic = !keyType
@@ -157,6 +165,28 @@ export function PropertyMenu({
       )
     }),
   ]
+  const visibility = hidden ? (
+    <ContextMenuItem icon={<EyeIcon />} onClick={() => onHide(null)}>
+      Show property
+    </ContextMenuItem>
+  ) : (
+    [
+      <ContextMenuItem
+        key="always"
+        icon={<EyeOffIcon />}
+        onClick={() => onHide("always")}
+      >
+        Hide property
+      </ContextMenuItem>,
+      <ContextMenuItem
+        key="empty"
+        icon={hiding ? <EyeIcon /> : <EyeOffIcon />}
+        onClick={() => onHide(hiding ? null : "empty")}
+      >
+        {hiding ? "Show empty property" : "Hide empty property"}
+      </ContextMenuItem>,
+    ]
+  )
   return (
     <ContextMenu
       open={open}
@@ -173,6 +203,7 @@ export function PropertyMenu({
       <ContextMenuSections
         sections={[
           types,
+          visibility,
           <ContextMenuItem
             key="remove"
             icon={<Trash2Icon />}

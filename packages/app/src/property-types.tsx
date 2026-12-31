@@ -1,5 +1,6 @@
 import {
   type Client,
+  type PropertyHiding,
   type PropertyType,
   type PropertyTypes,
   type PropertyValue,
@@ -37,7 +38,8 @@ export type KeyType = {
   fixed: boolean
 }
 
-const isBlank = (value: PropertyValue | undefined) =>
+/** Whether there is no value, or only an empty text. */
+export const isBlank = (value: PropertyValue | undefined) =>
   value === undefined ||
   value === null ||
   (typeof value === "string" && value.trim() === "")
@@ -120,15 +122,17 @@ type Types = {
   types: ReadonlyMap<string, PropertyTypes>
   want: () => () => void
   choose: (key: string, type: PropertyType | null) => Promise<void>
+  hide: (key: string, hiding: PropertyHiding | null) => Promise<void>
 }
 
 const PropertyTypesContext = createContext<Types>({
   types: new Map(),
   want: () => () => {},
   choose: () => Promise.reject(new Error("no vault is open")),
+  hide: () => Promise.reject(new Error("no vault is open")),
 })
 
-/** Gives every properties panel the types of the vault's properties. */
+/** Gives every properties panel the types of the vault's properties, and which are hidden. */
 export function PropertyTypesProvider({
   client,
   vault,
@@ -156,13 +160,22 @@ export function PropertyTypesProvider({
     },
     [client],
   )
+  const hide = useCallback(
+    async (key: string, hiding: PropertyHiding | null) => {
+      if (!client) throw new Error("no vault is open")
+      await client.setPropertyHidden(key, hiding)
+      setChosen((count) => count + 1)
+    },
+    [client],
+  )
   const value = useMemo(
     () => ({
       types: new Map(answer?.map((one) => [one.key, one])),
       want,
       choose,
+      hide,
     }),
-    [answer, want, choose],
+    [answer, want, choose, hide],
   )
   return <PropertyTypesContext value={value}>{children}</PropertyTypesContext>
 }
@@ -173,13 +186,18 @@ export function usePropertyTypes(): {
   typeOf: (key: string, value: PropertyValue | undefined) => KeyType | undefined
   /** Chooses the type of `key` in every note; null is automatic. */
   choose: Types["choose"]
+  /** When `key`, which can be reserved, is hidden; none when it always shows. */
+  hidingOf: (key: string) => PropertyHiding | undefined
+  /** Hides `key` in every note; null shows it. */
+  hide: Types["hide"]
 } {
-  const { types, want, choose } = use(PropertyTypesContext)
+  const { types, want, choose, hide } = use(PropertyTypesContext)
   useEffect(() => want(), [want])
   const typeOf = useCallback(
     (key: string, value: PropertyValue | undefined) =>
       isReserved(key) ? undefined : keyType(types.get(key), value),
     [types],
   )
-  return { typeOf, choose }
+  const hidingOf = useCallback((key: string) => types.get(key)?.hidden, [types])
+  return { typeOf, choose, hidingOf, hide }
 }

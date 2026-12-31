@@ -3,6 +3,7 @@ import "./link.css"
 import type {
   NoteProperties,
   Property,
+  PropertyHiding,
   PropertyType,
   PropertyValue,
 } from "@rocky/client"
@@ -11,7 +12,12 @@ import { focusQuietly } from "@rocky/ui/components/autocomplete"
 import { Button } from "@rocky/ui/components/button"
 import { Input } from "@rocky/ui/components/input"
 import { cn } from "@rocky/ui/lib/utils"
-import { PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react"
+import {
+  ChevronRightIcon,
+  PlusIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react"
 import {
   type ComponentProps,
   type FormEvent,
@@ -45,6 +51,12 @@ import { KindIcon, PropertyButton, PropertyMenu } from "./property-menu.tsx"
 import { KeySuggestions, ValueSuggestions } from "./property-suggestions.tsx"
 import { type KeyType, misfit, usePropertyTypes } from "./property-types.tsx"
 import { messageOf } from "./tab-state.tsx"
+import {
+  NEW,
+  rowBeside,
+  useFocusLeavesHidden,
+  useHiddenProperties,
+} from "./use-hidden-properties.ts"
 import { usePropertyDrag } from "./use-property-drag.ts"
 
 /** Reserved properties that hold a list of text (ADR-0020). */
@@ -146,32 +158,14 @@ export function PropertiesPanel({
   const locked =
     readOnly || (error !== null && (source || properties.length === 0))
 
-  const list = useRef<HTMLDListElement>(null)
-  const movable = !locked && !inText && properties.length > 1
-  const move = (key: string, before: string | undefined) => {
-    setEdited(key)
-    onMove(key, before)
-  }
-  const { drag, press } = usePropertyDrag(list, movable, move)
-  const { typeOf, choose } = usePropertyTypes()
-  // Why the last type chosen could not be kept, and for which property.
-  const [typeError, setTypeError] = useState<{ key: string; text: string }>()
-  const choosing = useRef(0)
-  const chooseType = (key: string, type: PropertyType | null) => {
-    const request = ++choosing.current
-    choose(key, type).then(
-      () => {
-        if (request === choosing.current) setTypeError(undefined)
-      },
-      (cause: unknown) => {
-        if (request === choosing.current)
-          setTypeError({
-            key,
-            text: `The type could not be changed: ${messageOf(cause)}`,
-          })
-      },
-    )
-  }
+  const saveError =
+    writeError && `The properties could not be saved: ${writeError}`
+  const { typeOf, choose, hidingOf, hide } = usePropertyTypes()
+  // Why the last choice for a key could not be kept, and for which.
+  const [choiceError, setChoiceError] = useState<{
+    key: string
+    text: string
+  }>()
   // The property whose menu is open, or closing, and what then has the focus.
   const [menu, setMenu] = useState<{
     property: Property
@@ -179,6 +173,55 @@ export function PropertiesPanel({
     focus: HTMLElement | null | undefined
   }>()
   const [menuOpen, setMenuOpen] = useState(false)
+  const hidden = useHiddenProperties({
+    properties,
+    hidingOf,
+    // A header with an error does not say which property has it.
+    isExposed: (key) =>
+      error !== null ||
+      choiceError?.key === key ||
+      (!!saveError && edited === key),
+    menuKey: menuOpen ? menu?.property.key : undefined,
+  })
+  const { shown } = hidden
+  const shownKeys = new Set(shown.map(({ key }) => key))
+
+  const list = useRef<HTMLDListElement>(null)
+  const hiddenLine = useRef<HTMLButtonElement>(null)
+  const focusFrom = (row: Element) => {
+    const beside = rowBeside(row)?.querySelector<HTMLElement>("button, input")
+    focusQuietly(beside ?? hiddenLine.current)
+  }
+  useFocusLeavesHidden(list, focusFrom)
+  const movable = !locked && !inText && shown.length > 1
+  const move = (key: string, before: string | undefined) => {
+    setEdited(key)
+    onMove(key, before)
+  }
+  const { drag, press } = usePropertyDrag(list, movable, move)
+  const choosing = useRef(0)
+  const keep = (key: string, choice: Promise<void>, failed: string) => {
+    const request = ++choosing.current
+    choice.then(
+      () => {
+        if (request === choosing.current) setChoiceError(undefined)
+      },
+      (cause: unknown) => {
+        if (request === choosing.current)
+          setChoiceError({ key, text: `${failed}: ${messageOf(cause)}` })
+      },
+    )
+  }
+  const chooseType = (key: string, type: PropertyType | null) =>
+    keep(key, choose(key, type), "The type could not be changed")
+  const chooseHiding = (key: string, hiding: PropertyHiding | null) => {
+    if (hiding) hidden.release(key)
+    keep(
+      key,
+      hide(key, hiding),
+      `The property could not be ${hiding ? "hidden" : "shown"}`,
+    )
+  }
   // Where the keyboard moved a property to, for screen readers.
   const [told, setTold] = useState("")
   const step = (event: KeyboardEvent<HTMLElement>, key: string) => {
@@ -186,11 +229,14 @@ export function PropertiesPanel({
     if (!altKey || ctrlKey || metaKey || shiftKey) return
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
     event.preventDefault()
-    const from = properties.findIndex((property) => property.key === key)
+    const from = shown.findIndex((property) => property.key === key)
     const to = event.key === "ArrowUp" ? from - 1 : from + 1
-    if (to < 0 || to >= properties.length) return
-    setTold(`${key}: ${to + 1} of ${properties.length}`)
-    move(key, properties[to < from ? to : to + 1]?.key)
+    const past = shown[to]
+    if (!past) return
+    setTold(`${key}: ${to + 1} of ${shown.length}`)
+    // What follows it can be hidden.
+    const after = properties[properties.indexOf(past) + 1]
+    move(key, to < from ? past.key : after?.key)
   }
 
   if (properties.length === 0 && !error && readOnly) return null
@@ -210,9 +256,7 @@ export function PropertiesPanel({
     // What removed it goes with its row, so focus moves to a field that stays.
     const row = from.closest("[data-property]")
     const next =
-      row?.nextElementSibling ??
-      row?.previousElementSibling ??
-      row?.closest("section")?.querySelector("form")
+      rowBeside(row) ?? row?.closest("section")?.querySelector("form")
     const field = next?.querySelector("input")
     focusQuietly(field)
     setEdited(key)
@@ -222,8 +266,6 @@ export function PropertiesPanel({
     )
     return field
   }
-  const saveError =
-    writeError && `The properties could not be saved: ${writeError}`
   const beside = properties.some((property) => property.key === edited)
   const failedAdd =
     saveError && !beside && added && added.name === edited
@@ -253,14 +295,23 @@ export function PropertiesPanel({
       <div hidden={inText}>
         {properties.length > 0 && (
           <dl ref={list} className="flex flex-col gap-0.5">
-            {properties.map(({ key, value }, index) => (
+            {properties.map(({ key, value }) => (
               <div
                 key={key}
                 data-property={key}
-                className={cn(ROW, drag?.key === key && "opacity-50")}
+                // It keeps what its field has while it is hidden.
+                hidden={!shownKeys.has(key)}
+                className={cn(
+                  ROW,
+                  hidden.revealed &&
+                    hidden.hides({ key, value }) &&
+                    "opacity-60 focus-within:opacity-100",
+                  drag?.key === key && "opacity-50",
+                )}
+                {...hidden.focusOf(key)}
               >
                 {drag?.before === key && <LandingLine className="-top-0.5" />}
-                {drag?.before === null && index === properties.length - 1 && (
+                {drag?.before === null && key === shown.at(-1)?.key && (
                   <LandingLine className="-bottom-0.5" />
                 )}
                 <dt className="text-muted-foreground flex min-w-0 items-center gap-1.5 px-2 pt-1 @xs:py-1.5">
@@ -301,14 +352,15 @@ export function PropertiesPanel({
                   source={source}
                   keyType={typeOf(key, value)}
                   error={key === edited ? saveError : undefined}
-                  typeError={
-                    typeError?.key === key ? typeError.text : undefined
+                  choiceError={
+                    choiceError?.key === key ? choiceError.text : undefined
                   }
                   links={links}
                   onCommit={(next) => change(key, next)}
                   onRemove={(from) => remove(key, from)}
                   onTyped={(enter) => {
                     enterField.current = enter
+                    hidden.typing(key, enter !== undefined)
                     onTyped?.(enter)
                   }}
                 />
@@ -323,9 +375,16 @@ export function PropertiesPanel({
             name={inMenu.key}
             value={inMenu.value}
             keyType={typeOf(inMenu.key, inMenu.value)}
+            hiding={hidingOf(inMenu.key)}
+            hidden={hidden.hides(inMenu)}
             onClose={() => setMenuOpen(false)}
-            focusAfter={() => focusQuietly(menu.focus)}
+            focusAfter={() => {
+              const row = menu.focus?.closest("[data-property][hidden]")
+              if (row) focusFrom(row)
+              else focusQuietly(menu.focus)
+            }}
             onChoose={(type) => chooseType(inMenu.key, type)}
+            onHide={(hiding) => chooseHiding(inMenu.key, hiding)}
             onRemove={() =>
               setMenu({ ...menu, focus: remove(inMenu.key, menu.button) })
             }
@@ -337,16 +396,36 @@ export function PropertiesPanel({
         {!locked && (
           <NewProperty
             enterRef={enterNew}
+            out={hidden.newOut}
+            focus={hidden.focusOf(NEW)}
+            onTaken={hidden.hold}
             taken={properties.map((property) => property.key)}
             failed={failedAdd}
             links={links}
             typeOf={(key) => typeOf(key, undefined)?.type}
             onAdd={(name, text, picked) => {
               setAdded({ name, value: text })
+              hidden.hold(name)
               const type = typeOf(name, undefined)?.type
               change(name, parse(name, text, undefined, picked, type))
             }}
           />
+        )}
+        {hidden.count > 0 && (
+          <Button
+            ref={hiddenLine}
+            variant="ghost"
+            size="sm"
+            aria-expanded={hidden.revealed}
+            className="text-muted-foreground px-2 text-xs"
+            onClick={hidden.toggle}
+          >
+            <ChevronRightIcon
+              aria-hidden
+              className={cn(hidden.revealed && "rotate-90")}
+            />
+            {hidden.count} hidden
+          </Button>
         )}
       </div>
     </section>
@@ -551,8 +630,8 @@ type PropertyFieldProps = {
   keyType: KeyType | undefined
   /** Why this property's last edit could not be saved. */
   error?: string
-  /** Why the type chosen last could not be kept. */
-  typeError?: string
+  /** Why what was chosen last in its menu could not be kept. */
+  choiceError?: string
   links?: PropertyLinks
   onCommit: (value: PropertyValue) => void
   /** Removes the property, whose row holds the given element. */
@@ -581,7 +660,7 @@ function PropertyField({
   source,
   keyType,
   error,
-  typeError,
+  choiceError,
   links,
   onCommit,
   onRemove,
@@ -835,7 +914,7 @@ function PropertyField({
         </p>
       )}
       {error && <FieldError id={errorId}>{error}</FieldError>}
-      {typeError && <FieldError>{typeError}</FieldError>}
+      {choiceError && <FieldError>{choiceError}</FieldError>}
     </dd>
   )
 }
@@ -848,6 +927,9 @@ function nameIn(link: string): string {
 /** A name and a value for a new property. */
 function NewProperty({
   enterRef,
+  out,
+  focus,
+  onTaken,
   taken,
   failed,
   links,
@@ -856,6 +938,12 @@ function NewProperty({
 }: {
   /** Receives what adds the property as it is typed, if it has a name. */
   enterRef: RefObject<(() => void) | undefined>
+  /** Whether it is left out while nothing is typed in it. */
+  out: boolean
+  /** Takes the focus it gets and loses. */
+  focus: Pick<ComponentProps<"form">, "onFocus" | "onBlur">
+  /** The name typed is one the note already has. */
+  onTaken: (name: string) => void
   /** The names the note already has. */
   taken: readonly string[]
   /** The property last added, when it could not be saved. */
@@ -904,8 +992,10 @@ function NewProperty({
     const key = name.trim()
     if (!key && !value.trim()) return
     if (!key) return setError("Give the property a name.")
-    if (taken.includes(key))
+    if (taken.includes(key)) {
+      onTaken(key)
       return setError(`This note already has “${key}”. Change it above.`)
+    }
     // Picked before the property had a name: `parents` holds plain names.
     const names = (text: string) =>
       key === PARENTS
@@ -958,7 +1048,12 @@ function NewProperty({
   )
 
   return (
-    <form className={ROW} onSubmit={submit}>
+    <form
+      className={ROW}
+      hidden={out && !name && !value && !error}
+      onSubmit={submit}
+      {...focus}
+    >
       <div className="min-w-0">
         <KeySuggestions
           value={name}
