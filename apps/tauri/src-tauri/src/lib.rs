@@ -22,6 +22,8 @@ mod selected_file;
 #[cfg(desktop)]
 mod system_apps;
 #[cfg(desktop)]
+mod tab_drag;
+#[cfg(desktop)]
 mod terminal;
 mod vault;
 #[cfg(desktop)]
@@ -170,6 +172,10 @@ pub fn run() {
             #[cfg(desktop)]
             terminal::terminal_close,
             #[cfg(desktop)]
+            terminal::terminal_release,
+            #[cfg(desktop)]
+            terminal::terminal_take,
+            #[cfg(desktop)]
             web_page::web_page_open,
             #[cfg(desktop)]
             web_page::web_page_set_bounds,
@@ -211,6 +217,12 @@ pub fn run() {
             windows::show_window,
             #[cfg(desktop)]
             windows::window_place,
+            #[cfg(desktop)]
+            windows::pointed_at,
+            #[cfg(desktop)]
+            tab_drag::drags_by_desktop,
+            #[cfg(desktop)]
+            tab_drag::drag_tab,
         ])
         .setup(move |app| {
             // A launch test leaves the user's recent vaults and window alone.

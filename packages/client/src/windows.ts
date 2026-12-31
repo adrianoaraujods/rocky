@@ -21,9 +21,24 @@ export interface WindowPlace {
   maximized: boolean
 }
 
+/** A place on the desktop, as a page counts it. */
+export interface PointedAt {
+  /** The other window that is there, if one is. */
+  window?: string
+  /** From the corner of that window's page, or else of the desktop. */
+  x: number
+  y: number
+}
+
 export interface WindowsHost {
   /** This window's name. */
   readonly name: string
+  /**
+   * Whether what is dragged out of a window has to be dragged by the desktop,
+   * with `dragTab`: on Wayland, where no window knows where another is. Else
+   * the page goes on with it, and `pointedAt` tells what is there.
+   */
+  readonly dragsByDesktop: boolean
   /** Opens the window `name`, which only the main one may. */
   open(name: string, place?: WindowPlace): Promise<void>
   /** Closes the window `name` at once: it is not asked. For the main one. */
@@ -47,6 +62,14 @@ export interface WindowsHost {
   watchClosed(onClosed: (name: string) => void): () => void
   /** Brings this window before the others, as far as the desktop lets it. */
   focus(): Promise<void>
+  /** What is at `x`, `y` of this page, outside of it. */
+  pointedAt(x: number, y: number): Promise<PointedAt>
+  /**
+   * Has the desktop go on with the drag of a tab called `title`. The pages it
+   * is over get the drag events of the DOM. Resolves as it ends: `taken` by a
+   * page, or dropped `outside` of them, or cancelled, which is the same.
+   */
+  dragTab(title: string): Promise<"taken" | "outside">
   /** Reports where this window is, now and as it moves or gets another size. */
   watchPlace(onPlace: (place: WindowPlace) => void): () => void
 }
@@ -142,10 +165,12 @@ export async function createTauriWindows(
     }),
   ])
   await invoke("window_listens")
+  const dragsByDesktop = await invoke<boolean>("drags_by_desktop")
 
   const others = () => invoke<string[]>("other_windows")
   return {
     name,
+    dragsByDesktop,
     open: (other, place) => invoke("open_window", { name: other, place }),
     closeWindow: (other) => invoke("close_window", { name: other }),
     others,
@@ -191,6 +216,15 @@ export async function createTauriWindows(
       return () => void closed.delete(onClosed)
     },
     focus: () => invoke("show_window"),
+    async pointedAt(x, y) {
+      type Answer = { window: string | null; x: number; y: number }
+      const { window: there, ...point } = await invoke<Answer>("pointed_at", {
+        x,
+        y,
+      })
+      return { ...point, window: there ?? undefined }
+    },
+    dragTab: (title) => invoke("drag_tab", { title }),
     watchPlace(onPlace) {
       let watching = true
       let timer: ReturnType<typeof setTimeout> | undefined

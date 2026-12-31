@@ -16,6 +16,8 @@ import {
   type ClientErrorCode,
   FileChangedError,
   type TerminalHost,
+  type TerminalListener,
+  type TerminalSession,
   type VaultDelta,
   type VaultRef,
 } from "./types.ts"
@@ -208,27 +210,54 @@ export function createTauriTerminals(
       throw toClientError(error)
     }
   }
-  return {
-    async open({ cwd = "", cols, rows, onData, onExit }) {
-      const events = createChannel()
-      // Set before the call: the shell's first output can beat its reply.
-      // oxlint-disable-next-line unicorn/prefer-add-event-listener
-      events.onmessage = (message) => {
-        if (message instanceof ArrayBuffer) onData(new Uint8Array(message))
-        else onExit(message.exit)
+  /** The channel for a terminal's events, and the bytes that came on it. */
+  function listen({ onData, onExit }: TerminalListener) {
+    const events = createChannel()
+    let received = 0
+    let waiting: { bytes: number; done: () => void } | undefined
+    // Set before the call: the shell's first output can beat its reply.
+    // oxlint-disable-next-line unicorn/prefer-add-event-listener
+    events.onmessage = (message) => {
+      if (!(message instanceof ArrayBuffer)) {
+        onExit(message.exit)
+        return
       }
-      const id = await call<number>("terminal_open", {
-        cwd,
-        cols,
-        rows,
-        events,
+      received += message.byteLength
+      onData(new Uint8Array(message))
+      if (waiting && received >= waiting.bytes) waiting.done()
+    }
+    /** Resolves once `bytes` came in all. */
+    const caughtUp = (bytes: number) =>
+      new Promise<void>((done) => {
+        if (received >= bytes) done()
+        else waiting = { bytes, done }
       })
-      return {
-        write: (data) => call("terminal_write", { id, data }),
-        resize: (width, height) =>
-          call("terminal_resize", { id, cols: width, rows: height }),
-        close: () => call("terminal_close", { id }),
-      }
+    return { events, caughtUp }
+  }
+  function session(
+    id: number,
+    caughtUp: (bytes: number) => Promise<void>,
+  ): TerminalSession {
+    return {
+      id,
+      write: (data) => call("terminal_write", { id, data }),
+      resize: (width, height) =>
+        call("terminal_resize", { id, cols: width, rows: height }),
+      release: async () =>
+        caughtUp(await call<number>("terminal_release", { id })),
+      close: () => call("terminal_close", { id }),
+    }
+  }
+  return {
+    async open({ cwd = "", cols, rows, ...listener }) {
+      const { events, caughtUp } = listen(listener)
+      const args = { cwd, cols, rows, events }
+      return session(await call<number>("terminal_open", args), caughtUp)
+    },
+    async take(id, listener) {
+      const { events, caughtUp } = listen(listener)
+      await call("terminal_take", { id, events })
+      return session(id, caughtUp)
     },
   }
 }

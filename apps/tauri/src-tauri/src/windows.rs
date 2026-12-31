@@ -33,7 +33,7 @@ pub fn is_app_window(label: &str) -> bool {
     label == MAIN || label.starts_with(PREFIX)
 }
 
-/// The windows whose pages listen to the others.
+/// The windows whose pages listen to the others, the one last used at the end.
 #[derive(Default)]
 pub struct Listening(Mutex<Vec<String>>);
 
@@ -46,6 +46,14 @@ impl Listening {
         let mut labels = self.lock();
         if !labels.iter().any(|one| one == label) {
             labels.push(label.to_owned());
+        }
+    }
+
+    /// The window `label` is the one in use now: it goes last.
+    fn raise(&self, label: &str) {
+        let mut labels = self.lock();
+        if let Some(at) = labels.iter().position(|one| one == label) {
+            labels[at..].rotate_left(1);
         }
     }
 
@@ -164,10 +172,16 @@ pub fn make<R: Runtime>(
 /// What is left of a window that is gone: its terminals end, and the others are
 /// told. Those beside the main one go with it.
 pub fn on_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
-    if !matches!(event, WindowEvent::Destroyed) || !is_app_window(window.label()) {
+    if !is_app_window(window.label()) {
         return;
     }
     let app = window.app_handle();
+    if matches!(event, WindowEvent::Focused(true)) {
+        app.state::<Listening>().raise(window.label());
+    }
+    if !matches!(event, WindowEvent::Destroyed) {
+        return;
+    }
     app.state::<Listening>().remove(window.label());
     app.state::<Terminals>().close_of(window.label());
     if window.label() == MAIN {
@@ -258,16 +272,90 @@ pub fn window_place(window: Window) -> Result<WindowPlace, String> {
     })
 }
 
+/// A place on the desktop, as a page sees it: `PointedAt` in
+/// `packages/client/src/windows.ts`.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct PointedAt {
+    /// The other window that is there, if one is.
+    window: Option<String>,
+    /// From the corner of that window's page, or else of the desktop.
+    x: f64,
+    y: f64,
+}
+
+/// What is at `x`, `y` of the calling window's page, outside of it. Of windows
+/// that overlap it is the one last used. Not for Wayland, which tells no window
+/// where it is.
+#[tauri::command]
+pub fn pointed_at(
+    app: AppHandle,
+    listening: tauri::State<'_, Listening>,
+    window: Window,
+    x: f64,
+    y: f64,
+) -> Result<PointedAt, String> {
+    let scale = window.scale_factor().map_err(failed)?;
+    let origin = window.inner_position().map_err(failed)?;
+    let point = (
+        f64::from(origin.x) + x * scale,
+        f64::from(origin.y) + y * scale,
+    );
+    let pages = listening
+        .others(window.label())
+        .into_iter()
+        .rev()
+        .filter_map(|label| {
+            let other = app.get_window(&label)?;
+            if !other.is_visible().ok()? || other.is_minimized().ok()? {
+                return None;
+            }
+            let origin = other.inner_position().ok()?;
+            let size = other.inner_size().ok()?;
+            let area = Area {
+                x: origin.x.into(),
+                y: origin.y.into(),
+                width: size.width.into(),
+                height: size.height.into(),
+            };
+            Some((label, area, other.scale_factor().ok()?))
+        });
+    Ok(find_page(point, scale, pages))
+}
+
+/// The first of `pages`, each with its scale, that `point` is on, both in the
+/// screen's pixels. `scale` is for a point on none.
+fn find_page(
+    (x, y): (f64, f64),
+    scale: f64,
+    mut pages: impl Iterator<Item = (String, Area, f64)>,
+) -> PointedAt {
+    let found = pages.find(|(_, area, _)| {
+        (area.x..area.x + area.width).contains(&x) && (area.y..area.y + area.height).contains(&y)
+    });
+    match found {
+        Some((label, area, own)) => PointedAt {
+            window: Some(label),
+            x: (x - area.x) / own,
+            y: (y - area.y) / own,
+        },
+        None => PointedAt {
+            window: None,
+            x: x / scale,
+            y: y / scale,
+        },
+    }
+}
+
 /// Whether the desktop says where a window is, and puts it where it is asked to.
 #[cfg(target_os = "linux")]
-fn tells_position() -> bool {
+pub fn tells_position() -> bool {
     use gtk::prelude::*;
     // Commands that are not async run on the main thread, as GTK asks.
     gtk::gdk::Display::default().is_some_and(|display| !display.type_().name().contains("Wayland"))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn tells_position() -> bool {
+pub fn tells_position() -> bool {
     true
 }
 
@@ -319,8 +407,34 @@ mod tests {
             listening.add(label);
         }
         assert_eq!(listening.others("window-1"), ["main", "window-2"]);
+        listening.raise("window-1");
+        assert_eq!(listening.others("main"), ["window-2", "window-1"]);
         listening.remove("window-2");
         assert_eq!(listening.others("main"), ["window-1"]);
+    }
+
+    #[test]
+    fn a_point_is_on_the_first_window_there() {
+        let area = |x, width| Area {
+            x,
+            y: 100.0,
+            width,
+            height: 400.0,
+        };
+        let pages = || {
+            [
+                ("window-1".to_owned(), area(1000.0, 400.0), 2.0),
+                ("main".to_owned(), area(900.0, 900.0), 1.0),
+            ]
+            .into_iter()
+        };
+        let at = |x, y| {
+            let PointedAt { window, x, y } = find_page((x, y), 2.0, pages());
+            (window, x, y)
+        };
+        assert_eq!(at(1100.0, 200.0), (Some("window-1".into()), 50.0, 50.0));
+        assert_eq!(at(1400.0, 200.0), (Some("main".into()), 500.0, 100.0));
+        assert_eq!(at(1100.0, 500.0), (None, 550.0, 250.0));
     }
 
     #[test]

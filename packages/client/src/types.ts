@@ -1151,27 +1151,48 @@ export interface TerminalHost {
   /**
    * Starts the user's shell in `cwd` (vault-relative; the vault root when
    * empty, outside the vault or missing) at the given size in characters.
-   * `onData` receives everything the shell prints, as raw bytes in order
-   * (a character can be split between two calls); `onExit` its exit code
-   * once, when the shell ended (null when a signal ended it).
    */
   open(options: TerminalOptions): Promise<TerminalSession>
+  /**
+   * Takes the terminal `id`, which another of the app's windows released, to
+   * this one. The listener gets what it printed since.
+   */
+  take(id: number, listener: TerminalListener): Promise<TerminalSession>
 }
 
-export type TerminalOptions = {
+export type TerminalListener = {
+  /**
+   * Receives everything the shell prints, as raw bytes in order (a character
+   * can be split between two calls).
+   */
+  onData(bytes: Uint8Array): void
+  /**
+   * Receives the shell's exit code once, when it ended (null when a signal
+   * ended it).
+   */
+  onExit(code: number | null): void
+}
+
+export type TerminalOptions = TerminalListener & {
   cwd?: string
   cols: number
   rows: number
-  onData(bytes: Uint8Array): void
-  onExit(code: number | null): void
 }
 
 /** One running shell. */
 export interface TerminalSession {
+  /** Its name among all the app's terminals. */
+  readonly id: number
   /** Sends keystrokes or pasted text to the shell. */
   write(data: string): Promise<void>
   /** Tells the shell the terminal is now `cols` by `rows` characters. */
   resize(cols: number, rows: number): Promise<void>
+  /**
+   * Lets go of the terminal, for a window of the app to `take`. Resolves once
+   * `onData` got all that it will; what the shell prints later waits. Rejects
+   * when the shell ended.
+   */
+  release(): Promise<void>
   /** Ends the shell. Safe to call after it exited. */
   close(): Promise<void>
 }
