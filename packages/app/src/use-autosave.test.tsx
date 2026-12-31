@@ -193,3 +193,54 @@ it("a file read again keeps the edits not saved, and those saved meanwhile", asy
   await act(async () => result.current.reread(read))
   expect(result.current.text()).toBe("one here too\ntwo there\n")
 })
+
+it("the last save of a file left for another tells why it failed", async () => {
+  const { file, write } = sharedFile("one\ntwo\n")
+  const onLeave =
+    vi.fn<
+      (path: string, text: string, saved: Promise<string | undefined>) => void
+    >()
+  const { result, rerender } = renderHook(
+    ({ path }) => useAutosave({ path, write, onLeave }),
+    { initialProps: { path: "a.md" } },
+  )
+  act(() => result.current.opened("one\ntwo\n"))
+  file.text = "one\ntwo there\n"
+  act(() => result.current.edit("one here\ntwo\n"))
+  // The save finds the change, and the one with both cannot be made.
+  write
+    .mockRejectedValueOnce(new FileChangedError(file.text))
+    .mockRejectedValueOnce(new Error("disk full"))
+  // Under way already as the file is left.
+  act(() => void result.current.flush())
+  rerender({ path: "b.md" })
+  act(() => result.current.opened("other"))
+  await act(async () => {})
+  expect(onLeave).toHaveBeenCalledExactlyOnceWith(
+    "a.md",
+    "one here\ntwo\n",
+    expect.any(Promise),
+  )
+  expect(await onLeave.mock.calls[0][2]).toContain("disk full")
+  // The file shown now has nothing to do with it.
+  expect(result.current.status).toBe("idle")
+  expect(result.current.text()).toBe("other")
+})
+
+it("a save refused after its file was left for another is told of too", async () => {
+  const write = vi.fn<Write>().mockRejectedValue(new Error("disk full"))
+  const onLeave =
+    vi.fn<
+      (path: string, text: string, saved: Promise<string | undefined>) => void
+    >()
+  const { result, rerender } = renderHook(
+    ({ path }) => useAutosave({ path, write, onLeave }),
+    { initialProps: { path: "a.md" } },
+  )
+  act(() => result.current.opened("one"))
+  act(() => result.current.edit("one here"))
+  rerender({ path: "b.md" })
+  act(() => result.current.opened("other"))
+  expect(await onLeave.mock.calls[0][2]).toContain("disk full")
+  expect(result.current.status).toBe("idle")
+})

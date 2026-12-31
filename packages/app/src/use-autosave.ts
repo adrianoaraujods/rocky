@@ -223,6 +223,8 @@ export function useAutosave({
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const file = useRef<string | undefined>(undefined)
   const failure = useRef<string | undefined>(undefined)
+  // Why edits could not be saved in files that were left for another, by path.
+  const leftUnsaved = useRef(new Map<string, string>())
   // Texts that the file may have, since the save of them got no answer.
   const maybeWritten = useRef(new Set<string>())
   const writing = useRef<Promise<void>>(Promise.resolve())
@@ -361,9 +363,20 @@ export function useAutosave({
     } catch (cause) {
       if (cause instanceof FileChangedError) changed = cause.text
       // The editor has another file by now, and this is no text of that one.
-      if (changed !== undefined && pathNow.current !== path) {
-        const saved = await saveMerged(put, to, base ?? text, text, changed)
-        live.current.onSaved?.(to, saved)
+      if (pathNow.current !== path) {
+        let reason = String(cause)
+        if (changed !== undefined) {
+          const merging = saveMerged(put, to, base ?? text, text, changed)
+          writing.current = merging.then(nothing, nothing)
+          try {
+            const saved = await merging
+            live.current.onSaved?.(to, saved)
+            return false
+          } catch (later) {
+            reason = String(later)
+          }
+        }
+        leftUnsaved.current.set(path, reason)
         return false
       }
       if (revision.current === savingRevision) pending.current = text
@@ -397,7 +410,11 @@ export function useAutosave({
     while (coming.current) await coming.current
     if (held.current) return
     await save()
-    await writing.current
+    // One that found its file changed is followed by another.
+    for (let last; last !== writing.current; ) {
+      last = writing.current
+      await last
+    }
   }, [save])
 
   const schedule = useCallback(() => {
@@ -696,8 +713,11 @@ export function useAutosave({
   )
 
   // Closing the owner saves what is left.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Those kept from here on are for the next time the file is left.
+    leftUnsaved.current.delete(path)
+    const { current: own } = shared
+    return () => {
       settle(false)
       coming.current = undefined
       refuse(undefined)
@@ -710,16 +730,15 @@ export function useAutosave({
       if (text === undefined) return
       clearTimeout(timer.current)
       const saved = held.current ? held.current.done.then(flush) : flush()
-      const { current: left } = shared
       const outcome = saved.then(() => {
-        const error = saveError()
-        if (error !== undefined && left) texts?.left(left, text)
+        const error =
+          pathNow.current === path ? saveError() : leftUnsaved.current.get(path)
+        if (error !== undefined && own) texts?.left(own, text)
         return error
       })
       live.current.onLeave?.(place(), text, outcome)
-    },
-    [flush, place, refuse, saveError, settle, texts],
-  )
+    }
+  }, [flush, path, place, refuse, saveError, settle, texts])
 
   return {
     ...state,
