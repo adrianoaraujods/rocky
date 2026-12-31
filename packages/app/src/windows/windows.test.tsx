@@ -635,6 +635,38 @@ const drawn = ({ container }: Page) =>
   container.querySelector("[data-tab-drop-label]")?.textContent
 const tabIn = (page: Page, name: RegExp) => page.getByRole("tab", { name })
 
+describe("the menu of a tab in another window", () => {
+  it("renames and deletes its file through the main one", async () => {
+    const vault = memoryVault({ "Plan.md": "one\n", "Home.md": "home\n" })
+    const { shell, user } = await start(vault)
+    await openInWindow(user, tree(shell).getByRole("button", { name: "Plan" }))
+    const [beside] = await shell.windows(1)
+    await moveTab(user, beside, /^Plan/, "Rename…")
+    expect(shell.focused).toHaveBeenCalledExactlyOnceWith("main")
+    const field = await tree(shell).findByRole("textbox", {
+      name: "New name for Plan",
+    })
+    await user.clear(field)
+    await user.type(field, "Trip{Enter}")
+    await waitFor(() => expect(tabsIn(beside)).toEqual(["Trip.md"]))
+
+    // It could not, which the main window comes forward to tell.
+    const { trash } = vault.client
+    vault.client.trash = async () => {
+      throw new Error("disk full")
+    }
+    await moveTab(user, beside, /^Trip/, "Delete file")
+    await waitFor(() => expect(shell.focused).toHaveBeenCalledTimes(2))
+    expect(tabsIn(beside)).toEqual(["Trip.md"])
+
+    vault.client.trash = trash
+    await moveTab(user, beside, /^Trip/, "Delete file")
+    await waitFor(() => expect(vault.files).toEqual({ "Home.md": "home\n" }))
+    await shell.windows(0)
+    expect(shell.focused).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe("a tab dragged to another window", () => {
   it("lands on a strip, or on the side of a panel", async () => {
     const vault = memoryVault({ ...files(), "Third.md": "third\n" })

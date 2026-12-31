@@ -55,7 +55,7 @@ The page of a `sandboxed-ui` plugin, shown in an iframe on its own origin (`sand
 _Avoid_: Frame on its own (a frame is the rendered output of a note block), widget, webview
 
 **Tab**:
-One open item in a panel: a file (in the vault), a web page, a terminal or a tool. A tab never holds an app screen; settings and the Trash are dialogs.
+One open item in a panel: a file (in the vault), a web page, a terminal or a tool. A file has one tab in a window, until "Split right" or "Split down" gives it another; what is typed in one shows in both. A tab never holds an app screen; settings and the Trash are dialogs.
 _Avoid_: Document
 
 **New tab**:
