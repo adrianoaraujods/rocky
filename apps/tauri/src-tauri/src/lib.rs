@@ -132,6 +132,7 @@ pub fn run() {
             vault::rename,
             vault::move_to,
             vault::trash,
+            vault::add_clone,
             vault::remove_clone,
             vault::trashed,
             vault::restore,

@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
+use crate::folder_items::FolderItem;
 use crate::tree::{Overlay, SAME_NAME_SHOWN, TreeChanges};
 
 impl<S: Storage> Vault<S> {
@@ -124,6 +125,21 @@ impl<S: Storage> Vault<S> {
         if cloned {
             folders.extend(clone_folders(&self.told.clones));
         }
+        // What is listed otherwise at its home is where it is cloned too.
+        let shows_other = |target: &VaultPath| {
+            placed.contains(target) || target.parent().is_some_and(|home| folders.contains(&home))
+        };
+        let showing: Vec<VaultPath> = self
+            .index
+            .folders()
+            .iter()
+            .filter(|(_, settings)| {
+                let mut targets = settings.items.iter().filter_map(FolderItem::clone_of);
+                targets.any(|target| shows_other(&target))
+            })
+            .map(|(folder, _)| folder.clone())
+            .collect();
+        folders.extend(showing);
         folders
     }
 

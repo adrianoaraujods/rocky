@@ -42,7 +42,11 @@ export interface TreeNode {
   path?: string
   /** Absent for a file. */
   kind?: "folder" | "note"
-  /** True for an extra position from `parents`; absent or false at home. */
+  /**
+   * True for an extra position, from the settings of the folder that lists it or
+   * from `parents`; absent or false at home. A folder's comes without what is in
+   * it.
+   */
   clone?: boolean
   /** The exact folder or note holding this clone; absent at home. */
   cloneParent?: string
@@ -1015,8 +1019,23 @@ impl Vault {
         })
     }
 
-    /// Removes the note's clone position under `parent` by editing only its
-    /// `parents` property; the file and its other positions stay.
+    /// Shows what is at `path` in the folder or note at `place` too. A plain note
+    /// becomes a folder note first: see [`ChildNote`].
+    #[wasm_bindgen(js_name = addClone, unchecked_return_type = "Promise<ChildNote>")]
+    pub fn add_clone(&self, path: String, place: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let place = VaultPath::new(&place).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let child = vault.add_clone(&path, &place).await.map_err(to_js)?;
+            serde_wasm_bindgen::to_value(&ChildNoteDto::from(child)).map_err(JsValue::from)
+        })
+    }
+
+    /// Removes the clone position of what is at `path` under `parent`, from that
+    /// folder's settings and the note's `parents` property; the file and its
+    /// other positions stay.
     #[wasm_bindgen(js_name = removeClone, unchecked_return_type = "Promise<void>")]
     pub fn remove_clone(&self, path: String, parent: String) -> Promise {
         let inner = Rc::clone(&self.inner);

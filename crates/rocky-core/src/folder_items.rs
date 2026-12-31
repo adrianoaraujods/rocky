@@ -9,13 +9,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use crate::json_edit::{Entries, Margins, elements, with_element, with_elements, with_entry};
+use crate::json_edit::{
+    Entries, Margins, elements, with_added, with_element, with_elements, with_entry,
+};
 use crate::{NodeKind, VaultPath};
 
 /// One of the `items` of a folder.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FolderItem {
     /// A file or folder in it: its name, or an object for one with settings.
+    /// A path from the vault's folder, with a slash before it, is a clone: what
+    /// is there is shown here too.
     Entry {
         name: String,
         /// The title or alias the tree shows for a note, for as long as the note
@@ -53,6 +57,22 @@ fn is_name(name: &str) -> bool {
     !name.contains('/') && VaultPath::new(name).is_ok_and(|path| path.as_str() == name)
 }
 
+/// Whether `name` can be that of an entry: a name or the path of a clone.
+fn is_entry(name: &str) -> bool {
+    is_name(name) || clone_target(name).is_some()
+}
+
+/// What the entry `name` is a clone of, if it is one.
+fn clone_target(name: &str) -> Option<VaultPath> {
+    name.starts_with('/').then_some(())?;
+    VaultPath::new(name).ok().filter(|path| !path.is_root())
+}
+
+/// The name of the entry that is a clone of what is at `path`.
+pub(crate) fn clone_name(path: &VaultPath) -> String {
+    format!("/{path}")
+}
+
 impl FolderItem {
     /// The file or folder `name`, without settings.
     pub(crate) fn named(name: &str) -> Self {
@@ -63,11 +83,17 @@ impl FolderItem {
         }
     }
 
+    /// The name of a file or folder, or the path of a clone, after a slash.
     pub(crate) fn name(&self) -> Option<&str> {
         match self {
             Self::Entry { name, .. } => Some(name),
             _ => None,
         }
+    }
+
+    /// What it is a clone of, if it is one.
+    pub(crate) fn clone_of(&self) -> Option<VaultPath> {
+        self.name().and_then(clone_target)
     }
 
     /// Whether the tree shows it by another name than its own.
@@ -96,7 +122,7 @@ impl FolderItem {
     /// What `value` says; `None` when that is nothing Rocky knows.
     fn understood(value: &Value) -> Option<Self> {
         if let Value::String(name) = value {
-            return is_name(name).then(|| Self::named(name));
+            return is_entry(name).then(|| Self::named(name));
         }
         let object = value.as_object()?;
         let text = |key: &str| {
@@ -105,7 +131,7 @@ impl FolderItem {
         };
         if let Some(name) = object.get("path") {
             return Some(Self::Entry {
-                name: name.as_str().filter(|name| is_name(name))?.to_owned(),
+                name: name.as_str().filter(|name| is_entry(name))?.to_owned(),
                 show_as: text("showAs"),
                 inline: object.get("inline") == Some(&Value::Bool(true)),
             });
@@ -270,9 +296,13 @@ pub enum ItemsChange {
     /// They are these, and none when it is empty.
     #[doc(hidden)]
     All(Vec<FolderItem>),
-    /// The entry `name` is called `now`, or is not in the folder any more.
+    /// Each entry of the first name is called the second, or is not there any
+    /// more.
     #[doc(hidden)]
-    Entry { name: String, now: Option<String> },
+    Entries(Vec<(String, Option<String>)>),
+    /// This entry comes after the others, if it is not there yet.
+    #[doc(hidden)]
+    Add(String),
 }
 
 #[derive(Deserialize)]
@@ -319,10 +349,27 @@ impl ItemsChange {
             Self::All(items) => Some(with_all(items, known, || {
                 Margins::in_object(&entries, text)
             })?),
-            Self::Entry { name, now } => match known {
+            Self::Entries(names) => match known {
                 None => return Ok(text.to_owned()),
-                Some(known) => Some(with_named(known, name, now.as_deref())?),
+                Some(known) => Some(
+                    names
+                        .iter()
+                        .try_fold(known.to_owned(), |known, (name, now)| {
+                            with_named(&known, name, now.as_deref())
+                        })?,
+                ),
             },
+            Self::Add(name) => {
+                let item = FolderItem::named(name);
+                if read_items(text)
+                    .iter()
+                    .any(|known| known.name() == Some(name))
+                {
+                    return Ok(text.to_owned());
+                }
+                let margins = || Margins::in_object(&entries, text);
+                Some(with_added(known, &item.json(), margins)?)
+            }
         };
         let new = new.filter(|new| elements(new).is_ok_and(|items| !items.is_empty()));
         with_entry(text, KEY, new.as_deref())
@@ -395,7 +442,7 @@ fn with_named(known: &str, name: &str, now: Option<&str>) -> serde_json::Result<
 }
 
 /// The names in a folder that an order can have, in the order they have without
-/// one.
+/// one. It can have any clone besides.
 pub(crate) struct Inside<'a> {
     /// Those that are listed: not the folder note, nor the folder's settings.
     pub listed: Vec<&'a str>,
@@ -411,8 +458,9 @@ impl Inside<'_> {
         let mut all: Vec<FolderItem> = items
             .iter()
             .filter(|item| {
+                let can_be_there = |name| there.contains(name) || item.clone_of().is_some();
                 item.name()
-                    .is_none_or(|name| there.contains(name) && named.insert(name))
+                    .is_none_or(|name| can_be_there(name) && named.insert(name))
             })
             .cloned()
             .collect();
@@ -433,8 +481,9 @@ impl Inside<'_> {
             let seen: HashSet<&FolderItem> = from.iter().collect();
             let there: HashSet<&str> = self.listed.iter().copied().collect();
             let unseen = |item: &&FolderItem| {
-                let is_there = item.name().is_none_or(|name| there.contains(name));
-                !item.is_plain() && is_there && !seen.contains(item)
+                let is_clone = item.clone_of().is_some();
+                let is_there = is_clone || item.name().is_none_or(|name| there.contains(name));
+                (is_clone || !item.is_plain()) && is_there && !seen.contains(item)
             };
             return match items.iter().find(unseen) {
                 Some(_) => Err("the folder's items changed meanwhile; look at them again"),
@@ -502,11 +551,13 @@ fn merged(from: &[FolderItem], to: &[FolderItem], now: &[FolderItem]) -> Vec<Fol
     };
     let is_there = |key: &Key<'_>| {
         let is_new = !in_from.contains_key(key);
-        // The user can only add separators and links.
-        let can_be_added = matches!(
-            key,
-            Key::Same(FolderItem::Separator { .. } | FolderItem::Link { .. }, _)
-        );
+        // The user can only add separators, links and clones.
+        let can_be_added = match key {
+            Key::Same(item, _) => {
+                matches!(item, FolderItem::Separator { .. } | FolderItem::Link { .. })
+            }
+            Key::Name(name) => clone_target(name).is_some(),
+        };
         (in_now.contains_key(key) || (is_new && can_be_added))
             && (is_new || in_to.contains_key(key))
     };

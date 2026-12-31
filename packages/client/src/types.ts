@@ -251,10 +251,20 @@ export interface Client {
   trash(path: string): Promise<void>
 
   /**
-   * Removes the clone position of the note at `path` from under the exact
-   * folder or note `parent` (its tree node's `cloneParent`) by editing only
-   * its `parents` property. The file and its other positions stay. Fails
-   * with `NotFound` when that clone position does not exist.
+   * Shows what is at `path` in the folder at `place` too, after what that has in
+   * its order (ADR-0043). A note there has its folder do so; a plain one
+   * becomes a folder note first, as in `createChildNote`, and `parent` is where
+   * it is then. Fails when it is there already, or when a folder would show
+   * inside itself.
+   */
+  addClone(path: string, place: string): Promise<ChildNote>
+
+  /**
+   * Removes the clone position of what is at `path` from under the exact
+   * folder or note `parent` (its tree node's `cloneParent`): its entry in the
+   * folder's settings, and in the `parents` property of a note. The file and
+   * its other positions stay. Fails with `NotFound` when that clone position
+   * does not exist.
    */
   removeClone(path: string, parent: string): Promise<void>
 
@@ -559,7 +569,11 @@ export type TreeNode = {
   /** Vault-relative and `/`-separated; empty for the root. */
   path: string
   kind: "folder" | "note" | "file"
-  /** True for an extra position from `parents`; absent or false at home. */
+  /**
+   * True for an extra position, from the settings of the folder that lists it
+   * or from `parents`; absent or false at home. A folder's has no `children`:
+   * those are at its home.
+   */
   clone?: boolean
   /** The exact folder or note holding this clone; absent at home. */
   cloneParent?: string
@@ -630,9 +644,11 @@ export type FolderLink = {
   icon?: string
 }
 
-/** A file or folder among the items of the folder it is in. */
+/** A file or folder among the items of the folder it is in, or of another one
+ * that shows it too. */
 export type FolderEntry = {
-  /** Its name, with its extension. */
+  /** Its name, with its extension; for a clone, the path of its home after a
+   * slash. */
   path: string
   /** The title or alias that is shown for a note. */
   showAs?: string
@@ -723,9 +739,9 @@ export type FolderDetails = {
   problem?: string
 }
 
-/** A note made by `createChildNote`. */
+/** What `createChildNote` made, or `addClone` shows, inside a note. */
 export type ChildNote = {
-  /** The new note. */
+  /** The new note, or what is shown. */
   path: string
   /** Where its parent is now (`X/X.typ` when it was the plain `X.typ`). */
   parent: string

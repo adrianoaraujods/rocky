@@ -312,6 +312,28 @@ async fn removing_a_clone_over_http_edits_parents_without_trashing_the_note() {
 }
 
 #[tokio::test]
+async fn a_file_is_shown_in_another_folder_over_http() {
+    let mut server = Server::signed_in(&[("Shared.typ", "Body"), ("Plain.typ", "Plain")]).await;
+
+    let added = server
+        .call(
+            "addClone",
+            json!({ "path": "Shared.typ", "place": "Plain.typ" }),
+        )
+        .await;
+
+    assert_eq!(added.status, StatusCode::OK);
+    assert_eq!(added.json()["parent"], "Plain/Plain.typ");
+    let settings = std::fs::read_to_string(server.vault.path().join("Plain/.rocky.json")).unwrap();
+    assert!(settings.contains("\"/Shared.typ\""));
+    // A folder in itself is refused.
+    let refused = server
+        .call("addClone", json!({ "path": "Plain", "place": "Plain" }))
+        .await;
+    assert_ne!(refused.status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn search_returns_matching_notes_with_context() {
     let mut server = Server::signed_in(&[
         ("Ideas.typ", "nothing relevant\n"),

@@ -167,6 +167,8 @@ impl<S: Storage> Vault<S> {
         if target == moved {
             return Ok(Vec::new());
         }
+        // With a clone of a folder around it, the folder would be in itself.
+        self.check_not_inside_itself(&moved, folder)?;
         if self.storage.stat(&target).await?.is_some() {
             return Err(Error::AlreadyExists(target));
         }

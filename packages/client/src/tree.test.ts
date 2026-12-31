@@ -194,3 +194,13 @@ it("puts back what the core leaves out", async () => {
     ),
   )
 })
+
+it("keeps a folder and its clone apart as what is in it changes", () => {
+  const clone = { ...node("a/"), clone: true, cloneParent: "c" }
+  const shown = changed(tree, [node("c/", clone, node("c/z.js"))]) as TreeNode
+  expect(shown.children[1]?.children[0]).toEqual(clone)
+
+  const next = changed(shown, [node("a/", node("a/new.js"))])
+  expect(next?.children[0]).toEqual(node("a/", node("a/new.js")))
+  expect(next?.children[1]?.children[0]).toEqual(clone)
+})

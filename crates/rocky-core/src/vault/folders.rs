@@ -1,7 +1,7 @@
 //! The settings of folders (ADR-0043), each in its folder's `.rocky.json`.
 
 use super::*;
-use crate::folder_items::{FolderItem, Inside, ItemsChange, by_name};
+use crate::folder_items::{FolderItem, Inside, ItemsChange, by_name, clone_name};
 use crate::folder_settings::{FolderChanges, FolderTemplate, problem_in, unreadable};
 
 /// What a folder's settings are and what they leave to the folders around it
@@ -26,6 +26,10 @@ pub struct InheritedTemplate {
     pub template: FolderTemplate,
     /// The folder that says so.
     pub folder: VaultPath,
+}
+
+fn already_in(path: &VaultPath) -> Error {
+    Error::Storage(format!("\"{path}\" is already shown there"))
 }
 
 /// The files that a change of a folder's settings wrote, as they were.
@@ -74,12 +78,7 @@ impl<S: Storage> Vault<S> {
         if !self.is_folder(folder) {
             return Err(Error::NotFound(folder.clone()));
         }
-        let file = folder.join(FOLDER_FILE)?;
-        if self.ignore.is_ignored(&file) {
-            return Err(Error::Storage(format!(
-                "this vault's settings ignore \"{file}\""
-            )));
-        }
+        let file = self.folder_file(folder)?;
         let mut changes = changes.clone();
         let is_given = |text: &Option<Option<String>>| matches!(text, Some(Some(_)));
         let own = [&changes.title, &changes.icon, &changes.index];
@@ -107,10 +106,127 @@ impl<S: Storage> Vault<S> {
         let items = FolderSettings::read(&now).items;
         let inside = self.inside(folder);
         let edited = inside.edited(&items, &from, to.as_deref());
-        changes.items = Some(ItemsChange::All(
-            edited.map_err(|problem| Error::Storage(problem.into()))?,
-        ));
+        let edited = edited.map_err(|problem| Error::Storage(problem.into()))?;
+        for target in edited
+            .iter()
+            .filter(|item| !items.iter().any(|known| known.name() == item.name()))
+            .filter_map(FolderItem::clone_of)
+        {
+            self.check_clone(&target, folder)?;
+        }
+        changes.items = Some(ItemsChange::All(edited));
         self.write_folder_file(folder, |_| changes).await?;
+        Ok(())
+    }
+
+    /// Shows the file or folder at `path` in the folder at `place` too, after
+    /// what that has in its order (ADR-0043). The note at `place` has its folder
+    /// do so, and becomes a folder note first if it is none (ADR-0025): then
+    /// [`ChildNote::parent`] is where it is now, and the links to it are for
+    /// [`Vault::apply_link_rewrites`].
+    /// Fails, and changes nothing, when it is there already and when a folder
+    /// would show inside itself.
+    pub async fn add_clone(&mut self, path: &VaultPath, place: &VaultPath) -> Result<ChildNote> {
+        match self.folder_inside(place)? {
+            FolderInside::There(folder) => {
+                self.show_in(path, &folder).await?;
+                Ok(ChildNote {
+                    path: path.clone(),
+                    parent: place.clone(),
+                    rewrites: Vec::new(),
+                })
+            }
+            FolderInside::New(folder) => {
+                self.check_clone(path, place)?;
+                self.fill_plain_note(place, folder, NewChild::Clone(path))
+                    .await
+            }
+        }
+    }
+
+    pub(super) async fn show_in(&mut self, path: &VaultPath, folder: &VaultPath) -> Result<()> {
+        self.check_clone(path, folder)?;
+        self.folder_file(folder)?;
+        let bytes = self.read_folder_file(folder).await?.unwrap_or_default();
+        let name = clone_name(path);
+        let items = FolderSettings::read(&bytes).items;
+        if items.iter().any(|item| item.name() == Some(&name)) {
+            return Err(already_in(path));
+        }
+        let changes = FolderChanges {
+            items: Some(ItemsChange::Add(name)),
+            ..FolderChanges::default()
+        };
+        self.write_folder_file(folder, |_| changes).await?;
+        Ok(())
+    }
+
+    /// The file of `folder` to write its settings to. Fails when Rocky would not
+    /// read them there.
+    fn folder_file(&self, folder: &VaultPath) -> Result<VaultPath> {
+        let file = folder.join(FOLDER_FILE)?;
+        match self.ignore.is_ignored(&file) {
+            false => Ok(file),
+            true => Err(Error::Storage(format!(
+                "this vault's settings ignore \"{file}\""
+            ))),
+        }
+    }
+
+    /// Takes the clone of `path` out of the settings of `folder`; false when
+    /// they have none.
+    pub(super) async fn show_no_more_in(
+        &mut self,
+        path: &VaultPath,
+        folder: &VaultPath,
+    ) -> Result<bool> {
+        let changes = FolderChanges {
+            items: Some(ItemsChange::Entries(vec![(clone_name(path), None)])),
+            ..FolderChanges::default()
+        };
+        let written = self.write_folder_file(folder, |_| changes).await?;
+        Ok(written.is_some())
+    }
+
+    /// Fails when what is at `path` cannot be shown at `place`, a folder or a
+    /// note that is to be one.
+    fn check_clone(&self, path: &VaultPath, place: &VaultPath) -> Result<()> {
+        if self.index.kind(path).is_none() {
+            return Err(Error::NotFound(path.clone()));
+        }
+        if path.parent().as_ref() == Some(place) {
+            return Err(already_in(path));
+        }
+        self.check_not_inside_itself(path, place)
+    }
+
+    /// Fails when what is at `path` shows `place`, in it or through clones at any
+    /// depth, so that it cannot be shown there.
+    pub(super) fn check_not_inside_itself(
+        &self,
+        path: &VaultPath,
+        place: &VaultPath,
+    ) -> Result<()> {
+        let mut seen = BTreeSet::new();
+        let mut left = vec![path.clone()];
+        while let Some(shown) = left.pop() {
+            if place.starts_with(&shown) {
+                return Err(Error::Storage(format!(
+                    "\"{path}\" would be shown inside itself"
+                )));
+            }
+            if self.index.kind(&shown) != Some(NodeKind::Folder) || seen.contains(&shown) {
+                continue;
+            }
+            let folders = self.index.folders().iter();
+            let inside = folders.filter(|(folder, _)| folder.starts_with(&shown));
+            left.extend(
+                inside.flat_map(|(_, settings)| {
+                    settings.items.iter().filter_map(FolderItem::clone_of)
+                }),
+            );
+            seen.insert(shown);
+        }
         Ok(())
     }
 
@@ -217,15 +333,17 @@ impl<S: Storage> Vault<S> {
         to: Option<&VaultPath>,
     ) -> Result<Written> {
         let nothing = FolderChanges::default();
+        let inside = to.and_then(|to| self.folder_noted_by(from, to));
+        let inside = inside.as_ref();
         let folders = self.index.folders().iter();
         let naming: Vec<VaultPath> = folders
-            .filter(|(folder, settings)| settings.following(folder, from, to) != nothing)
+            .filter(|(folder, settings)| settings.following(folder, from, to, inside) != nothing)
             .map(|(folder, _)| folder.clone())
             .collect();
         let mut written = Written::new();
         for folder in naming {
             let file = folder.join(FOLDER_FILE)?;
-            let changes = |now: &FolderSettings| now.following(&folder, from, to);
+            let changes = |now: &FolderSettings| now.following(&folder, from, to, inside);
             match self.write_folder_file(&folder, changes).await {
                 Ok(before) => written.extend(before.map(|before| (file, before))),
                 Err(error) => return Err(self.restored(written, error).await),
@@ -272,6 +390,18 @@ impl<S> Vault<S> {
             return None;
         }
         tree::note_named_as(folder, &self.types, |note| self.is_note_at(note))
+    }
+
+    /// The folder next to the note at `from` that has its name, if the note is to
+    /// be its folder note at `to`.
+    fn folder_noted_by(&self, from: &VaultPath, to: &VaultPath) -> Option<VaultPath> {
+        let folder = to.parent()?;
+        let is_note_of_it = self.is_note_at(from)
+            && folder.parent() == from.parent()
+            && to.name() == from.name()
+            && self.types.note_name(from) == Some(folder.name())
+            && self.folder_note(&folder).is_none();
+        is_note_of_it.then_some(folder)
     }
 
     fn is_note_at(&self, path: &VaultPath) -> bool {

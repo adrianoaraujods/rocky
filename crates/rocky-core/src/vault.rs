@@ -359,7 +359,8 @@ impl<S: Storage> Vault<S> {
     }
 
     /// The vault's tree overlay, rooted at the vault root: the physical
-    /// folder tree plus the extra note positions declared by `parents`.
+    /// folder tree plus the extra positions of files and folders that the
+    /// settings of folders name, and those of notes declared by `parents`.
     pub fn tree(&self) -> TreeNode {
         tree::build(
             self.index.entries(),
@@ -604,27 +605,36 @@ impl<S: Storage> Vault<S> {
         name: &str,
         template: Option<(&VaultPath, &TemplateValues)>,
     ) -> Result<ChildNote> {
-        let folder = match self.index.kind(parent) {
-            Some(NodeKind::Folder) => parent.clone(),
-            Some(NodeKind::Note) if self.is_folder_note(parent) => {
-                parent.parent().unwrap_or(VaultPath::ROOT)
+        let folder = match self.folder_inside(parent)? {
+            FolderInside::There(folder) => folder,
+            FolderInside::New(folder) => {
+                let child = NewChild::Note { name, template };
+                return self.fill_plain_note(parent, folder, child).await;
             }
-            Some(NodeKind::Note) => {
-                let stem = self.types.note_name(parent).unwrap_or(parent.name());
-                let folder = parent.parent().unwrap_or(VaultPath::ROOT).join(stem)?;
-                return self
-                    .create_child_of_plain_note(parent, folder, name, template)
-                    .await;
-            }
-            Some(NodeKind::File) => return Err(Error::NotANote(parent.clone())),
-            None if parent.is_root() => VaultPath::ROOT,
-            None => return Err(Error::NotFound(parent.clone())),
         };
         let path = self.create_child(&folder, name, template).await?;
         Ok(ChildNote {
             path,
             parent: parent.clone(),
             rewrites: Vec::new(),
+        })
+    }
+
+    /// The folder that has what is put inside `parent`, a folder or a note.
+    fn folder_inside(&self, parent: &VaultPath) -> Result<FolderInside> {
+        Ok(match self.index.kind(parent) {
+            Some(NodeKind::Folder) => FolderInside::There(parent.clone()),
+            Some(NodeKind::Note) if self.is_folder_note(parent) => {
+                FolderInside::There(parent.parent().unwrap_or(VaultPath::ROOT))
+            }
+            Some(NodeKind::Note) => {
+                let stem = self.types.note_name(parent).unwrap_or(parent.name());
+                let around = parent.parent().unwrap_or(VaultPath::ROOT);
+                FolderInside::New(around.join(stem)?)
+            }
+            Some(NodeKind::File) => return Err(Error::NotANote(parent.clone())),
+            None if parent.is_root() => FolderInside::There(VaultPath::ROOT),
+            None => return Err(Error::NotFound(parent.clone())),
         })
     }
 
@@ -643,31 +653,32 @@ impl<S: Storage> Vault<S> {
         }
     }
 
-    async fn create_child_of_plain_note(
+    /// Has the plain note at `parent` be the folder note of `folder`, with
+    /// `child` in that.
+    async fn fill_plain_note(
         &mut self,
         parent: &VaultPath,
         folder: VaultPath,
-        name: &str,
-        template: Option<(&VaultPath, &TemplateValues)>,
+        child: NewChild<'_>,
     ) -> Result<ChildNote> {
-        check_name(name)?;
         let moved = folder.join(parent.name())?;
-        let extension = template.and_then(|(template, _)| self.types.extension(template));
-        let extension = extension.unwrap_or(self.types.default_extension());
-        let path = folder.join(&format!("{name}{extension}"))?;
-        for taken in [&moved, &path] {
-            if self.storage.stat(taken).await?.is_some() {
-                return Err(Error::AlreadyExists(taken.clone()));
-            }
+        if self.storage.stat(&moved).await?.is_some() {
+            return Err(Error::AlreadyExists(moved));
         }
-        if path == moved {
-            return Err(Error::AlreadyExists(path));
-        }
-        self.check_unique(name, None)?;
         let moves = [(parent.clone(), moved.clone())];
         let mut after = self.planned_index(&moves);
-        // The child can have the name of a note that the parent links to.
-        after.index_file(&path, b"");
+        if let NewChild::Note { name, template } = child {
+            check_name(name)?;
+            let extension = template.and_then(|(template, _)| self.types.extension(template));
+            let extension = extension.unwrap_or(self.types.default_extension());
+            let path = folder.join(&format!("{name}{extension}"))?;
+            if path == moved || self.storage.stat(&path).await?.is_some() {
+                return Err(Error::AlreadyExists(path));
+            }
+            self.check_unique(name, None)?;
+            // The child can have the name of a note that the parent links to.
+            after.index_file(&path, b"");
+        }
         let rehomed = self.rehomed(parent, &moves, &after).await?;
         // The `parents` of other notes go on naming the parent by its old path.
         let mut rewrites = self
@@ -686,21 +697,27 @@ impl<S: Storage> Vault<S> {
             Some(_) => return Err(Error::AlreadyExists(folder)),
         }
         // First, so that nothing has moved when there is no room for it.
-        let path = match self.create_child(&folder, name, template).await {
+        let made = match child {
+            NewChild::Note { name, template } => self.create_child(&folder, name, template).await,
+            NewChild::Clone(path) => self.show_in(path, &folder).await.map(|()| path.clone()),
+        };
+        let path = match made {
             Ok(path) => path,
             Err(error) => {
-                let listed = self.storage.list(&folder).await;
-                if is_new && listed.is_ok_and(|inside| inside.is_empty()) {
-                    self.storage.delete(&folder).await?;
-                    self.index.remove(&folder);
+                if is_new {
+                    self.drop_empty(&folder).await?;
                 }
                 return Err(error);
             }
         };
-        self.move_entry(parent, &moved).await?;
+        if let Err(error) = self.move_entry(parent, &moved).await {
+            self.take_back(child, &folder, is_new).await?;
+            return Err(error);
+        }
         if let Some((text, ranges)) = rehomed {
             if let Err(error) = self.write_note(&moved, &text).await {
                 self.move_entry(&moved, parent).await?;
+                self.take_back(child, &folder, is_new).await?;
                 return Err(error);
             }
             for rewrite in rewrites.iter_mut().filter(|rewrite| rewrite.note == moved) {
@@ -714,6 +731,33 @@ impl<S: Storage> Vault<S> {
             parent: moved,
             rewrites,
         })
+    }
+
+    /// Takes a clone out of `folder` again, whose note could not move there. A
+    /// note that was made stays.
+    async fn take_back(
+        &mut self,
+        child: NewChild<'_>,
+        folder: &VaultPath,
+        is_new: bool,
+    ) -> Result<()> {
+        if let NewChild::Clone(path) = child {
+            self.show_no_more_in(path, folder).await?;
+            if is_new {
+                self.drop_empty(folder).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes `folder` if nothing is in it.
+    async fn drop_empty(&mut self, folder: &VaultPath) -> Result<()> {
+        let listed = self.storage.list(folder).await;
+        if listed.is_ok_and(|inside| inside.is_empty()) {
+            self.storage.delete(folder).await?;
+            self.index.remove(folder);
+        }
+        Ok(())
     }
 
     /// The text of the note at `path` after `moves`, when some of its
@@ -1006,13 +1050,23 @@ impl<S: Storage> Vault<S> {
         self.write_note(path, &text).await
     }
 
-    /// Removes the clone position of the note at `path` from under `parent`
-    /// by editing only its `parents` property (issue #69). `parent` is the
-    /// exact folder or note path carried by the tree node's `cloneParent`:
-    /// every entry that names that place goes.
+    /// Removes the clone position of what is at `path` from under `parent`, the
+    /// exact folder or note path carried by the tree node's `cloneParent`: the
+    /// entry in the settings of that folder (ADR-0043), and for a note every
+    /// entry of its `parents` property that names that place (issue #69).
     /// The file stays at its home and no other property or clone changes.
     /// Fails with [`Error::NotFound`] when that position does not exist.
     pub async fn remove_clone(&mut self, path: &VaultPath, parent: &VaultPath) -> Result<()> {
+        let was_in_folder = self.is_folder(parent) && self.show_no_more_in(path, parent).await?;
+        match self.remove_parent(path, parent).await {
+            Err(Error::NotFound(_)) if was_in_folder => Ok(()),
+            done => done,
+        }
+    }
+
+    /// Takes the entries that name `parent` out of the `parents` of the note at
+    /// `path`.
+    async fn remove_parent(&mut self, path: &VaultPath, parent: &VaultPath) -> Result<()> {
         if self.index.kind(path) != Some(NodeKind::Note) {
             return Err(Error::NotFound(path.clone()));
         }
@@ -1091,6 +1145,23 @@ impl<S: Storage> Vault<S> {
         let name = self.types.note_name(path).unwrap_or(path.name());
         Ok(header.title_or(name).to_owned())
     }
+}
+
+/// The folder that has what is put inside a folder or note.
+enum FolderInside {
+    There(VaultPath),
+    /// That of a plain note, which has none until something is in it.
+    New(VaultPath),
+}
+
+/// What is put inside a plain note.
+#[derive(Clone, Copy)]
+enum NewChild<'a> {
+    Note {
+        name: &'a str,
+        template: Option<(&'a VaultPath, &'a TemplateValues)>,
+    },
+    Clone(&'a VaultPath),
 }
 
 /// Link resolution and target styling: pure index reads, with no `Storage`

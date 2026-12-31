@@ -311,7 +311,22 @@ pub async fn trash(open: tauri::State<'_, OpenVault>, path: String) -> Result<()
     Ok(vault.trash(&VaultPath::new(&path)?).await?)
 }
 
-/// Removes a clone position by editing only the note's `parents` property.
+/// Shows a file or folder in another folder or note too (ADR-0043).
+#[tauri::command]
+pub async fn add_clone(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    place: String,
+) -> Result<ChildNoteDto> {
+    let mut vault = open.turn("addClone").await?;
+    Ok(vault
+        .add_clone(&VaultPath::new(&path)?, &VaultPath::new(&place)?)
+        .await?
+        .into())
+}
+
+/// Removes a clone position: its entry in the folder's settings or the note's
+/// `parents`.
 #[tauri::command]
 pub async fn remove_clone(
     open: tauri::State<'_, OpenVault>,

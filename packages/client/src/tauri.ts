@@ -100,6 +100,7 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     writeProperties: (text, properties, documentType) =>
       call("write_properties", { text, properties, documentType }),
     trash: (path) => call("trash", { path }),
+    addClone: (path, place) => call("add_clone", { path, place }),
     removeClone: (path, parent) => call("remove_clone", { path, parent }),
     trashed: () => call("trashed"),
     restore: (path) => call("restore", { path }),

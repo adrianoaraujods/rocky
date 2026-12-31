@@ -158,6 +158,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/rename", post(rename))
         .route("/vault/moveTo", post(move_to))
         .route("/vault/trash", post(trash))
+        .route("/vault/addClone", post(add_clone))
         .route("/vault/removeClone", post(remove_clone))
         .route("/vault/trashed", post(trashed))
         .route("/vault/restore", post(restore))
@@ -848,7 +849,26 @@ async fn trash(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> Re
     Ok(Json(()))
 }
 
-/// Removes a clone position by editing only the note's `parents` property.
+#[derive(Deserialize)]
+struct AddClone {
+    path: String,
+    place: String,
+}
+
+/// Shows a file or folder in another folder or note too (ADR-0043).
+async fn add_clone(
+    Extract(state): Extract<State>,
+    Json(args): Json<AddClone>,
+) -> Result<ChildNoteDto> {
+    let mut vault = state.vault.lock().await;
+    let child = vault
+        .add_clone(&VaultPath::new(&args.path)?, &VaultPath::new(&args.place)?)
+        .await?;
+    Ok(Json(child.into()))
+}
+
+/// Removes a clone position: its entry in the folder's settings or the note's
+/// `parents`.
 #[derive(Deserialize)]
 struct RemoveClone {
     path: String,

@@ -1,6 +1,6 @@
 // Added by Rocky (not from Typbase).
 //
-// Clone removal (issue #69) through each client transport. The Worker test
+// Clone removal (issue #69) and adding (issue #159) through each client transport. The Worker test
 // covers the port; the HTTP and Tauri tests cover each call's public wire
 // shape. rocky-core's suite covers the property edit itself.
 
@@ -11,7 +11,7 @@ import type { Port } from "./protocol.ts"
 import { serveVault, type ServeOptions } from "./serve.ts"
 import type { StorageBackend } from "./storage.ts"
 import { createTauriClient, type Invoke } from "./tauri.ts"
-import type { VaultRef } from "./types.ts"
+import type { ChildNote, VaultRef } from "./types.ts"
 import { createWorkerClient } from "./worker-client.ts"
 
 const deliver = (
@@ -40,10 +40,18 @@ function portPair(): [Port, Port] {
   ]
 }
 
+/** What showing a file in a plain note answers: the note became a folder. */
+const ADDED: ChildNote = {
+  path: "Shared.typ",
+  parent: "Plain/Plain.typ",
+  rewrites: [],
+}
+
 class FakeVault {
   static latest: FakeVault | undefined
 
   removed: { path: string; parent: string }[] = []
+  added: { path: string; place: string }[] = []
 
   static async open(): Promise<FakeVault> {
     FakeVault.latest = new FakeVault()
@@ -52,6 +60,11 @@ class FakeVault {
 
   async removeClone(path: string, parent: string): Promise<void> {
     this.removed.push({ path, parent })
+  }
+
+  async addClone(path: string, place: string) {
+    this.added.push({ path, place })
+    return ADDED
   }
 
   async sweepStep(): Promise<{ done: boolean }> {
@@ -128,5 +141,52 @@ describe("clone removal across transports", () => {
         args: { path: "Shared.typ", parent: "Plain.typ" },
       },
     ])
+  })
+})
+
+describe("showing a file in another folder across transports", () => {
+  it("goes over the Worker port, and back with what moved", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const [app, worker] = portPair()
+    serveVault(worker, options)
+    const client = createWorkerClient(app)
+    await client.openVault({ kind: "browser", name: "Notes" })
+
+    expect(await client.addClone("Shared.typ", "Plain.typ")).toEqual(ADDED)
+
+    expect(FakeVault.latest?.added).toEqual([
+      { path: "Shared.typ", place: "Plain.typ" },
+    ])
+    client.dispose()
+  })
+
+  it("uses the HTTP method and named arguments", async () => {
+    const fetchMock = vi.fn<() => Promise<Response>>(async () =>
+      Response.json(ADDED),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+    const client = createHttpClient({ api: "/api" })
+
+    expect(await client.addClone("Shared.typ", "Plain.typ")).toEqual(ADDED)
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/vault/addClone",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ path: "Shared.typ", place: "Plain.typ" }),
+      }),
+    )
+  })
+
+  it("uses the native command and named arguments", async () => {
+    const invoke = vi.fn<Invoke>(async () => ADDED as never)
+    const client = createTauriClient(invoke as Invoke)
+
+    expect(await client.addClone("Shared.typ", "Plain.typ")).toEqual(ADDED)
+
+    expect(invoke).toHaveBeenCalledWith("add_clone", {
+      path: "Shared.typ",
+      place: "Plain.typ",
+    })
   })
 })

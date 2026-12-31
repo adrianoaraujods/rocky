@@ -101,6 +101,7 @@ export type Calls = {
     result: string
   }
   trash: { args: [path: string]; result: undefined }
+  addClone: { args: [path: string, place: string]; result: ChildNote }
   removeClone: {
     args: [path: string, parent: string]
     result: undefined

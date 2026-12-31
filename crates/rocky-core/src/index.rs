@@ -9,7 +9,6 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use crate::contain::contained;
 use crate::dependencies::resolve_dependency;
 use crate::drawing::Drawing;
-use crate::folder_items::FolderItem;
 use crate::folder_settings::{FOLDER_FILE, FolderSettings};
 use crate::headings::Heading;
 use crate::links::Link;
@@ -547,13 +546,18 @@ impl Index {
     }
 
     /// Whether the folder of the note at `path`, or the one around that, chose a
-    /// name that the tree shows for something in it.
+    /// name that the tree shows for something in it, or any folder one for a
+    /// clone of the note.
     fn is_shown_as(&self, path: &VaultPath) -> bool {
         let folder = path.parent();
         let around = folder.as_ref().and_then(VaultPath::parent);
-        [folder, around].into_iter().flatten().any(|folder| {
-            let settings = self.folders.get(&folder);
-            settings.is_some_and(|settings| settings.items.iter().any(FolderItem::is_shown_as))
+        self.folders.iter().any(|(at, settings)| {
+            let near = Some(at) == folder.as_ref() || Some(at) == around.as_ref();
+            let mut items = settings.items.iter().filter(|item| item.is_shown_as());
+            items.any(|item| match item.clone_of() {
+                None => near,
+                Some(target) => target == *path || Some(&target) == folder.as_ref(),
+            })
         })
     }
 

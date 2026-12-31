@@ -225,6 +225,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return (await loaded()).writeProperties(...request.args)
       case "trash":
         return open().trash(...request.args)
+      case "addClone":
+        return open().addClone(...request.args)
       case "removeClone":
         return open().removeClone(...request.args)
       case "trashed":

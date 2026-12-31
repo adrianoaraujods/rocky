@@ -90,6 +90,7 @@ export function createWorkerClient(port: Port): Client {
     writeProperties: (text, properties, documentType) =>
       call("writeProperties", text, properties, documentType),
     trash: (path) => call("trash", path),
+    addClone: (path, place) => call("addClone", path, place),
     removeClone: (path, parent) => call("removeClone", path, parent),
     trashed: () => call("trashed"),
     restore: (path) => call("restore", path),

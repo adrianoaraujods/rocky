@@ -101,12 +101,11 @@ export function changed(
     if (now) {
       const inside = new Map(
         known.children.flatMap((child) =>
-          child.kind === "folder" ? [[child.path, child]] : [],
+          isHome(child) ? [[child.path, child]] : [],
         ),
       )
       children = now.children.map((child) => {
-        const before =
-          child.kind === "folder" ? inside.get(child.path) : undefined
+        const before = isHome(child) ? inside.get(child.path) : undefined
         if (!before) return child
         return OF_ITSELF.every((key) => before[key] === child[key])
           ? before
@@ -116,14 +115,15 @@ export function changed(
     return {
       ...known,
       ...(now && { extras: now.extras }),
-      children: children.map((child) =>
-        child.kind === "folder" ? take(child) : child,
-      ),
+      children: children.map((child) => (isHome(child) ? take(child) : child)),
     }
   }
   const taken = take(tree)
   return sent.size === 0 ? taken : undefined
 }
+
+/** Whether `node` is a folder with what is in it: a clone comes without. */
+const isHome = (node: TreeNode) => node.kind === "folder" && !node.clone
 
 /** What is said of a folder, besides its name, which is its path's, and what it
  * lists. */

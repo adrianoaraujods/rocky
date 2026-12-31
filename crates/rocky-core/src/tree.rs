@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::ser::SerializeStruct as _;
 use serde::{Serialize, Serializer};
 
-use crate::folder_items::{FolderItem, TreeExtra, by_name};
+use crate::folder_items::{FolderItem, TreeExtra, by_name, clone_name};
 use crate::folder_settings::FolderSettings;
 use crate::index::NoteIndex;
 use crate::{DocumentTypes, NameProblem, VaultPath};
@@ -20,8 +20,10 @@ pub struct TreeNode {
     pub name: String,
     pub path: VaultPath,
     pub kind: NodeKind,
-    /// Whether this is an extra position from the note's `parents` property,
-    /// rather than its home on disk (issue #69).
+    /// Whether this is an extra position, from the settings of the folder that
+    /// lists it (ADR-0043) or from the note's `parents` property (issue #69),
+    /// rather than its home on disk. A folder's says nothing of what is in it:
+    /// that is told of once, at its home.
     pub clone: bool,
     /// The folder or note this clone position sits under. Absent at home.
     pub clone_parent: Option<VaultPath>,
@@ -299,6 +301,13 @@ where
                 _ => self.file(child, kind, None, &mut clones),
             })
             .collect();
+        let settings = self.folders.get(path);
+        let items = settings.map_or(&[][..], |settings| &settings.items);
+        let cloned: HashMap<&str, TreeNode> = items
+            .iter()
+            .filter_map(|item| Some((item.name()?, self.cloned(item, path, &mut clones)?)))
+            .collect();
+        let own = nodes.len();
         nodes.extend(self.clone_nodes(path, &mut clones));
         if let Some(note) = &folder_note {
             // A folder stands for its folder note in the UI, so clones that
@@ -311,11 +320,16 @@ where
                     .filter(|clone| clone.path.parent().as_ref() != Some(path)),
             );
         }
+        // One that the folder's settings have too is where those say.
+        let mut at = 0;
+        nodes.retain(|node| {
+            at += 1;
+            at <= own || !cloned.contains_key(&*clone_name(&node.path))
+        });
         sort(&mut nodes);
-        let settings = self.folders.get(path);
-        let (nodes, extras) = match settings.map(|settings| &*settings.items) {
-            None | Some([]) => (nodes, Vec::new()),
-            Some(items) => self.ordered(nodes, items),
+        let (nodes, extras) = match items {
+            [] => (nodes, Vec::new()),
+            items => self.ordered(nodes, cloned, items),
         };
         TreeNode {
             children: nodes,
@@ -324,11 +338,32 @@ where
         }
     }
 
-    /// `nodes`, what a folder lists, in the order of its `items`, and the
-    /// separators and links that go between them.
+    /// What `item`, one of the folder at `path`, shows that is elsewhere. `None`
+    /// for no clone, and for one that leads nowhere, to what is in the folder
+    /// anyway or to a folder around it.
+    fn cloned(&self, item: &FolderItem, path: &VaultPath, clones: &mut Clones) -> Option<TreeNode> {
+        let target = item.clone_of()?;
+        let kind = *self.entries.get(&target)?;
+        if target.parent().as_ref() == Some(path) || path.starts_with(&target) {
+            return None;
+        }
+        Some(match kind {
+            NodeKind::Folder => TreeNode {
+                clone: true,
+                clone_parent: Some(path.clone()),
+                ..self.node(&target, kind)
+            },
+            _ => self.file(&target, kind, Some(path.clone()), clones),
+        })
+    }
+
+    /// `nodes`, what a folder lists, and what is `cloned` there, by its name in
+    /// `items`, in the order of those, and the separators and links that go
+    /// between them.
     fn ordered(
         &self,
         nodes: Vec<TreeNode>,
+        cloned: HashMap<&str, TreeNode>,
         items: &[FolderItem],
     ) -> (Vec<TreeNode>, Vec<TreeExtra>) {
         let names: HashSet<&str> = items.iter().filter_map(FolderItem::name).collect();
@@ -339,6 +374,11 @@ where
             .into_iter()
             .map(|node| (node.name.clone(), node))
             .collect();
+        named.extend(
+            cloned
+                .into_iter()
+                .map(|(name, node)| (name.to_owned(), node)),
+        );
         let mut nodes = Vec::with_capacity(named.len() + rest.len());
         let mut extras = Vec::new();
         for item in items {

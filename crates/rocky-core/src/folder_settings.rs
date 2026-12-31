@@ -9,7 +9,7 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
-use crate::folder_items::{FolderItem, ItemsChange, read_items};
+use crate::folder_items::{FolderItem, ItemsChange, clone_name, read_items};
 use crate::json_edit::{Entries, with_entry};
 use crate::settings::take;
 use crate::text::text_of;
@@ -153,24 +153,36 @@ impl FolderSettings {
     /// What changes in the settings of `folder` now that what was at `from` is
     /// at `to`, or in the trash: they name it there. A folder note that left the
     /// folder is that no more. What went to the trash can come back, so only the
-    /// order forgets it.
+    /// order forgets it, and its clones. `inside` is the folder that `from`
+    /// becomes the folder note of, and which stands for it then (ADR-0025).
     pub(crate) fn following(
         &self,
         folder: &VaultPath,
         from: &VaultPath,
         to: Option<&VaultPath>,
+        inside: Option<&VaultPath>,
     ) -> FolderChanges {
         let mut changes = FolderChanges::default();
-        if from.parent().as_ref() == Some(folder)
-            && self
-                .items
-                .iter()
-                .any(|item| item.name() == Some(from.name()))
-        {
-            changes.items = Some(ItemsChange::Entry {
-                name: from.name().to_owned(),
-                now: to.and_then(|to| self.place_of(folder, from, to)),
-            });
+        let mut names = Vec::new();
+        for item in &self.items {
+            let Some(name) = item.name() else {
+                continue;
+            };
+            let now = match item.clone_of() {
+                // What goes to the trash along with the folder can come back so.
+                Some(_) if to.is_none() && folder.starts_with(from) => continue,
+                Some(target) if target.starts_with(from) => {
+                    to.map(|to| self.clone_after(folder, &target, from, to, inside))
+                }
+                None if from.parent().as_ref() == Some(folder) && name == from.name() => {
+                    to.and_then(|to| self.place_of(folder, to, inside))
+                }
+                _ => continue,
+            };
+            names.push((name.to_owned(), now));
+        }
+        if !names.is_empty() {
+            changes.items = Some(ItemsChange::Entries(names));
         }
         let Some(to) = to else {
             return changes;
@@ -184,31 +196,62 @@ impl FolderSettings {
         for (of, template) in &self.templates {
             if let FolderTemplate::File(path) = template
                 && path.starts_with(from)
-                && let Ok(path) =
-                    VaultPath::new(&format!("{to}{}", &path.as_str()[from.as_str().len()..]))
             {
-                let template = FolderTemplate::File(path);
+                let template = FolderTemplate::File(moved(path, from, to));
                 changes.templates.insert(of.clone(), Some(template));
             }
         }
         changes
     }
 
-    /// The name in the order of `folder` of what was at `from` in it and is at
-    /// `to` now. A note that became the folder note of a new folder is that
-    /// folder there (ADR-0025).
-    fn place_of(&self, folder: &VaultPath, from: &VaultPath, to: &VaultPath) -> Option<String> {
-        let parent = to.parent()?;
-        if parent == *folder {
+    /// The name in the order of `folder` of what was in it and is at `to` now.
+    fn place_of(
+        &self,
+        folder: &VaultPath,
+        to: &VaultPath,
+        inside: Option<&VaultPath>,
+    ) -> Option<String> {
+        if to.parent().as_ref() == Some(folder) {
             return Some(to.name().to_owned());
         }
-        let has_a_place = |name: &str| self.items.iter().any(|item| item.name() == Some(name));
-        let is_folder_note = parent.parent().as_ref() == Some(folder)
-            && to.name() == from.name()
-            && (from.name().strip_prefix(parent.name())).is_some_and(|rest| rest.starts_with('.'))
-            && !has_a_place(parent.name());
-        is_folder_note.then(|| parent.name().to_owned())
+        let name = inside?.name();
+        (!self.has_item(name)).then(|| name.to_owned())
     }
+
+    /// The name in the order of `folder` of the clone of `target` once what was
+    /// at `from` is at `to`. One whose home is then that folder is no clone.
+    fn clone_after(
+        &self,
+        folder: &VaultPath,
+        target: &VaultPath,
+        from: &VaultPath,
+        to: &VaultPath,
+        inside: Option<&VaultPath>,
+    ) -> String {
+        let stands = inside.filter(|inside| {
+            // A folder is not shown inside itself.
+            target == from && !folder.starts_with(inside) && !self.has_item(&clone_name(inside))
+        });
+        let target = stands.cloned().unwrap_or_else(|| moved(target, from, to));
+        let folder = match folder.starts_with(from) {
+            true => moved(folder, from, to),
+            false => folder.clone(),
+        };
+        match target.parent().as_ref() == Some(&folder) {
+            true => target.name().to_owned(),
+            false => clone_name(&target),
+        }
+    }
+
+    fn has_item(&self, name: &str) -> bool {
+        self.items.iter().any(|item| item.name() == Some(name))
+    }
+}
+
+/// Where `path`, which is at `from` or in it, is once that is at `to`.
+fn moved(path: &VaultPath, from: &VaultPath, to: &VaultPath) -> VaultPath {
+    let rest = &path.as_str()[from.as_str().len()..];
+    VaultPath::new(&format!("{to}{rest}")).unwrap_or_else(|_| path.clone())
 }
 
 /// Why `text` cannot be a folder's settings, if so.

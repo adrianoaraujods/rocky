@@ -72,6 +72,7 @@ mod tests {
             "setPropertyType",
             "setPropertyHidden",
             "changeFolderSettings",
+            "addClone",
             "newCall",
         ] {
             assert_eq!(Turn::of(call), Turn::Changes, "{call}");

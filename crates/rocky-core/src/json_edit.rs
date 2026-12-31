@@ -184,3 +184,26 @@ pub(crate) fn with_elements(
     let between = format!(",{value}");
     Ok(format!("[{value}{}{end}]", values.join(&between)))
 }
+
+/// `list`, the text of a JSON list, with `value` (JSON too) after the others.
+/// Without a list, or anything in it, it is spaced by `margins`.
+pub(crate) fn with_added(
+    list: Option<&str>,
+    value: &str,
+    margins: impl FnOnce() -> Margins,
+) -> serde_json::Result<String> {
+    let last = match list {
+        Some(list) => elements(list)?.last().map(|last| (list, place(list, last))),
+        None => None,
+    };
+    let Some((list, last)) = last else {
+        return with_elements(None, &[value.to_owned()], margins);
+    };
+    let before = &list[..last.start];
+    let margin = &before[before.trim_end().len()..];
+    Ok(format!(
+        "{},{margin}{value}{}",
+        &list[..last.end],
+        &list[last.end..]
+    ))
+}
