@@ -48,6 +48,166 @@
       { "id": "new-note", "title": "New note", "keywords": ["create"] },
       { "id": "new-folder", "title": "New folder", "keywords": ["create"] },
       { "id": "insert-link", "title": "Insert link" },
+      { "id": "add-link", "title": "Add link", "keywords": ["insert", "url"] },
+      {
+        "id": "format-bold",
+        "title": "Bold",
+        "keywords": ["format", "strong"]
+      },
+      {
+        "id": "format-italic",
+        "title": "Italic",
+        "keywords": ["format", "emphasis"]
+      },
+      {
+        "id": "format-strikethrough",
+        "title": "Strikethrough",
+        "keywords": ["format", "strike"]
+      },
+      {
+        "id": "format-highlight",
+        "title": "Highlight",
+        "keywords": ["format", "mark"]
+      },
+      {
+        "id": "highlight-red",
+        "title": "Highlight in red",
+        "keywords": ["format", "mark", "colour", "color"]
+      },
+      {
+        "id": "highlight-orange",
+        "title": "Highlight in orange",
+        "keywords": ["format", "mark", "colour", "color"]
+      },
+      {
+        "id": "highlight-yellow",
+        "title": "Highlight in yellow",
+        "keywords": ["format", "mark", "colour", "color"]
+      },
+      {
+        "id": "highlight-green",
+        "title": "Highlight in green",
+        "keywords": ["format", "mark", "colour", "color"]
+      },
+      {
+        "id": "highlight-blue",
+        "title": "Highlight in blue",
+        "keywords": ["format", "mark", "colour", "color"]
+      },
+      {
+        "id": "highlight-purple",
+        "title": "Highlight in purple",
+        "keywords": ["format", "mark", "colour", "color"]
+      },
+      {
+        "id": "format-code",
+        "title": "Code",
+        "keywords": ["format", "monospace"]
+      },
+      {
+        "id": "format-math",
+        "title": "Math",
+        "keywords": ["format", "formula", "equation"]
+      },
+      {
+        "id": "format-comment",
+        "title": "Comment",
+        "keywords": ["format", "hide"]
+      },
+      {
+        "id": "clear-formatting",
+        "title": "Clear formatting",
+        "keywords": ["remove", "plain"]
+      },
+      {
+        "id": "paragraph-bullet-list",
+        "title": "Bullet list",
+        "keywords": ["paragraph"]
+      },
+      {
+        "id": "paragraph-numbered-list",
+        "title": "Numbered list",
+        "keywords": ["paragraph", "ordered"]
+      },
+      {
+        "id": "paragraph-heading-1",
+        "title": "Heading 1",
+        "keywords": ["paragraph", "title"]
+      },
+      {
+        "id": "paragraph-heading-2",
+        "title": "Heading 2",
+        "keywords": ["paragraph", "title"]
+      },
+      {
+        "id": "paragraph-heading-3",
+        "title": "Heading 3",
+        "keywords": ["paragraph", "title"]
+      },
+      {
+        "id": "paragraph-heading-4",
+        "title": "Heading 4",
+        "keywords": ["paragraph", "title"]
+      },
+      {
+        "id": "paragraph-heading-5",
+        "title": "Heading 5",
+        "keywords": ["paragraph", "title"]
+      },
+      {
+        "id": "paragraph-heading-6",
+        "title": "Heading 6",
+        "keywords": ["paragraph", "title"]
+      },
+      {
+        "id": "paragraph-body",
+        "title": "Body",
+        "keywords": ["paragraph", "text", "plain"]
+      },
+      {
+        "id": "paragraph-quote",
+        "title": "Quote",
+        "keywords": ["paragraph", "blockquote"]
+      },
+      {
+        "id": "insert-footnote",
+        "title": "Insert footnote",
+        "keywords": ["note"]
+      },
+      {
+        "id": "insert-table",
+        "title": "Insert table",
+        "keywords": ["grid", "rows", "columns"]
+      },
+      {
+        "id": "insert-horizontal-line",
+        "title": "Insert horizontal line",
+        "keywords": ["rule", "divider", "separator"]
+      },
+      {
+        "id": "insert-code-block",
+        "title": "Insert code block",
+        "keywords": ["fence"]
+      },
+      {
+        "id": "insert-math-block",
+        "title": "Insert math block",
+        "keywords": ["formula", "equation"]
+      },
+      {
+        "id": "embed-file",
+        "title": "Embed other file…",
+        "keywords": ["insert", "image", "picture"]
+      },
+      { "id": "select-all", "title": "Select all", "keywords": ["text"] },
+      { "id": "cut", "title": "Cut", "keywords": ["clipboard"] },
+      { "id": "copy", "title": "Copy", "keywords": ["clipboard"] },
+      { "id": "paste", "title": "Paste", "keywords": ["clipboard"] },
+      {
+        "id": "paste-plain-text",
+        "title": "Paste as plain text",
+        "keywords": ["clipboard"]
+      },
       { "id": "rename-file", "title": "Rename in the file tree" },
       {
         "id": "copy-file",
@@ -146,6 +306,7 @@
       { "command": "quick-open", "key": "Mod+O" },
       { "command": "command-palette", "key": "Mod+P" },
       { "command": "insert-link", "key": "Mod+K", "scope": "editor" },
+      { "command": "format-italic", "key": "Mod+I", "scope": "editor" },
       { "command": "rename-file", "key": "F2", "scope": "tree" },
       { "command": "delete-file", "key": "Delete", "scope": "tree" },
       { "command": "toggle-source", "key": "Mod+E" },

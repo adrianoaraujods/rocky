@@ -15,11 +15,14 @@ export {
   type LinkDropHost,
   type LinkDropRequest,
   linkDrop,
+  pasteUrl,
   pasteUrlLink,
   ROCKY_DRAG_PATH_TYPE,
   TAKES_LINKS,
 } from "./drag-paste.ts"
 export { hostDiagnosticsEffect } from "./diagnostics.ts"
+export { typstTokens, withTypstTokens } from "./highlight.ts"
+export { heldOpenEffect, holdOpen } from "./held-open.ts"
 export { external } from "./external.ts"
 export { guardHiddenHeader, type HiddenHeader } from "./hidden-header.ts"
 export {

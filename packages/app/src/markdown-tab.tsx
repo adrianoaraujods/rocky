@@ -9,7 +9,7 @@ import {
   spelling,
 } from "@rocky/editor"
 import { obsidianMd, reparse } from "codemirror-obsidian-md/editor"
-import { FilePenIcon, TableIcon } from "lucide-react"
+import { FilePenIcon } from "lucide-react"
 import {
   type RefObject,
   use,
@@ -42,11 +42,7 @@ import {
   type MarkdownPreviewHost,
   markdownPreview,
 } from "./markdown-preview.ts"
-import {
-  insertTable,
-  leaveCell,
-  type TableMenuRequest,
-} from "./markdown-table.ts"
+import { leaveCell, type TableMenuRequest } from "./markdown-table.ts"
 import { TableMenu } from "./markdown-table-menu.tsx"
 import type { FramePicture } from "./frame-pictures.ts"
 import { keptAnswers } from "./kept-answers.ts"
@@ -72,6 +68,8 @@ import { heldChanges } from "./use-pressed.ts"
 import { useModeToggle } from "./use-mode-toggle.ts"
 import type { VaultWrites } from "./vault-writes.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
+import { noteInput } from "./writing/note-input.ts"
+import { WritingContext } from "./writing/writing-menu.tsx"
 
 /** Markdown notes have the modes their one editor can show. */
 const MODES = ["live", "source"] as const
@@ -167,8 +165,6 @@ export function MarkdownTab({
   const scroller = useRef<HTMLDivElement>(null)
   const panel = useRef<PropertiesPanelHandle>(null)
   const [mode, setMode] = useState<MarkdownMode>("live")
-  // The editor is there once the file has been read.
-  const [editing, setEditing] = useState(false)
   const sourceRef = useRef(false)
   const actions = useRef({
     onFollowLink,
@@ -220,6 +216,7 @@ export function MarkdownTab({
     [client, filesShown, found],
   )
   const speller = use(SpellingContext)
+  const menu = use(WritingContext)
   // What the note's text and the cells of its tables are written with.
   const writing = useCallback(
     () => [
@@ -430,6 +427,12 @@ export function MarkdownTab({
   const extensions = useMemo(
     () => [
       ...(linkPicker?.extensions ?? []),
+      menu
+        ? noteInput(
+            { language: "markdown", path: file.path, inVault: !file.outside },
+            menu,
+          )
+        : [],
       linkDropHost
         ? linkDrop(linkDropHost, {
             headerEnd: noteHeaderEnd,
@@ -444,12 +447,11 @@ export function MarkdownTab({
         focus: (_event, editor) => onView?.(editor, file.path),
       }),
     ],
-    [linkPicker, linkDropHost, file.path, onView],
+    [linkPicker, linkDropHost, file.path, file.outside, onView, menu],
   )
 
   const onText = useCallback(
     (text: string) => {
-      setEditing(true)
       takeFocus(view.current, true)
       refresh(text)
       const isDrawing = isDrawingNote(text)
@@ -469,14 +471,6 @@ export function MarkdownTab({
         scrollerRef={scroller}
         controls={
           <>
-            {covered === undefined && (
-              <ToolbarButton
-                label="Insert table"
-                icon={TableIcon}
-                disabled={!editing}
-                onClick={() => view.current && insertTable(view.current)}
-              />
-            )}
             {covered !== undefined && onConvertDrawing && (
               <ToolbarButton
                 label="Convert to .excalidraw"

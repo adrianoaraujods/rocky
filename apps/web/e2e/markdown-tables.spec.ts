@@ -308,12 +308,20 @@ test("a handle dragged moves its row or column", async ({ page }) => {
   await expect(page.getByRole("menu")).toHaveCount(0)
 })
 
-test("a new table comes from the toolbar, the command palette and a typed header, ready to type in", async ({
+async function insertTable(page: Page) {
+  await page.keyboard.press("Control+p")
+  const palette = page.getByRole("dialog", { name: "Command palette" })
+  await palette.getByRole("textbox").fill("insert table")
+  await palette.getByRole("button", { name: "Insert table" }).click()
+}
+
+test("a new table comes from the note's menu, the command palette and a typed header, ready to type in", async ({
   page,
 }) => {
   const editor = await openNote(page, "---\ntags: [a]\n---\nStart\n")
-  await editor.getByText("Start").click()
-  await editor.getByRole("button", { name: "Insert table" }).click()
+  await editor.getByText("Start").click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Insert", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Table" }).click()
   await expect(
     page.getByRole("textbox", { name: "Header of column 1" }),
   ).toBeFocused()
@@ -334,10 +342,7 @@ test("a new table comes from the toolbar, the command palette and a typed header
   await saved(page).toContain("| x | y |\n| --- | --- |\n| 1 |  |")
 
   await page.keyboard.press("Escape")
-  await page.keyboard.press("Control+p")
-  const palette = page.getByRole("dialog", { name: "Command palette" })
-  await palette.getByRole("textbox").fill("insert table")
-  await palette.getByRole("button", { name: "Insert table" }).click()
+  await insertTable(page)
   await expect(
     page.getByRole("textbox", { name: "Header of column 1" }),
   ).toBeFocused()
@@ -357,10 +362,11 @@ test("tables keep clear of the hidden frontmatter", async ({ page }) => {
   await saved(page).toBe("---\ntitle: T\n---\nAbove\n| a |\n|---|\n| 1 |\n")
 
   await sidebar(page).getByRole("button", { name: "Bare", exact: true }).click()
-  await page
-    .getByRole("button", { name: "Insert table" })
-    .filter({ visible: true })
-    .click()
+  await expect(page.getByRole("tab", { name: "Bare" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  )
+  await insertTable(page)
   await expect(
     page.getByRole("textbox", { name: "Header of column 1" }),
   ).toBeFocused()

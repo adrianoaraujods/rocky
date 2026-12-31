@@ -164,6 +164,7 @@ import { ModeToggles } from "./use-mode-toggle.ts"
 import { placeIn, useOpening } from "./use-opening.ts"
 import { usePluginRegistry } from "./use-plugin-registry.ts"
 import { asksForLink } from "./use-shortcuts.ts"
+import { useWriting } from "./writing/use-writing.tsx"
 import { useStart } from "./use-start.ts"
 import { useTabSaves } from "./use-tab-saves.ts"
 import { useVaultMoves } from "./use-vault-moves.ts"
@@ -1700,6 +1701,22 @@ export function App({
         templateInserter.insertTemplate(view, focusedPath),
       )
   }
+  const templates = useRef<typeof templateInserter.insertTemplate>(undefined)
+  useEffect(() => {
+    templates.current = registry.commands.some(
+      ({ runs }) => runs === "insert-template",
+    )
+      ? templateInserter.insertTemplate
+      : undefined
+  })
+  const { writing, writingMenu } = useWriting({
+    clientRef,
+    settingsRef,
+    keybindings,
+    openPicker,
+    insertTemplate: templates,
+    setNotice,
+  })
   const exportPdf = useExportPdf({
     makePdf,
     selectedFiles,
@@ -1793,7 +1810,11 @@ export function App({
     insertLink,
     focusedText,
     insertTemplate,
-    withFocusedView,
+    runWriting: (command) => {
+      if (coveredNotes.current.has(focusedPath))
+        setNotice("A drawing has no text to write in.")
+      else withFocusedView((view) => writing.run(command, view))
+    },
     setNotice,
   })
   const { commandState, runCommand, showCommands } = commands
@@ -2522,6 +2543,7 @@ export function App({
       keybindings={registry.keybindings}
       pdfPlaces={pdfPlaces}
       spelling={spelling}
+      writing={writing}
       client={client}
       vault={openVaultRef}
       revision={contentRevision}
@@ -2728,6 +2750,7 @@ export function App({
           )}
           {commands.palette}
           {templateInserter.templateDialog}
+          {writingMenu}
         </div>
         {narrow && (
           <TabSheet

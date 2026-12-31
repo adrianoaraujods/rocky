@@ -78,6 +78,8 @@ test("long-pressing a frame selects the word under the finger", async ({
         new PointerEvent(type, { ...init, pointerType: "touch" }),
       )
   }, word)
+  await expect(page.getByRole("menu", { name: "Writing" })).toBeVisible()
+  await page.keyboard.press("Escape")
   await page.keyboard.type("Z")
 
   await expect(sourceLine(page, "Z keeps your notes")).toBeVisible()

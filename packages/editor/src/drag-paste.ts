@@ -114,22 +114,24 @@ export function dropLinks(
 export function pasteUrlLink(): Extension {
   return EditorView.domEventHandlers({
     paste(event, view) {
-      const selection = view.state.selection.main
-      if (view.state.readOnly || selection.empty) return false
-      const url = event.clipboardData?.getData("text/plain") ?? ""
-      if (!isLinkUrl(url)) return false
-      const text = view.state.sliceDoc(selection.from, selection.to)
-      view.dispatch({
-        changes: {
-          from: selection.from,
-          to: selection.to,
-          insert: `#link("${url}")[${text}]`,
-        },
-        userEvent: "input.paste",
-      })
-      return true
+      return pasteUrl(view, event.clipboardData?.getData("text/plain") ?? "")
     },
   })
+}
+
+/** Makes the selection of a Typst note a link to `url`; false when it can't. */
+export function pasteUrl(view: EditorView, url: string): boolean {
+  const { from, to, empty } = view.state.selection.main
+  if (view.state.readOnly || empty || !isLinkUrl(url)) return false
+  view.dispatch({
+    changes: {
+      from,
+      to,
+      insert: `#link("${url}")[${view.state.sliceDoc(from, to)}]`,
+    },
+    userEvent: "input.paste",
+  })
+  return true
 }
 
 /** Whether `value` is an http(s) URL that fits inside a `#link("…")` string. */

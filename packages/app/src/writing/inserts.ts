@@ -1,6 +1,7 @@
 import type { MarkdownLinks } from "@rocky/client"
 
 import { imageMimeType } from "../image-tab.tsx"
+import { isDrawingPath, isSpreadsheetPath } from "../paths.ts"
 import { fitsWikilink } from "../sheet-embeds.ts"
 import {
   type Edit,
@@ -257,17 +258,35 @@ export function blockEdit(
 /** Whether a note of `language` can show the file at `path` in it. */
 export function embeds(language: "markdown" | "typst", path: string): boolean {
   if (language === "typst")
-    return /\.(?:typ|png|jpe?g|gif|svg|webp|pdf)$/i.test(path)
+    return /\.(?:typ|png|jpe?g|gif|svg|webp)$/i.test(path)
   return (
     imageMimeType(path) !== undefined ||
-    /\.(?:md|excalidraw|xlsx|pdf)$/i.test(path)
+    isDrawingPath(path) ||
+    isSpreadsheetPath(path) ||
+    /\.(?:md|txt)$/i.test(path)
   )
 }
 
-/** What shows the vault's file at `path` in a Typst note. */
+/** What shows the vault's file at `path` in a Typst note, before `after`. */
 export function typstEmbed(path: string, after: string): string {
   const place = JSON.stringify(`/${path}`)
-  if (!/\.typ$/i.test(path)) return `#image(${place})`
+  if (!/\.typ$/i.test(path))
+    return `#image(${place})${/^[([.;]/.test(after) ? ";" : ""}`
   // Nothing else can be on its line.
   return `#include ${place}${after && after !== "\n" ? ";" : ""}`
+}
+
+/** Puts what `write` gives for the text after it at the selection's end. */
+export function embedEdit(
+  reading: Reading,
+  { to }: Range,
+  write: (after: string) => string,
+): Edit | undefined {
+  const at = placeFor(reading, to)
+  if (at === undefined) return undefined
+  const insert = write(reading.text[at] ?? "")
+  return {
+    changes: [{ from: at, to: at, insert }],
+    cursor: at + insert.length,
+  }
 }

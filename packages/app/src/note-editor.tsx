@@ -69,6 +69,8 @@ import type { Autosave, SaveState } from "./use-autosave.ts"
 import { useModeToggle } from "./use-mode-toggle.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 import type { ViewMode } from "./view-mode.ts"
+import { noteInput } from "./writing/note-input.ts"
+import { WritingContext } from "./writing/writing-menu.tsx"
 
 /** What the note editor needs to read and write properties. */
 export type PropertiesClient = Pick<
@@ -302,6 +304,9 @@ export function NoteEditor({
   }
   const takeFocus = useModeToggle(mode, changeMode)
   const speller = use(SpellingContext)
+  const writing = use(WritingContext)
+  // Not the sample, nor a file from outside.
+  const inVault = file !== undefined && !file.outside
 
   // The editor owns the text once it opens; whoever has it take another does so
   // through its view. Its edits reach the side-by-side preview, and so does
@@ -332,6 +337,7 @@ export function NoteEditor({
           ? [linkDrop(linkDropHost, { headerEnd: propertiesHeaderEnd })]
           : []),
         pasteUrlLink(),
+        writing ? noteInput({ language: "typst", path, inVault }, writing) : [],
         speller
           ? spelling(speller, {
               source: (state) => state.doc,
@@ -377,6 +383,8 @@ export function NoteEditor({
     showRenderError,
     takeFocus,
     speller,
+    writing,
+    inVault,
   ])
 
   useEffect(() => {
@@ -407,6 +415,7 @@ export function NoteEditor({
           onError: showRenderError,
         }),
         rockyLinks(linkHost),
+        writing ? noteInput({ language: "typst", path, inVault }, writing) : [],
         EditorView.contentAttributes.of({ "aria-label": `${title} preview` }),
       ],
     })
@@ -415,7 +424,17 @@ export function NoteEditor({
       preview.current = null
       mirror.destroy()
     }
-  }, [mode, configured, engine, path, title, linkHost, showRenderError])
+  }, [
+    mode,
+    configured,
+    engine,
+    path,
+    title,
+    linkHost,
+    showRenderError,
+    writing,
+    inVault,
+  ])
 
   const sideBySide = mode === "side-by-side"
 

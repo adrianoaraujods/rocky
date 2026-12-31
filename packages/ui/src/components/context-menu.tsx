@@ -163,6 +163,7 @@ export function ContextMenuItem({
   icon,
   shortcut,
   checked,
+  toggles,
   unavailable,
   disabled,
   children,
@@ -173,6 +174,8 @@ export function ContextMenuItem({
   shortcut?: string
   /** For one choice of several: whether it is the one in effect. */
   checked?: boolean
+  /** `checked` says whether it is on, whatever the other items are. */
+  toggles?: boolean
   /**
    * Why it cannot be used now: it is disabled then, and says so under the
    * pointer and with the keyboard on it.
@@ -185,7 +188,7 @@ export function ContextMenuItem({
       disabled={disabled || unavailable !== undefined}
       aria-description={unavailable}
       {...(checked !== undefined && {
-        role: "menuitemradio",
+        role: toggles ? "menuitemcheckbox" : "menuitemradio",
         "aria-checked": checked,
       })}
       className={cn(ITEM, className)}

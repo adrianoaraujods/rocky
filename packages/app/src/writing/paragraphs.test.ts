@@ -26,7 +26,7 @@ async function typst(source: string, kind: Paragraph) {
   return turn(source, kind, reading)
 }
 
-function kind(source: string) {
+function kindIn(source: string) {
   const { text, selection } = selected(source)
   return paragraphOf(readMarkdown(text), selection)
 }
@@ -74,13 +74,13 @@ describe("the paragraphs of a Markdown note", () => {
   })
 
   it("tells the kind of the selection", () => {
-    expect(kind("⟦- a\n- b⟧")).toBe("bullet-list")
-    expect(kind("⟦- a\n1. b⟧")).toBeUndefined()
-    expect(kind("⟦- a\n⟧b")).toBe("bullet-list")
-    expect(kind("* [ ] a¦")).toBe("task-list")
-    expect(kind("a¦\n---")).toBe("heading-2")
-    expect(kind("> a¦")).toBe("quote")
-    expect(kind("a¦")).toBe("body")
+    expect(kindIn("⟦- a\n- b⟧")).toBe("bullet-list")
+    expect(kindIn("⟦- a\n1. b⟧")).toBeUndefined()
+    expect(kindIn("⟦- a\n⟧b")).toBe("bullet-list")
+    expect(kindIn("* [ ] a¦")).toBe("task-list")
+    expect(kindIn("a¦\n---")).toBe("heading-2")
+    expect(kindIn("> a¦")).toBe("quote")
+    expect(kindIn("a¦")).toBe("body")
   })
 })
 

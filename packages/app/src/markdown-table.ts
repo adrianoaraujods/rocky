@@ -1,6 +1,12 @@
 import "./markdown-table.css"
 
-import { redo, selectAll, standardKeymap, undo } from "@codemirror/commands"
+import {
+  isolateHistory,
+  redo,
+  selectAll,
+  standardKeymap,
+  undo,
+} from "@codemirror/commands"
 import { syntaxTree } from "@codemirror/language"
 import {
   Annotation,
@@ -50,6 +56,7 @@ import {
 } from "./markdown-table-model.ts"
 import { isMac } from "./shortcut-keys.ts"
 import { smallestChange } from "./text-change.ts"
+import { type MenuAnchor, menuPlace } from "./writing/note-input.ts"
 
 // Tables in a Markdown note's live preview (ADR-0034). A table is one widget
 // over its source lines. The cell being written holds a small editor of its
@@ -72,7 +79,9 @@ export type TableAction = {
 /** A menu the table asks its host to open. */
 export type TableMenuRequest = {
   label: string
-  anchor: Element
+  anchor: MenuAnchor
+  /** Whether what the note's own menu has goes after its groups. */
+  writing?: boolean
   groups: TableAction[][]
   /** The menu closed, by a choice or without one. */
   onClose: () => void
@@ -433,6 +442,7 @@ class TableView {
     if (widget.host?.cellPreview) {
       this.buildControls(frame)
       this.dom.addEventListener("mousedown", (event) => this.press(event))
+      this.dom.addEventListener("contextmenu", (event) => this.pressMenu(event))
       if (typeof ResizeObserver !== "undefined") {
         this.resized = new ResizeObserver(() => this.place())
         this.resized.observe(table)
@@ -719,7 +729,10 @@ class TableView {
   /** A press on a cell opens it with the cursor where the press was. */
   private press(event: MouseEvent) {
     const cell = this.cellOf(event.target)
-    if (!cell || event.button !== 0 || event.defaultPrevented) return
+    if (!cell || event.defaultPrevented) return
+    // The menu that opens says where the cursor goes.
+    if (event.button === 2) event.preventDefault()
+    if (event.button !== 0) return
     if (event.target instanceof Element && event.target.closest("a, button"))
       return
     if (this.active?.cell === cell) {
@@ -744,6 +757,19 @@ class TableView {
         shiftKey,
       }),
     )
+  }
+
+  /** Opens the menu of the cell that was pressed, or of the keyboard's. */
+  private pressMenu(event: MouseEvent) {
+    const cell = this.cellOf(event.target)
+    const at = cell && this.placeOf(cell)
+    if (!cell || !at) return
+    event.preventDefault()
+    // The note would open the menu of its text.
+    event.stopPropagation()
+    if (this.active?.cell !== cell) this.open(at.row, at.column, "end")
+    const editor = this.active?.editor
+    if (editor) this.openCellMenu(menuPlace(editor, event))
   }
 
   /** Puts the cursor in a cell; false when there is no such cell. */
@@ -858,12 +884,15 @@ class TableView {
       after =
         after.slice(0, change.from) + change.insert + after.slice(change.to)
     const written = readTable(after)?.rows[at.row]?.cells[at.column]
+    const isolated = typed.annotation(isolateHistory)
     this.view.dispatch({
       changes: shifted(changes, entry.from),
       selection: written && {
         anchor: entry.from + positionIn(written, editor),
       },
-      annotations: ownEdit.of(true),
+      annotations: isolated
+        ? [ownEdit.of(true), isolateHistory.of(isolated)]
+        : ownEdit.of(true),
       userEvent: userEventOf(typed),
     })
   }
@@ -1188,9 +1217,9 @@ class TableView {
 
   private openMenu(
     label: string,
-    anchor: Element,
+    anchor: MenuAnchor,
     groups: TableAction[][],
-    mark?: "row" | "column",
+    { mark, writing }: { mark?: "row" | "column"; writing?: boolean } = {},
   ) {
     const { host } = this.widget
     const { controls } = this
@@ -1202,6 +1231,7 @@ class TableView {
     host.openMenu({
       label,
       anchor,
+      writing,
       groups,
       onClose: () => {
         delete this.dom.dataset.menu
@@ -1211,15 +1241,20 @@ class TableView {
   }
 
   /** The keyboard's way to every action on the cell's row and column. */
-  private openCellMenu() {
+  private openCellMenu(anchor?: MenuAnchor) {
     const cell = this.active?.cell
     const at = cell && this.placeOf(cell)
     if (!cell || !at || !this.controls) return true
     this.controls.at = at
-    this.openMenu(`Row and column of this cell`, cell.dom, [
-      ...this.rowActions(at.row, at.column),
-      ...this.columnActions(at.row, at.column),
-    ])
+    this.openMenu(
+      "Row and column of this cell",
+      anchor ?? cell.dom,
+      [
+        ...this.rowActions(at.row, at.column),
+        ...this.columnActions(at.row, at.column),
+      ],
+      { writing: true },
+    )
     return true
   }
 
@@ -1349,13 +1384,15 @@ class TableView {
       if (!this.controls) return
       const { row, column } = this.controls.at
       if (axis === "row")
-        this.openMenu("Row options", handle, this.rowActions(row, column), axis)
+        this.openMenu("Row options", handle, this.rowActions(row, column), {
+          mark: axis,
+        })
       else
         this.openMenu(
           "Column options",
           handle,
           this.columnActions(row, column),
-          axis,
+          { mark: axis },
         )
     })
   }

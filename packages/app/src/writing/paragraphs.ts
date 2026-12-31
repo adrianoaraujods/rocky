@@ -31,7 +31,7 @@ type Line = Range & {
   blank: boolean
 }
 
-type Language = "markdown" | "typst"
+export type Language = "markdown" | "typst"
 
 const LISTS = new Set<Paragraph>(["bullet-list", "numbered-list", "task-list"])
 const FORM = {

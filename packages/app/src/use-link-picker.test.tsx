@@ -179,9 +179,12 @@ it("answers a page that takes them with a web address that was typed", async () 
   expect(await typed("https://example.com/a", false)).toBe("nothing")
 })
 
-it("offers only the images where one is asked for", async () => {
+it("offers only the files asked for", async () => {
   const { files, picker, open } = setup()
-  await open({ images: true, pick: async () => () => {} })
+  await open({
+    offers: (path) => /\.(png|svg)$/i.test(path),
+    pick: async () => () => {},
+  })
   files.resolve({
     ...tree,
     children: ["Ideas.typ", "Rome.PNG", "Costs.xlsx", "Rome.svg"].map(

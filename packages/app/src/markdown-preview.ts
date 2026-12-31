@@ -16,7 +16,12 @@ import {
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import { classHighlighter } from "@lezer/highlight"
 import type { Client, LinkResolution } from "@rocky/client"
-import { documentText, hasUrlScheme, markChips } from "@rocky/editor"
+import {
+  documentText,
+  hasUrlScheme,
+  heldOpenEffect,
+  markChips,
+} from "@rocky/editor"
 import type { TableAnswer } from "@rocky/spreadsheet-frame"
 import {
   type Construct,
@@ -102,13 +107,17 @@ export type MarkdownPreviewHost = {
 }
 
 const setPreviewFocus = StateEffect.define<boolean>()
+/** Whether what the cursor is in shows its source, for a menu too. */
 const previewFocus = StateField.define({
-  create: () => false,
-  update(focused, transaction) {
-    return (
-      transaction.effects.find((effect) => effect.is(setPreviewFocus))?.value ??
-      focused
-    )
+  create: () => ({ focused: false, held: false }),
+  update(before, transaction) {
+    let next = before
+    for (const effect of transaction.effects) {
+      if (effect.is(heldOpenEffect)) next = effect.value
+      else if (effect.is(setPreviewFocus))
+        next = { held: next.held, focused: next.held || effect.value }
+    }
+    return next
   },
 })
 
@@ -734,7 +743,9 @@ function textPreview(
     // Selection transactions tell 0.3.0 to rebuild decorations. On focus
     // changes keep the selection and render its syntax only while editing.
     EditorState.transactionFilter.of((transaction) =>
-      transaction.effects.some((effect) => effect.is(setPreviewFocus))
+      transaction.effects.some(
+        (effect) => effect.is(setPreviewFocus) || effect.is(heldOpenEffect),
+      )
         ? [
             transaction,
             { selection: transaction.newSelection, sequential: true },
@@ -749,7 +760,7 @@ function textPreview(
             ...context,
             revealed:
               !embedded &&
-              context.state.field(previewFocus) &&
+              context.state.field(previewFocus).focused &&
               context.revealed,
           })
           return drawn && [drawn].flat().map(aroundWidgets)

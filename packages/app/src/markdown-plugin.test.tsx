@@ -362,20 +362,6 @@ describe("Markdown notes in the app (ADR-0031)", () => {
         screen.queryByRole("dialog", { name: "Link to a file" }),
       ).toBeNull()
     })
-
-    it("Insert table waits for the editor", async () => {
-      const { user, arrive } = await openSlowly()
-      const button = screen.getByRole<HTMLButtonElement>("button", {
-        name: "Insert table",
-      })
-
-      expect(button.disabled).toBe(true)
-      arrive()
-
-      await waitFor(() => expect(button.disabled).toBe(false))
-      await user.click(button)
-      expect(editorViews()[0].state.doc.toString()).toContain("| --- |")
-    })
   })
 
   it("Ctrl+K writes a Markdown link when the workspace setting asks for it", async () => {

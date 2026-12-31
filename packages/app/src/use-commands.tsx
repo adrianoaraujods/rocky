@@ -1,4 +1,3 @@
-import type { EditorView } from "@codemirror/view"
 import type {
   Client,
   SelectedFilesHost,
@@ -38,7 +37,6 @@ import {
   type Tab,
   type ToolId,
 } from "./layout.ts"
-import { insertTable } from "./markdown-table.ts"
 import type { FrameSaves } from "./plugin-frame.tsx"
 import {
   documentTypeAt,
@@ -58,6 +56,11 @@ import type { usePluginRegistry } from "./use-plugin-registry.ts"
 import { ignoresKey, useShortcuts } from "./use-shortcuts.ts"
 import type { useTabSaves } from "./use-tab-saves.ts"
 import type { SidebarActions } from "./vault-sidebar.tsx"
+import {
+  isWritingCommand,
+  itemOf,
+  type WritingCommand,
+} from "./writing/items.ts"
 
 const showToolPrefix = "show-tool:"
 const newToolPrefix = "new-tool-instance:"
@@ -113,7 +116,8 @@ type CommandsHost = Pick<
     /** Whether the focused tab is a note of the vault written as text. */
     focusedText: boolean
     insertTemplate: () => void
-    withFocusedView: (act: (view: EditorView) => void) => void
+    /** Does what an item of the writing menu does to the focused note. */
+    runWriting: (command: WritingCommand) => void
     setNotice: (notice: string | undefined) => void
   }
 
@@ -167,7 +171,7 @@ export function useCommands({
   insertLink,
   focusedText,
   insertTemplate,
-  withFocusedView,
+  runWriting,
   setNotice,
 }: CommandsHost): {
   commandState: (runs: string) => CommandState | undefined
@@ -250,6 +254,13 @@ export function useCommands({
             !openFileActionFits(fileMenu, runs, openFilePath),
         }
       )
+    if (isWritingCommand(runs))
+      return {
+        disabled:
+          !focusedText ||
+          (itemOf(runs).markdownOnly === true && !focusedMarkdown) ||
+          (runs === "embed-file" && !client),
+      }
     const edge = sidebarCommandEdges.get(runs)
     if (edge) {
       const sidebar = layoutState.sidebars[edge]
@@ -299,8 +310,6 @@ export function useCommands({
             // Notes are what has an icon.
             !fileMenu.hasIcon(openFilePath),
         }
-      case "insert-table":
-        return { disabled: !client || !focusedMarkdown }
       case "insert-template":
         return { disabled: !client || !focusedText }
       case "toggle-source":
@@ -381,9 +390,13 @@ export function useCommands({
     if (isOpenFileCommand(runs) && openFilePath && !state?.disabled)
       openFileAction(fileMenu, runs)?.(openFilePath)
     extraToolCommand.current = runs.startsWith(newToolPrefix)
-    fieldCommand.current = FIELD_COMMANDS.has(runs)
+    fieldCommand.current = FIELD_COMMANDS.has(runs) || isWritingCommand(runs)
     setCommandsOpen(false)
     if (!state || state.disabled) return
+    if (isWritingCommand(runs)) {
+      runWriting(runs)
+      return
+    }
     if (runs.startsWith(showToolPrefix)) {
       showTool(runs.slice(showToolPrefix.length))
       return
@@ -513,9 +526,6 @@ export function useCommands({
         break
       case "insert-template":
         insertTemplate()
-        break
-      case "insert-table":
-        withFocusedView(insertTable)
         break
       case "toggle-source":
         if (focusedPanel) modeToggles.toggle(focusedPanel.id)

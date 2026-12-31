@@ -9,6 +9,7 @@ import { PropertyTypesProvider } from "./property-types.tsx"
 import { SpellingContext } from "./spelling.tsx"
 import { NoteHistoryContext, ShowInTreeContext } from "./tab-toolbar.tsx"
 import { FrameShortcuts, Keybindings } from "./use-shortcuts.ts"
+import { WritingContext } from "./writing/writing-menu.tsx"
 
 /** What parts far down in the app read from it. */
 export function AppContexts({
@@ -20,6 +21,7 @@ export function AppContexts({
   keybindings,
   pdfPlaces,
   spelling,
+  writing,
   children,
   ...content
 }: {
@@ -31,6 +33,7 @@ export function AppContexts({
   keybindings: ComponentProps<typeof Keybindings>["value"]
   pdfPlaces: PdfPlaces
   spelling: ComponentProps<typeof SpellingContext>["value"]
+  writing: ComponentProps<typeof WritingContext>["value"]
   children: ReactNode
 } & ComponentProps<typeof NoteIconsProvider>) {
   return (
@@ -45,7 +48,9 @@ export function AppContexts({
                     <PropertyTypesProvider {...content}>
                       <PdfPlacesContext value={pdfPlaces}>
                         <SpellingContext value={spelling}>
-                          {children}
+                          <WritingContext value={writing}>
+                            {children}
+                          </WritingContext>
                         </SpellingContext>
                       </PdfPlacesContext>
                     </PropertyTypesProvider>
