@@ -220,6 +220,40 @@ export function useTabSaves({
   }
 
   /**
+   * Saves all that the tab `tabId` has, before it goes to another window. Fails
+   * when an edit is still only here.
+   */
+  async function settleTab(tabId: string) {
+    while (moving.current) await moving.current.done
+    const editors = editorsOf([tabId])
+    for (const editor of editors) editor.enterField()
+    frameSaves.current.get(tabId)?.enterField?.()
+    await Promise.all(editors.map(flushLeaving))
+    const stuck = [
+      ...stuckEditors([tabId]),
+      ...(await flushFrames([tabId])),
+    ].map((tab) => keptText(tab))
+    const find = () =>
+      layoutPanels(layoutRef.current)
+        .flatMap((panel) => panel.tabs)
+        .find(({ id }) => id === tabId)?.content
+    const content = find()
+    if (content?.type === "note") {
+      const { path, name } = content.note
+      await Promise.all(
+        [...lastSaves.current].map((last) =>
+          last.path === path ? last.saved : undefined,
+        ),
+      )
+      // Left behind another tab with an edit that did not save.
+      const now = shownTabs().has(tabId) ? undefined : find()
+      if (now?.type === "note" && now.unsaved?.error !== undefined)
+        stuck.push(notSaved(name, now.unsaved.error))
+    }
+    if (stuck.length > 0) throw new Error(stuck.join("\n"))
+  }
+
+  /**
    * The text in the tab of a text file, with the edits that are not saved: from
    * its editor, from what that left behind, or as `read` from the file.
    */
@@ -593,5 +627,6 @@ export function useTabSaves({
     saveAll,
     saveSlot,
     settleSaves,
+    settleTab,
   }
 }

@@ -43,6 +43,10 @@ import { VaultNote } from "./vault-note.tsx"
 import { readVaultText } from "./vault-text.ts"
 import type { VaultWrites } from "./vault-writes.ts"
 import { windowDrag } from "./window-frame.tsx"
+import {
+  CarriedViewContext,
+  type CarriedViews,
+} from "./windows/carried-views.ts"
 
 /** The view a file tab shows: its document type's, as its plugin declared. */
 export function pluginFileView(
@@ -132,6 +136,8 @@ export type PanelViewProps = {
   offersCommand: (commandId: string) => boolean
   /** Where the note shown registers what switches its mode. */
   modeToggles: ModeToggles
+  /** Where what the panel shows tells how it looks, for another window. */
+  carriedViews: CarriedViews
   /** The keybind a command has now, as shown: `Ctrl+O`. */
   keybindOf: (commandId: string) => string | undefined
   /** Opens the link picker on Ctrl+K and `[[` (issue #62). */
@@ -172,6 +178,23 @@ export function panelLabel(index: number, edge?: SidebarEdge): string {
     : `Panel ${index + 1}`
 }
 
+/** Tells what is drawn which tab it is in, for `CarriedViews`. */
+function CarriedFrom({
+  tabId,
+  views,
+  children,
+}: {
+  tabId: string | undefined
+  views: CarriedViews
+  children: ReactNode
+}) {
+  const place = useMemo(
+    () => (tabId === undefined ? undefined : { tabId, views }),
+    [tabId, views],
+  )
+  return <CarriedViewContext value={place}>{children}</CarriedViewContext>
+}
+
 /**
  * One panel of any zone: its tabs along the top and what the active one
  * shows. The left sidebar's tabs are in the ribbon instead (ADR-0032), so its
@@ -208,6 +231,7 @@ export function PanelView({
   onRun,
   offersCommand,
   modeToggles,
+  carriedViews,
   keybindOf,
   linkPicker,
   onPickLink,
@@ -303,118 +327,120 @@ export function PanelView({
           className="relative min-h-0 min-w-0 flex-1 overflow-hidden in-data-vault-opening:invisible"
         >
           <ModeToggleContext value={modeToggle}>
-            {active?.content.type === "note" ? (
-              active.id === SAMPLE_TAB_ID ? (
-                engine && (
-                  <NoteEditor
+            <CarriedFrom tabId={active?.id} views={carriedViews}>
+              {active?.content.type === "note" ? (
+                active.id === SAMPLE_TAB_ID ? (
+                  engine && (
+                    <NoteEditor
+                      engine={engine}
+                      title={SAMPLE_TAB_TITLE}
+                      path={SAMPLE_PATH}
+                      text={sampleNote}
+                      theme={theme}
+                      linkPicker={linkPicker}
+                      linkDropHost={linkDropHost}
+                      doubleBracket={doubleBracket}
+                      styleKey={styleKey}
+                      onView={onView}
+                    />
+                  )
+                ) : engine && client ? (
+                  <VaultNote
+                    key={active.id}
+                    client={client}
                     engine={engine}
-                    title={SAMPLE_TAB_TITLE}
-                    path={SAMPLE_PATH}
-                    text={sampleNote}
+                    note={active.content.note}
+                    unsaved={active.content.unsaved?.text}
+                    revision={active.content.revision}
                     theme={theme}
+                    saveRef={saveSlot}
+                    onFollowLink={onFollowLink}
+                    onOpenWebLink={onOpenWebLink}
                     linkPicker={linkPicker}
+                    onPickLink={onPickLink}
+                    writes={writes}
                     linkDropHost={linkDropHost}
                     doubleBracket={doubleBracket}
                     styleKey={styleKey}
                     onView={onView}
+                    onEdit={keep}
+                    onSaved={onSaved}
+                    onLeave={onLeave}
                   />
+                ) : null
+              ) : active?.content.type === "plugin-file" ? (
+                active.content.file.outside ? (
+                  renderPluginFile?.(active)
+                ) : pluginFileView(active.content, documentView) === "image" &&
+                  client ? (
+                  <ImageTab
+                    file={active.content.file}
+                    revision={active.content.revision}
+                    readFile={client.readFile}
+                  />
+                ) : pluginFileView(active.content, documentView) === "pdf" &&
+                  client ? (
+                  <PdfTab
+                    key={active.id}
+                    file={active.content.file}
+                    revision={active.content.revision}
+                    readFile={client.readFile}
+                    load={pdfLoader}
+                  />
+                ) : active.content.pluginId === "markdown" &&
+                  active.content.documentType === "markdown" &&
+                  client ? (
+                  <MarkdownTab
+                    key={active.id}
+                    client={client}
+                    file={active.content.file}
+                    revision={active.content.revision}
+                    saveRef={saveSlot}
+                    onFollowLink={onFollowLink}
+                    onOpenWebLink={onOpenWebLink}
+                    linkPicker={linkPicker}
+                    linkDropHost={linkDropHost}
+                    onPickLink={onPickLink}
+                    doubleBracket={doubleBracket}
+                    pasted={pasted}
+                    drawings={drawings}
+                    tables={tables}
+                    onConvertDrawing={onConvertDrawing}
+                    writes={writes}
+                    onView={onView}
+                    onEdit={keep}
+                    onSaved={(path, text) => onFileSaved?.(path, text, false)}
+                  />
+                ) : pluginFileView(active.content, documentView) === "code" &&
+                  client ? (
+                  <CodeTab
+                    key={active.id}
+                    file={active.content.file}
+                    revision={active.content.revision}
+                    read={(path) => readVaultText(client, path)}
+                    write={(path, text, base) =>
+                      client.writeFile(path, text, base)
+                    }
+                    saveRef={saveSlot}
+                    onEdit={keep}
+                    onSaved={(path, text) => onFileSaved?.(path, text, source)}
+                  />
+                ) : (
+                  renderPluginFile?.(active)
                 )
-              ) : engine && client ? (
-                <VaultNote
-                  key={active.id}
-                  client={client}
-                  engine={engine}
-                  note={active.content.note}
-                  unsaved={active.content.unsaved?.text}
-                  revision={active.content.revision}
-                  theme={theme}
-                  saveRef={saveSlot}
-                  onFollowLink={onFollowLink}
-                  onOpenWebLink={onOpenWebLink}
-                  linkPicker={linkPicker}
-                  onPickLink={onPickLink}
-                  writes={writes}
-                  linkDropHost={linkDropHost}
-                  doubleBracket={doubleBracket}
-                  styleKey={styleKey}
-                  onView={onView}
-                  onEdit={keep}
-                  onSaved={onSaved}
-                  onLeave={onLeave}
-                />
-              ) : null
-            ) : active?.content.type === "plugin-file" ? (
-              active.content.file.outside ? (
-                renderPluginFile?.(active)
-              ) : pluginFileView(active.content, documentView) === "image" &&
-                client ? (
-                <ImageTab
-                  file={active.content.file}
-                  revision={active.content.revision}
-                  readFile={client.readFile}
-                />
-              ) : pluginFileView(active.content, documentView) === "pdf" &&
-                client ? (
-                <PdfTab
-                  key={active.id}
-                  file={active.content.file}
-                  revision={active.content.revision}
-                  readFile={client.readFile}
-                  load={pdfLoader}
-                />
-              ) : active.content.pluginId === "markdown" &&
-                active.content.documentType === "markdown" &&
-                client ? (
-                <MarkdownTab
-                  key={active.id}
-                  client={client}
-                  file={active.content.file}
-                  revision={active.content.revision}
-                  saveRef={saveSlot}
-                  onFollowLink={onFollowLink}
-                  onOpenWebLink={onOpenWebLink}
-                  linkPicker={linkPicker}
-                  linkDropHost={linkDropHost}
-                  onPickLink={onPickLink}
-                  doubleBracket={doubleBracket}
-                  pasted={pasted}
-                  drawings={drawings}
-                  tables={tables}
-                  onConvertDrawing={onConvertDrawing}
-                  writes={writes}
-                  onView={onView}
-                  onEdit={keep}
-                  onSaved={(path, text) => onFileSaved?.(path, text, false)}
-                />
-              ) : pluginFileView(active.content, documentView) === "code" &&
-                client ? (
-                <CodeTab
-                  key={active.id}
-                  file={active.content.file}
-                  revision={active.content.revision}
-                  read={(path) => readVaultText(client, path)}
-                  write={(path, text, base) =>
-                    client.writeFile(path, text, base)
-                  }
-                  saveRef={saveSlot}
-                  onEdit={keep}
-                  onSaved={(path, text) => onFileSaved?.(path, text, source)}
-                />
-              ) : (
-                renderPluginFile?.(active)
-              )
-            ) : active?.content.type === "new-tab" ? (
-              <div className="flex h-full flex-col">
-                {/* Back still leads to the notes closed here. */}
-                <TabToolbar />
-                <NewTabPage
-                  hasVault={client !== undefined}
-                  offers={offersCommand}
-                  keybindOf={keybindOf}
-                  onRun={onRun}
-                />
-              </div>
-            ) : null}
+              ) : active?.content.type === "new-tab" ? (
+                <div className="flex h-full flex-col">
+                  {/* Back still leads to the notes closed here. */}
+                  <TabToolbar />
+                  <NewTabPage
+                    hasVault={client !== undefined}
+                    offers={offersCommand}
+                    keybindOf={keybindOf}
+                    onRun={onRun}
+                  />
+                </div>
+              ) : null}
+            </CarriedFrom>
           </ModeToggleContext>
           {panel.tabs.map((tab) => {
             if (

@@ -240,6 +240,8 @@ export type LayoutAction =
       cwd?: string
       /** Open it in a fresh panel beside the focused one. */
       beside?: boolean
+      /** Where to open it; in the focused panel by default. */
+      at?: TabPlace
     }
   | {
       type: "openNewTab"
@@ -359,6 +361,11 @@ export type LayoutAction =
 /** The tab id of a plugin file: its path, or `source:` + path for a note's source. */
 export function pluginFileTabId(path: string, source = false): string {
   return source ? `${SOURCE_TAB_PREFIX}${path}` : path
+}
+
+/** That of a file outside the vault, by what the shell knows it as. */
+export function selectedFileTabId(path: string): string {
+  return `selected:${path}`
 }
 
 const SOURCE_TAB_PREFIX = "source:"
@@ -1004,7 +1011,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         state,
         {
           id: action.file.outside
-            ? `selected:${action.file.path}`
+            ? selectedFileTabId(action.file.path)
             : pluginFileTabId(action.file.path, action.source),
           content: {
             type: "plugin-file",
@@ -1037,6 +1044,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         state,
         newTerminalTab(action.cwd, action.tabId),
         action.beside,
+        action.at,
       )
     case "openNewTab":
       return openMainTab(

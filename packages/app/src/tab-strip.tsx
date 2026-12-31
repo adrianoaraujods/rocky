@@ -32,6 +32,7 @@ import { StripArrow } from "./strip-arrow.tsx"
 import { TabIcon } from "./tab-icon.tsx"
 import { tabHint } from "./tab-label.ts"
 import { windowDrag } from "./window-frame.tsx"
+import { MoveToWindowItems } from "./windows/use-tab-moves.tsx"
 
 export type TabStripProps = {
   panel: Panel
@@ -656,6 +657,7 @@ export function TabStrip({
             >
               {vertical ? "Move down" : "Move right"}
             </ContextMenuItem>
+            <MoveToWindowItems tab={menuTab} />
             <ExportPdfItem tab={menuTab} />
             {isClosable(menuTab, mainPanels) && (
               <ContextMenuItem shortcut="Delete" onClick={() => close(menuTab)}>

@@ -10,10 +10,13 @@ import {
   type LayoutAction,
   type LayoutState,
   layoutPanels,
+  type NoteContent,
   noteNameOf,
   type OpenedPluginFile,
+  type PluginFileContent,
   pluginFileTabId,
   SAMPLE_TAB_ID,
+  selectedFileTabId,
   type TabPlace,
 } from "./layout.ts"
 import type { NewTab } from "./new-tab-click.ts"
@@ -193,7 +196,7 @@ export function useOpening({
       newTab?: NewTab
       ready?: () => void
       wanted: (path: string) => boolean
-      shown?: () => void
+      shown?: (tabId: string) => void
     },
   ): Promise<OpenedNote | undefined> {
     return whileOpening(
@@ -229,7 +232,7 @@ export function useOpening({
           return { type: "openNote", note: note(), ...inTab(newTab) }
         }
         const done = await layoutDispatch(action, () => {
-          if (!dropped) shown()
+          if (!dropped) shown(opening.path)
         })
         return done && !dropped ? note() : undefined
       },
@@ -307,13 +310,14 @@ export function useOpening({
       at?: TabPlace
       source?: boolean
     },
-    own: Turn,
+    own: Pick<Turn, "wanted"> & { shown: (tabId: string) => void },
   ): Promise<OpenedPluginFile | undefined> {
     closeCover()
     clearMessages()
     if (file.outside) {
       const action: LayoutAction = { type: "openPluginFile", file, ...as }
-      return (await layoutDispatch(action, own.shown)) ? file : undefined
+      const shown = () => own.shown(selectedFileTabId(file.path))
+      return (await layoutDispatch(action, shown)) ? file : undefined
     }
     return whileOpening(
       { path: file.path },
@@ -331,11 +335,41 @@ export function useOpening({
             : { type: "openPluginFile", file: now(), ...as }
         }
         const done = await layoutDispatch(action, () => {
-          if (!dropped) own.shown()
+          if (!dropped) own.shown(pluginFileTabId(opening.path, as.source))
         })
         return done && !dropped ? now() : undefined
       },
     )
+  }
+
+  /**
+   * Opens at `at` what a tab of another window had, for good, or moves the tab
+   * that has it here. `shown` gets the tab's id, before it is drawn. Gives that,
+   * or undefined when an edit that cannot be saved kept it from showing.
+   */
+  async function openMoved(
+    content: NoteContent | PluginFileContent,
+    at: TabPlace,
+    shown: (tabId: string) => void,
+  ): Promise<string | undefined> {
+    const own = turn(at)
+    let tabId: string | undefined
+    const place = {
+      ...own,
+      shown(id: string) {
+        own.shown()
+        tabId = id
+        shown(id)
+      },
+    }
+    if (content.type === "note")
+      await showNote(content.note, { newTab: at, ...place })
+    else {
+      const { pluginId, documentType, source, file } = content
+      const as = { pluginId, documentType, source, keep: true, at }
+      await showPluginFile(file, as, place)
+    }
+    return tabId
   }
 
   /** Shows `tabId` in the panel, re-reading its note so its text is current. */
@@ -411,5 +445,13 @@ export function useOpening({
     return showPluginFile({ path, name: fileName(path) }, as, own)
   }
 
-  return { activateTab, go, open, openPluginFile, openSource, turn }
+  return {
+    activateTab,
+    go,
+    open,
+    openMoved,
+    openPluginFile,
+    openSource,
+    turn,
+  }
 }

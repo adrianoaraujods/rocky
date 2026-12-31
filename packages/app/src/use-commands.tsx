@@ -55,6 +55,7 @@ import type { usePluginRegistry } from "./use-plugin-registry.ts"
 import { ignoresKey, useShortcuts } from "./use-shortcuts.ts"
 import type { useTabSaves } from "./use-tab-saves.ts"
 import type { SidebarActions } from "./vault-sidebar.tsx"
+import type { TabMoves } from "./windows/use-tab-moves.tsx"
 import {
   isWritingCommand,
   itemOf,
@@ -95,6 +96,7 @@ type CommandsHost = Pick<
     terminalsOffered: boolean
     appZoom: ReturnType<typeof useAppZoom>
     fileMenu: FileMenuActions
+    tabMoves: TabMoves | undefined
     hiddenFiles: ReturnType<typeof useHiddenFiles>
     modeToggles: ModeToggles
     sidebarActions: RefObject<SidebarActions | undefined>
@@ -152,6 +154,7 @@ export function useCommands({
   terminalsOffered,
   appZoom,
   fileMenu,
+  tabMoves,
   hiddenFiles,
   modeToggles,
   sidebarActions,
@@ -303,6 +306,24 @@ export function useCommands({
           : undefined
       case "export-pdf":
         return fileMenu.exportPdf && { disabled: !exportedTab }
+      case "move-to-new-window":
+        return (
+          tabMoves && {
+            disabled:
+              !client ||
+              !focusedTab ||
+              tabMoves.notToNew(focusedTab) !== undefined,
+          }
+        )
+      case "move-to-main-window":
+        return (
+          tabMoves?.toMain && {
+            disabled:
+              !client ||
+              !focusedTab ||
+              tabMoves.toMain.not(focusedTab) !== undefined,
+          }
+        )
       case "copy-file":
       case "move-file":
       case "show-also-in":
@@ -564,6 +585,12 @@ export function useCommands({
           tabId: newTerminalTabId(),
           beside: runs === "new-terminal-beside",
         })
+        break
+      case "move-to-new-window":
+        if (focusedTab) tabMoves?.toNew(focusedTab)
+        break
+      case "move-to-main-window":
+        if (focusedTab) tabMoves?.toMain?.run(focusedTab)
         break
       case "new-tab":
         openNewTab()

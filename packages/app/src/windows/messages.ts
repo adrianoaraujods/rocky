@@ -22,7 +22,12 @@ export type Joined = {
   theme: Theme
   /** The text of its own layout. */
   layout: string
+  /** The tab it was opened for. */
+  takes?: TabElsewhere
 }
+
+/** A tab, and the window it is in. */
+export type TabElsewhere = { from: string; tabId: string }
 
 /** What saves to ask for, before files are moved, copied or have links updated. */
 export type SaveRequest =
@@ -56,8 +61,19 @@ export type WindowMessage =
   | { type: "leave" }
   /** What the main window is to keep of this one. */
   | { type: "layout"; text: string; place?: WindowPlace }
-  /** Asked of the main window: opens a window. */
-  | { type: "open"; window: SavedWindow }
+  /** Asked of the main window: opens a window, which then takes a tab. */
+  | { type: "open"; window: SavedWindow; takes?: TabElsewhere }
+  /**
+   * Asked of the window that has the tab, for this one to open it: `GivenTab`,
+   * once it is saved. `tab-taken`, asked too, or `tab-kept` follows.
+   */
+  | { type: "give-tab"; tabId: string }
+  /** Closes the tab there. False when it stays, with edits it cannot save. */
+  | { type: "tab-taken"; tabId: string }
+  /** The tab did not open here after all. */
+  | { type: "tab-kept"; tabId: string; reason: string }
+  /** Asked of the main window: it takes the tab from this one. */
+  | { type: "take-tab"; tabId: string }
   /** What only the main window can do, which comes forward for it. */
   | { type: "sidebar"; action: SidebarAction; args: string[] }
   | { type: "tool"; toolId: string; extra: boolean }

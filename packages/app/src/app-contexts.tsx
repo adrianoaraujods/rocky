@@ -10,6 +10,7 @@ import { PropertyTypesProvider } from "./property-types.tsx"
 import { SpellingContext } from "./spelling.tsx"
 import { NoteHistoryContext, ShowInTreeContext } from "./tab-toolbar.tsx"
 import { FrameShortcuts, Keybindings } from "./use-shortcuts.ts"
+import { TabMovesContext } from "./windows/use-tab-moves.tsx"
 import { WritingContext } from "./writing/writing-menu.tsx"
 
 /** What parts far down in the app read from it. */
@@ -18,6 +19,7 @@ export function AppContexts({
   history,
   showInTree,
   fileMenu,
+  tabMoves,
   frameShortcuts,
   keybindings,
   pdfPlaces,
@@ -30,6 +32,7 @@ export function AppContexts({
   history: ComponentProps<typeof NoteHistoryContext>["value"]
   showInTree: ComponentProps<typeof ShowInTreeContext>["value"]
   fileMenu: ComponentProps<typeof FileMenuContext>["value"]
+  tabMoves: ComponentProps<typeof TabMovesContext>["value"]
   frameShortcuts: readonly string[]
   keybindings: ComponentProps<typeof Keybindings>["value"]
   pdfPlaces: PdfPlaces
@@ -44,21 +47,23 @@ export function AppContexts({
           <Keybindings value={keybindings}>
             <ShowInTreeContext value={showInTree}>
               <FileMenuContext value={fileMenu}>
-                <NoteIconsProvider {...content}>
-                  <PropertyUsesProvider {...content}>
-                    <PropertyTypesProvider {...content}>
-                      <PdfPlacesContext value={pdfPlaces}>
-                        <SpellingContext value={spelling}>
-                          <OwnWordsProvider {...content}>
-                            <WritingContext value={writing}>
-                              {children}
-                            </WritingContext>
-                          </OwnWordsProvider>
-                        </SpellingContext>
-                      </PdfPlacesContext>
-                    </PropertyTypesProvider>
-                  </PropertyUsesProvider>
-                </NoteIconsProvider>
+                <TabMovesContext value={tabMoves}>
+                  <NoteIconsProvider {...content}>
+                    <PropertyUsesProvider {...content}>
+                      <PropertyTypesProvider {...content}>
+                        <PdfPlacesContext value={pdfPlaces}>
+                          <SpellingContext value={spelling}>
+                            <OwnWordsProvider {...content}>
+                              <WritingContext value={writing}>
+                                {children}
+                              </WritingContext>
+                            </OwnWordsProvider>
+                          </SpellingContext>
+                        </PdfPlacesContext>
+                      </PropertyTypesProvider>
+                    </PropertyUsesProvider>
+                  </NoteIconsProvider>
+                </TabMovesContext>
               </FileMenuContext>
             </ShowInTreeContext>
           </Keybindings>

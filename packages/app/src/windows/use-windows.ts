@@ -34,9 +34,11 @@ import {
   type Moved,
   type SaveRequest,
   type SidebarAction,
+  type TabElsewhere,
   type WindowMessage,
 } from "./messages.ts"
 import { type Peers, windowPeers } from "./peers.ts"
+import type { TabMoveAnswers } from "./use-tab-moves.tsx"
 import type { WindowRecord, WindowRecords } from "./window-records.ts"
 
 /** The other windows of the app; undefined where there can be none. */
@@ -114,6 +116,7 @@ export function useWindows({
   newTool,
   toggleHiddenFiles,
   saveForLeaving,
+  onTabMove,
   setNotice,
 }: {
   peers: Peers | undefined
@@ -139,6 +142,8 @@ export function useWindows({
   toggleHiddenFiles: () => void
   /** Saves all that this window has; gives why for what it could not. */
   saveForLeaving: () => Promise<string[]>
+  /** Answers another window about a tab that moves. */
+  onTabMove: TabMoveAnswers
   setNotice: (notice: string) => void
 }) {
   const isMain = joined === undefined
@@ -169,8 +174,8 @@ export function useWindows({
     records.opened(record.name)
     await peers.host.open(record.name, record.window.place)
   }
-  async function openNew(window: SavedWindow) {
-    const record = records.add(window)
+  async function openNew(window: SavedWindow, takes?: TabElsewhere) {
+    const record = records.add(window, takes)
     try {
       await open(record)
     } catch (cause) {
@@ -190,7 +195,8 @@ export function useWindows({
   function answerJoin(name: string): Joined | undefined {
     const record = records.now().find((one) => one.name === name)
     if (!vault || !record) return undefined
-    return { vault, settings, theme, layout: windowLayout(record.window) }
+    const { window, takes } = record
+    return { vault, settings, theme, layout: windowLayout(window), takes }
   }
 
   const answer = useEffectEvent(
@@ -232,7 +238,12 @@ export function useWindows({
         case "layout":
           return records.update(from, message.text, message.place)
         case "open":
-          return openNew(message.window)
+          return openNew(message.window, message.takes)
+        case "give-tab":
+        case "tab-taken":
+        case "tab-kept":
+        case "take-tab":
+          return onTabMove(message, from)
         case "sidebar":
           if (!QUIET.has(message.action)) focus()
           return runSidebar(message.action, message.args)
@@ -279,6 +290,11 @@ export function useWindows({
   }, [isMain, client, vault])
 
   return {
+    /** Opens a window: the main one does, for whichever asks. */
+    openWindow: async (message: WindowMessage & { type: "open" }) => {
+      if (isMain) await openNew(message.window, message.takes)
+      else await peers?.ask(message, MAIN)
+    },
     /** Opens the file at `path` in a window of its own. */
     openInWindow:
       peers &&

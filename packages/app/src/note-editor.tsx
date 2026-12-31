@@ -66,6 +66,12 @@ import { discardEdits } from "./text-change.ts"
 import type { Theme } from "./theme.ts"
 import { usePropertyWrites } from "./use-property-writes.ts"
 import type { Autosave, SaveState } from "./use-autosave.ts"
+import {
+  CarriedViewContext,
+  carriedEditor,
+  goOn,
+  useCarriedMode,
+} from "./windows/carried-views.ts"
 import { useModeToggle } from "./use-mode-toggle.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 import type { ViewMode } from "./view-mode.ts"
@@ -228,7 +234,10 @@ export function NoteEditor({
     reported.current = onView
   }, [onView])
   const preview = useRef<EditorView | null>(null)
-  const [mode, setMode] = useState<ViewMode>("live")
+  const [mode, setMode] = useCarriedMode<ViewMode>(
+    ["live", "source", "side-by-side", "read"],
+    "live",
+  )
   // The mode a newly opened editor starts in.
   const modeRef = useRef(mode)
   // Why the engine could not be configured, and why the last compile failed.
@@ -308,6 +317,17 @@ export function NoteEditor({
   // Not the sample, nor a file from outside.
   const inVault = file !== undefined && !file.outside
 
+  const carriedPlace = use(CarriedViewContext)
+  const carriedRef = useRef(carriedPlace)
+  useEffect(() => {
+    carriedRef.current = carriedPlace
+    return carriedPlace?.views.register(carriedPlace.tabId, () =>
+      view.current && scroller.current
+        ? carriedEditor(view.current, scroller.current)
+        : {},
+    )
+  }, [carriedPlace])
+
   // The editor owns the text once it opens; whoever has it take another does so
   // through its view. Its edits reach the side-by-side preview, and so does
   // what has it compile again.
@@ -319,10 +339,15 @@ export function NoteEditor({
     const parent = host.current
     if (!parent || !configured) return
     const opening = opensWith.current
+    const { views, tabId } = carriedRef.current ?? {}
+    const carried = tabId === undefined ? undefined : views?.arrivedAt(tabId)
+    const { selection, extensions: past } = goOn(carried, opening)
     const editor = new EditorView({
       parent,
       doc: opening,
+      selection,
       extensions: [
+        past,
         lineEndings(opening),
         livePreview({
           engine,
@@ -366,6 +391,8 @@ export function NoteEditor({
     reported.current?.(editor, path)
     readProperties.current(editor.state.doc.toString())
     takeFocus(editor, true)
+    if (carried?.anchor && scroller.current)
+      holdScrollAnchor(editor, scroller.current, carried.anchor)
     return () => {
       view.current = null
       reported.current?.(null, path)

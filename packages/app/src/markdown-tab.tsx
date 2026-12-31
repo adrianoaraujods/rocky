@@ -66,6 +66,7 @@ import { heldChanges } from "./use-pressed.ts"
 import { useModeToggle } from "./use-mode-toggle.ts"
 import type { VaultWrites } from "./vault-writes.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
+import { useCarriedMode } from "./windows/carried-views.ts"
 import { noteInput } from "./writing/note-input.ts"
 import { WritingContext } from "./writing/writing-menu.tsx"
 
@@ -162,8 +163,8 @@ export function MarkdownTab({
   const preview = useRef(new Compartment())
   const scroller = useRef<HTMLDivElement>(null)
   const panel = useRef<PropertiesPanelHandle>(null)
-  const [mode, setMode] = useState<MarkdownMode>("live")
-  const sourceRef = useRef(false)
+  const [mode, setMode] = useCarriedMode<MarkdownMode>(MODES, "live")
+  const sourceRef = useRef(mode === "source")
   const actions = useRef({
     onFollowLink,
     onOpenWebLink,

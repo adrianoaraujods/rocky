@@ -57,6 +57,7 @@ export {
   type Snippet,
   type TemplateInsertion,
   type TerminalHost,
+  type TerminalListener,
   type TerminalOptions,
   type TerminalSession,
   type Trash,

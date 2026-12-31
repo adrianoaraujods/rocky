@@ -6,8 +6,8 @@ type Handler<T> = (value: T) => void
 export class FakeTerminal {
   static instances: FakeTerminal[] = []
 
-  cols = 80
-  rows = 24
+  cols: number
+  rows: number
   options: Record<string, unknown>
   element: HTMLElement | undefined
   written: (string | Uint8Array)[] = []
@@ -21,6 +21,8 @@ export class FakeTerminal {
 
   constructor(options: Record<string, unknown> = {}) {
     this.options = options
+    this.cols = (options.cols as number | undefined) ?? 80
+    this.rows = (options.rows as number | undefined) ?? 24
     FakeTerminal.instances.push(this)
   }
 
@@ -34,8 +36,9 @@ export class FakeTerminal {
     parent.append(this.element)
   }
 
-  write(data: string | Uint8Array) {
-    this.written.push(data)
+  write(data: string | Uint8Array, done?: () => void) {
+    if (data !== "") this.written.push(data)
+    if (done) queueMicrotask(done)
   }
 
   /** Everything written, as text. */
@@ -109,5 +112,17 @@ export class FakeFitAddon {
     FakeFitAddon.fits += 1
     const size = FakeFitAddon.size
     if (size && this.terminal) this.terminal.resizeTo(size.cols, size.rows)
+  }
+}
+
+export class FakeSerializeAddon {
+  private terminal: FakeTerminal | undefined
+
+  activate(terminal: FakeTerminal) {
+    this.terminal = terminal
+  }
+
+  serialize(): string {
+    return this.terminal?.text ?? ""
   }
 }

@@ -26,6 +26,7 @@ import { documentText, external, fileText, lineEndings } from "@rocky/editor"
 import {
   type ReactNode,
   type RefObject,
+  use,
   useCallback,
   useEffect,
   useRef,
@@ -35,6 +36,7 @@ import {
 import { codeLanguages } from "./code-languages.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import { NoteScroller } from "./note-scroller.tsx"
+import { holdScrollAnchor } from "./scroll-anchor.ts"
 import {
   messageOf,
   RefusedProperties,
@@ -56,6 +58,11 @@ import {
   useAutosave,
   useOpenEditor,
 } from "./use-autosave.ts"
+import {
+  CarriedViewContext,
+  carriedEditor,
+  goOn,
+} from "./windows/carried-views.ts"
 
 const editorTheme = EditorView.theme({
   "&": {
@@ -235,6 +242,20 @@ export function CodeTab({
 
   const loadedRevision = useRef(revision)
 
+  const carriedPlace = use(CarriedViewContext)
+  const carriedRef = useRef(carriedPlace)
+  useEffect(() => {
+    carriedRef.current = carriedPlace
+    return carriedPlace?.views.register(carriedPlace.tabId, () =>
+      view.current
+        ? carriedEditor(
+            view.current,
+            scrollerRef?.current ?? view.current.scrollDOM,
+          )
+        : {},
+    )
+  }, [carriedPlace, view, scrollerRef])
+
   // The editor for this file: built once its text is read, and rebuilt for
   // another file.
   useEffect(() => {
@@ -276,11 +297,25 @@ export function CodeTab({
             onTextRef.current?.(update.state.doc.toString())
           }),
         ]
+        const { views, tabId } = carriedRef.current ?? {}
+        const carried =
+          tabId === undefined ? undefined : views?.arrivedAt(tabId)
+        const { selection, extensions: past } = goOn(carried, doc)
         created = new EditorView({
           parent: host.current,
-          state: EditorState.create({ doc, extensions }),
+          state: EditorState.create({
+            doc,
+            selection,
+            extensions: [...extensions, past],
+          }),
         })
         view.current = created
+        if (carried?.anchor)
+          holdScrollAnchor(
+            created,
+            scrollerRef?.current ?? created.scrollDOM,
+            carried.anchor,
+          )
         onTextRef.current?.(doc)
         const description = LanguageDescription.matchFilename(
           codeLanguages,
@@ -315,7 +350,7 @@ export function CodeTab({
       created?.destroy()
       view.current = null
     }
-  }, [file.path, file.name, view, prose, attempt, fileOpened])
+  }, [file.path, file.name, view, prose, attempt, fileOpened, scrollerRef])
 
   // A change from outside: take the new text in place, with the edits not
   // saved yet kept.

@@ -211,7 +211,7 @@ export function createTauriTerminals(
     }
   }
   /** The channel for a terminal's events, and the bytes that came on it. */
-  function listen({ onData, onExit }: TerminalListener) {
+  function hear({ onData, onExit }: TerminalListener) {
     const events = createChannel()
     let received = 0
     let waiting: { bytes: number; done: () => void } | undefined
@@ -250,12 +250,12 @@ export function createTauriTerminals(
   }
   return {
     async open({ cwd = "", cols, rows, ...listener }) {
-      const { events, caughtUp } = listen(listener)
+      const { events, caughtUp } = hear(listener)
       const args = { cwd, cols, rows, events }
       return session(await call<number>("terminal_open", args), caughtUp)
     },
     async take(id, listener) {
-      const { events, caughtUp } = listen(listener)
+      const { events, caughtUp } = hear(listener)
       await call("terminal_take", { id, events })
       return session(id, caughtUp)
     },

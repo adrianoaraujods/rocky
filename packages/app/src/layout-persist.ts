@@ -286,6 +286,14 @@ export function windowLayout({ main, focus }: SavedWindow): string {
   })
 }
 
+/** A window with nothing in it yet. */
+export function emptyWindow(place?: WindowPlace): SavedWindow {
+  return {
+    main: { panels: [{ tabs: [], active: 0 }] },
+    ...(place ? { place } : {}),
+  }
+}
+
 /** A window with the file at `path` alone: a note, or what a plugin opens. */
 export function fileWindow(
   path: string,

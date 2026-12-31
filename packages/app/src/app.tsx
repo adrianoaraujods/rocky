@@ -143,7 +143,6 @@ import { TabDragOverlay } from "./tab-drag-overlay.tsx"
 import { droppedTab } from "./tab-drop.ts"
 import { tilesAcross, zoneTiling } from "./tiling.ts"
 import { topRow } from "./top-row.ts"
-import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
 import { editableText, readVaultText, textWrites } from "./vault-text.ts"
@@ -170,6 +169,7 @@ import { asksForLink } from "./use-shortcuts.ts"
 import { useWriting } from "./writing/use-writing.tsx"
 import { useStart } from "./use-start.ts"
 import { useTabSaves } from "./use-tab-saves.ts"
+import { useTerminals } from "./use-terminals.tsx"
 import { useVaultMoves } from "./use-vault-moves.ts"
 import { useVaultOpening } from "./use-vault-opening.tsx"
 import { type Opening, updateOpenings, type VaultMove } from "./vault-moves.ts"
@@ -200,7 +200,9 @@ import {
   WindowControls,
 } from "./window-frame.tsx"
 import { ZoneView } from "./zone-view.tsx"
+import { CarriedViews } from "./windows/carried-views.ts"
 import { type AppWindows, MAIN } from "./windows/messages.ts"
+import { useTabMoves } from "./windows/use-tab-moves.tsx"
 import {
   sidebarElsewhere,
   useLastTab,
@@ -485,53 +487,12 @@ export function App({
     peers?.tell({ type: "theme", theme: nextTheme })
   }, [nextTheme, peers, setTheme])
 
-  // Terminal tabs (issue #99). The shells and their xterm views belong to
-  // the app, not to the tab components: a tab dragged to another panel
-  // remounts its component and must keep its shell. A controller is made
-  // when its tab first renders and disposed when the tab leaves the layout.
-  // xterm loads on the first terminal, so the web build never carries it.
-  const terminalControllers = useRef(new Map<string, TerminalController>())
-  const [terminalKit, setTerminalKit] =
-    useState<typeof import("./terminal-kit.ts")>()
-  const hasTerminalTabs = layoutPanels(layoutState).some((panel) =>
-    panel.tabs.some((tab) => tab.content.type === "terminal"),
-  )
-  useEffect(() => {
-    if (!hasTerminalTabs || terminalKit) return
-    let cancelled = false
-    void import("./terminal-kit.ts").then((kit) => {
-      if (!cancelled) setTerminalKit(kit)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [hasTerminalTabs, terminalKit])
-  useEffect(() => {
-    const live = new Set(
-      layoutPanels(layoutState).flatMap((panel) =>
-        panel.tabs
-          .filter((tab) => tab.content.type === "terminal")
-          .map((tab) => tab.id),
-      ),
-    )
-    for (const [id, controller] of terminalControllers.current) {
-      if (live.has(id)) continue
-      controller.dispose()
-      terminalControllers.current.delete(id)
-    }
-  }, [layoutState])
-  useEffect(() => {
-    for (const controller of terminalControllers.current.values()) {
-      controller.setTheme(theme)
-    }
-  }, [theme])
-  useEffect(() => {
-    const controllers = terminalControllers.current
-    return () => {
-      for (const controller of controllers.values()) controller.dispose()
-      controllers.clear()
-    }
-  }, [])
+  const terminalTabs = useTerminals({
+    host: terminals,
+    layout: layoutState,
+    theme,
+  })
+  const [carriedViews] = useState(() => new CarriedViews())
 
   /** Whether the plugin `id` may run in this vault. */
   const pluginOn = (id: string) =>
@@ -1487,30 +1448,47 @@ export function App({
     toggleHiddenFiles: hiddenFiles.toggle,
     saveForLeaving: async () =>
       (await closing.saveWindow()).map(({ text }) => text),
+    onTabMove: (message, from) => tabMoves.answer(message, from),
     setNotice,
   })
   // What changes files has the tabs of every window save and follow.
   const { flushFor, flushToCopy, flushPages } = windowing.everywhere
   const whileMoving = windowing.whileAllMove
-  const { activateTab, go, open, openPluginFile, openSource, turn } =
-    useOpening({
-      client,
-      layoutRef,
-      moving,
-      openings,
-      leavings,
-      trail,
-      setTrail,
-      saves,
-      closeCover,
-      closeVault,
-      clearMessages: () => {
-        setCandidates(undefined)
-        setNotice(undefined)
-      },
-      typeOf,
-      setNotice,
-    })
+  const opener = useOpening({
+    client,
+    layoutRef,
+    moving,
+    openings,
+    leavings,
+    trail,
+    setTrail,
+    saves,
+    closeCover,
+    closeVault,
+    clearMessages: () => {
+      setCandidates(undefined)
+      setNotice(undefined)
+    },
+    typeOf,
+    setNotice,
+  })
+
+  const { activateTab, go, open, openPluginFile, openSource, turn } = opener
+  const tabMoves = useTabMoves({
+    peers,
+    joined,
+    layoutRef,
+    tools: shownTools,
+    moving,
+    saves,
+    terminals: terminalTabs,
+    pdfPlaces,
+    views: carriedViews,
+    openMoved: opener.openMoved,
+    openWindow: windowing.openWindow,
+    focusAfter,
+    setNotice,
+  })
 
   const { shortcut, chooseShortcutFolder, saveShortcut, dropShortcut } =
     useWebShortcut({ client, sidebarActions, setNotice })
@@ -1729,6 +1707,7 @@ export function App({
     if (!client) return
     setTrail((current) => withRename(current, from, to))
     pdfPlaces.renamed(from, to)
+    tabMoves.renamed(from, to)
     dispatch({ type: "renamePath", from, to })
   }
 
@@ -1883,6 +1862,7 @@ export function App({
     terminalsOffered,
     appZoom,
     fileMenu,
+    tabMoves: tabMoves.moves,
     hiddenFiles,
     modeToggles,
     sidebarActions,
@@ -1933,6 +1913,9 @@ export function App({
     if (!joined) return
     await restoreVaultLayout(joined.vault, joined.settings)
     if (joined.settings) settingsChanged(joined.settings)
+    const { takes } = joined
+    // Opened for a tab that stays where it is, it has nothing to show.
+    if (takes && !(await tabMoves.takeFirst(takes))) return closeWindow()
     setOpenVaultRef(joined.vault)
   })
   useEffect(() => {
@@ -2320,23 +2303,6 @@ export function App({
     )
   }
 
-  /** A terminal tab: its controller is made on first render and kept. */
-  function renderTerminal(tab: Tab, active: boolean) {
-    if (!terminals || !terminalKit || tab.content.type !== "terminal") {
-      return null
-    }
-    let controller = terminalControllers.current.get(tab.id)
-    if (!controller) {
-      controller = terminalKit.createTerminalController({
-        host: terminals,
-        cwd: tab.content.cwd,
-        theme,
-      })
-      terminalControllers.current.set(tab.id, controller)
-    }
-    return <terminalKit.TerminalTab controller={controller} active={active} />
-  }
-
   /** Opens an address in the system's browser, and says so when it fails. */
   async function openInBrowser(url: string) {
     try {
@@ -2499,7 +2465,7 @@ export function App({
         mainPanels={layoutState.main.panels}
         edge={edge}
         renderTool={renderTool}
-        renderTerminal={renderTerminal}
+        renderTerminal={terminalTabs.render}
         renderPluginFile={(tab) => renderPluginFile(tab, panel.id)}
         renderWebPage={renderWebPage}
         pdfLoader={pdfLoader}
@@ -2537,6 +2503,7 @@ export function App({
           registry.commands.some((command) => command.id === id)
         }
         modeToggles={modeToggles}
+        carriedViews={carriedViews}
         keybindOf={keybindOf}
         linkPicker={linkPicker}
         onPickLink={openPicker}
@@ -2614,6 +2581,7 @@ export function App({
         showTool("files", () => sidebarActions.current?.showEntry(path))
       }
       fileMenu={fileMenu}
+      tabMoves={tabMoves.moves}
       frameShortcuts={commands.frameShortcuts}
       keybindings={registry.keybindings}
       pdfPlaces={pdfPlaces}

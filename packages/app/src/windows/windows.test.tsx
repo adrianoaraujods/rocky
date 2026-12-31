@@ -1,5 +1,12 @@
+import { undo } from "@codemirror/commands"
 import { EditorView } from "@codemirror/view"
-import type { WindowHost, WindowPlace } from "@rocky/client"
+import type {
+  TerminalHost,
+  TerminalListener,
+  TerminalSession,
+  WindowHost,
+  WindowPlace,
+} from "@rocky/client"
 import { createTauriWindows, type TauriEvents } from "@rocky/client/windows"
 import {
   act,
@@ -12,11 +19,23 @@ import {
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
-import { App, joinMain } from "../index.ts"
 import { savedWindows } from "../layout-persist.ts"
 import { layOutWindow } from "../test-drag.ts"
 import { openInNewTab } from "../test-tools.ts"
 import { memoryVault } from "../test-vault.ts"
+import { FakeTerminal } from "../test-xterm.ts"
+
+vi.mock("@xterm/xterm", async () => ({
+  Terminal: (await import("../test-xterm.ts")).FakeTerminal,
+}))
+vi.mock("@xterm/addon-fit", async () => ({
+  FitAddon: (await import("../test-xterm.ts")).FakeFitAddon,
+}))
+vi.mock("@xterm/addon-serialize", async () => ({
+  SerializeAddon: (await import("../test-xterm.ts")).FakeSerializeAddon,
+}))
+
+const { App, joinMain } = await import("../index.ts")
 
 // Whole flows through several apps take a while on a busy machine.
 vi.setConfig({ testTimeout: 30_000 })
@@ -33,8 +52,33 @@ Object.defineProperties(Range.prototype, {
 type Vault = ReturnType<typeof memoryVault>
 type User = ReturnType<typeof userEvent.setup>
 
+/** The shell's terminals, which a window can take from another. */
+function shells() {
+  const all: { options: TerminalListener; closed: number }[] = []
+  const host: TerminalHost = {
+    async open(options) {
+      const id = all.push({ options, closed: 0 }) - 1
+      return session(id)
+    },
+    async take(id, options) {
+      all[id].options = options
+      return session(id)
+    },
+  }
+  const session = (id: number): TerminalSession => ({
+    id,
+    write: async () => {},
+    resize: async () => {},
+    release: async () => {},
+    close: async () => {
+      all[id].closed += 1
+    },
+  })
+  return { all, host }
+}
+
 /** The desktop shell, with each of the app's windows in one test page. */
-function desktop(vault: Vault) {
+function desktop(vault: Vault, terminals?: TerminalHost) {
   const handlers = new Map<string, Set<(event: { payload: unknown }) => void>>()
   const events: TauriEvents = {
     async emit(event, payload) {
@@ -88,6 +132,8 @@ function desktop(vault: Vault) {
             return gone(args?.name as string)
           case "show_window":
             return focused(name)
+          case "drags_by_desktop":
+            return false
           case "window_place":
             return { width: 700, height: 500, maximized: false }
         }
@@ -133,6 +179,7 @@ function desktop(vault: Vault) {
         platform="desktop"
         pickVault={async () => ({ kind: "folder", path: "/home/me/Notes" })}
         appWindow={appWindow}
+        terminals={terminals}
         windows={windows}
       />,
     )
@@ -176,8 +223,8 @@ const main = (shell: Desktop) => shell.page("main")
 const tree = (shell: Desktop) =>
   within(main(shell).getByRole("navigation", { name: "Vault" }))
 
-async function start(vault: Vault) {
-  const shell = desktop(vault)
+async function start(vault: Vault, terminals?: TerminalHost) {
+  const shell = desktop(vault, terminals)
   const user = userEvent.setup()
   await shell.startMain()
   await user.click(screen.getByRole("button", { name: "Open folder…" }))
@@ -420,5 +467,126 @@ describe("the windows of a vault", () => {
       await screen.findByRole("button", { name: "Open folder…" }),
     )
     await shell.windows(2)
+  })
+})
+
+type Page = Pick<
+  typeof screen,
+  "getByRole" | "queryAllByRole" | "findByRole" | "queryByRole"
+> & { container: HTMLElement }
+
+async function tabMenu(user: User, page: Page, tab: RegExp) {
+  await user.pointer({
+    keys: "[MouseRight]",
+    target: await page.findByRole("tab", { name: tab }),
+  })
+}
+async function moveTab(user: User, page: Page, tab: RegExp, where: string) {
+  await tabMenu(user, page, tab)
+  await user.click(await screen.findByRole("menuitem", { name: where }))
+}
+
+describe("a tab moved to another window", () => {
+  it("goes with its unsaved edit, mode and undo history, and back", async () => {
+    const vault = memoryVault(files())
+    const { shell, user } = await start(vault)
+    const row = tree(shell).getByRole("button", { name: "Plan" })
+    await openInNewTab(user, row)
+    const here = await editorIn(main(shell), "one")
+    await user.click(main(shell).getByRole("button", { name: "Source" }))
+    insert(here, 3, " typed")
+    await moveTab(user, main(shell), /Plan/, "Move to new window")
+
+    const [beside] = await shell.windows(1)
+    const there = await editorIn(beside, "one typed")
+    expect(vault.files["Plan.md"]).toBe("one typed\n")
+    expect(tabsIn(beside)).toEqual(["Plan.md"])
+    await waitFor(() => expect(tabsIn(main(shell))).not.toContain("Plan.md"))
+    expect(beside.getByRole("button", { name: "Source" }).ariaPressed).toBe(
+      "true",
+    )
+    act(() => void undo(there))
+    expect(there.state.doc.toString()).toBe("one\n")
+
+    await moveTab(user, beside, /Plan/, "Move to main window")
+    await waitFor(() => expect(tabsIn(main(shell))).toContain("Plan.md"))
+    // It was the window's last one.
+    await shell.windows(0)
+    await waitFor(() => expect(vault.files["Plan.md"]).toBe("one\n"))
+    expect(shell.focused).toHaveBeenLastCalledWith("main")
+  })
+
+  it("stays when its edit cannot be saved", async () => {
+    const vault = memoryVault(files())
+    const { shell, user } = await start(vault)
+    await openInNewTab(user, tree(shell).getByRole("button", { name: "Plan" }))
+    vault.failing.add("Plan.md")
+    insert(await editorIn(main(shell), "one"), 3, " typed")
+    await moveTab(user, main(shell), /Plan/, "Move to new window")
+    expect(
+      await screen.findByText(/Plan.md could not be moved: .*disk full/),
+    ).toBeTruthy()
+    expect(shell.beside()).toEqual([])
+    await editorIn(main(shell), "one typed")
+  })
+
+  it("stays when the other window cannot show it", async () => {
+    const vault = memoryVault(files())
+    const { shell, user, windows, views } = await withTwo(vault)
+    // What shows in the main window has its place, and cannot go.
+    await user.click(tree(shell).getByRole("button", { name: "Home" }))
+    vault.failing.add("Home.md")
+    insert(await editorIn(main(shell), "home"), 4, " typed")
+    await moveTab(user, windows[0], /Plan/, "Move to main window")
+    await waitFor(() =>
+      expect(windows[0].container.textContent).toContain(
+        "Plan.md could not be moved",
+      ),
+    )
+    expect(tabsIn(windows[0])).toEqual(["Plan.md"])
+    expect(tabsIn(main(shell))).not.toContain("Plan.md")
+    expect(views[0].dom.isConnected).toBe(true)
+  })
+
+  it("keeps the shell of a terminal", async () => {
+    const vault = memoryVault(files())
+    const settings = await vault.client.readSettings()
+    await vault.client.writeSettings({
+      ...settings,
+      enabledPlugins: [...(settings.enabledPlugins ?? []), "terminal"],
+    })
+    const { all, host } = shells()
+    const { shell, user } = await start(vault, host)
+    await user.keyboard("{Control>}{Shift>}t{/Shift}{/Control}")
+    await waitFor(() => expect(all).toHaveLength(1))
+    act(() => all[0].options.onData(new TextEncoder().encode("$ ")))
+    await moveTab(user, main(shell), /Terminal/, "Move to new window")
+    const [beside] = await shell.windows(1)
+    await waitFor(() => expect(tabsIn(beside)).toEqual(["Terminal"]))
+    await waitFor(() => expect(tabsIn(main(shell))).not.toContain("Terminal"))
+    act(() => all[0].options.onData(new TextEncoder().encode("ls")))
+    expect(all).toMatchObject([{ closed: 0 }])
+    const { instances } = FakeTerminal
+    expect(instances.map((one) => one.disposed)).toEqual([true, false])
+    expect(instances[1].text).toBe("$ ls")
+    await user.click(beside.getByRole("button", { name: "Close Terminal" }))
+    await waitFor(() => expect(all[0].closed).toBe(1))
+  })
+
+  it("says why a tab stays", async () => {
+    const vault = memoryVault(files())
+    const { shell, user, windows } = await withTwo(vault)
+    const reasonFor = async (name: string) => {
+      const item = await screen.findByRole("menuitem", { name })
+      expect(item.ariaDisabled).toBe("true")
+      await user.keyboard("{Escape}")
+    }
+    await tabMenu(user, windows[0], /Plan/)
+    await reasonFor("Move to new window")
+    await tabMenu(user, main(shell), /Files/)
+    expect(
+      screen.queryByRole("menuitem", { name: "Move to main window" }),
+    ).toBeNull()
+    await reasonFor("Move to new window")
   })
 })

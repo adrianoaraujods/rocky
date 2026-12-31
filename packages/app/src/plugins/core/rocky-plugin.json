@@ -260,6 +260,16 @@
         "keywords": ["pop out", "separate", "detach"]
       },
       {
+        "id": "move-to-new-window",
+        "title": "Move the tab to a new window",
+        "keywords": ["pop out", "separate", "detach"]
+      },
+      {
+        "id": "move-to-main-window",
+        "title": "Move the tab to the main window",
+        "keywords": ["dock", "attach", "back"]
+      },
+      {
         "id": "open-in-app",
         "title": "Open the open file in its default app",
         "keywords": ["system", "external", "program"]

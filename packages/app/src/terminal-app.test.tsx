@@ -19,6 +19,9 @@ vi.mock("@xterm/xterm", async () => ({
 vi.mock("@xterm/addon-fit", async () => ({
   FitAddon: (await import("./test-xterm.ts")).FakeFitAddon,
 }))
+vi.mock("@xterm/addon-serialize", async () => ({
+  SerializeAddon: (await import("./test-xterm.ts")).FakeSerializeAddon,
+}))
 
 const { App } = await import("./index.ts")
 
@@ -148,15 +151,18 @@ function fakeHost() {
       const shell = { options, written: [] as string[], closed: 0 }
       shells.push(shell)
       return {
+        id: shells.length,
         write: async (data) => {
           shell.written.push(data)
         },
         resize: async () => {},
+        release: async () => {},
         close: async () => {
           shell.closed += 1
         },
       }
     },
+    take: unused,
   }
   return { host, shells }
 }
