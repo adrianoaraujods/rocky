@@ -17,6 +17,15 @@ fn input() -> ScriptInput {
     }
 }
 
+/// For a script that asks nothing.
+fn host() -> Arc<Host> {
+    Arc::new(Host {
+        vault: OpenVault::default(),
+        root: PathBuf::new(),
+        tell: Box::new(|told| panic!("not expected: {told:?}")),
+    })
+}
+
 /// Scripts in a folder with a space and an accent.
 struct Bench {
     dir: tempfile::TempDir,
@@ -54,7 +63,8 @@ impl Bench {
     }
 
     fn try_run(&self, script: &Path) -> Result<Outcome, String> {
-        self.scripts.run(&Run::default(), script, &input(), LIMIT)
+        self.scripts
+            .run(&Run::default(), script, &input(), LIMIT, &host())
     }
 
     fn approve(&self, script: &Path) {
@@ -150,7 +160,7 @@ fn nothing_runs_before_it_is_approved_nor_after_it_changed() {
     // As it was: that text has been approved, on this device for good.
     fs::write(&script, TRACE).unwrap();
     let after_restart = Bench::device(bench.dir.path());
-    values(after_restart.run(&Run::default(), &script, &input(), LIMIT));
+    values(after_restart.run(&Run::default(), &script, &input(), LIMIT, &host()));
     fs::remove_file(&ran).unwrap();
 
     // The same text would be read by another program.
@@ -167,7 +177,8 @@ fn an_approval_is_of_this_device_only_and_a_broken_file_approves_nothing() {
     let other = tempfile::tempdir().unwrap();
     fs::create_dir(other.path().join("data")).unwrap();
     fs::write(other.path().join("data/scripts.json"), r#"{"approved": 1}"#).unwrap();
-    let outcome = Bench::device(other.path()).run(&Run::default(), &script, &input(), LIMIT);
+    let outcome =
+        Bench::device(other.path()).run(&Run::default(), &script, &input(), LIMIT, &host());
     assert!(matches!(outcome, Ok(Outcome::Ask { .. })), "{outcome:?}");
 }
 
@@ -178,7 +189,8 @@ fn an_approval_that_cannot_be_saved_is_none() {
     // The file's place is a folder.
     let scripts =
         TemplateScripts::with_path(Some(bench.folder()), || std::env::var_os("PATH").unwrap());
-    let Ok(Outcome::Ask { approval, .. }) = scripts.run(&Run::default(), &script, &input(), LIMIT)
+    let Ok(Outcome::Ask { approval, .. }) =
+        scripts.run(&Run::default(), &script, &input(), LIMIT, &host())
     else {
         panic!("it did not ask");
     };
@@ -260,7 +272,7 @@ fn a_script_that_takes_too_long_ends_with_what_it_started() {
     let limit = Duration::from_secs(1);
     let error = bench
         .scripts
-        .run(&Run::default(), &script, &input(), limit)
+        .run(&Run::default(), &script, &input(), limit, &host())
         .unwrap_err();
     assert_eq!(error, "A.sh was stopped: it ran for more than 1 seconds.");
     wait_until(|| !runs(&bench.folder().join("pid")));
@@ -274,7 +286,7 @@ fn a_cancelled_script_ends_with_what_it_started() {
     let pid = bench.folder().join("pid");
     let run = bench.scripts.begin("main", 1);
     std::thread::scope(|scope| {
-        let outcome = scope.spawn(|| bench.scripts.run(&run, &script, &input(), LIMIT));
+        let outcome = scope.spawn(|| bench.scripts.run(&run, &script, &input(), LIMIT, &host()));
         wait_until(|| pid.exists());
         // Another window's.
         bench.scripts.stop("window-1", 1);
@@ -285,7 +297,7 @@ fn a_cancelled_script_ends_with_what_it_started() {
     wait_until(|| !runs(&pid));
 
     fs::remove_file(&pid).unwrap();
-    let outcome = bench.scripts.run(&run, &script, &input(), LIMIT);
+    let outcome = bench.scripts.run(&run, &script, &input(), LIMIT, &host());
     assert_eq!(outcome, Ok(Outcome::Cancelled));
     assert!(!pid.exists(), "one cancelled before it started never does");
 }
@@ -401,9 +413,11 @@ fn a_script_is_a_file_of_a_vault_that_has_them_turned_on() {
             assert!(error.contains("turned off"), "{error}");
         }
         fs::write(&settings, r#"{"enabledPlugins": ["template-scripts"]}"#).unwrap();
-        assert!(at("A.js").await.unwrap().ends_with("A.js"));
+        assert!(at("A.js").await.unwrap().0.ends_with("A.js"));
         for outside in ["../A.js", "/etc/passwd", ".rocky/B.js", "Gone.js"] {
             assert!(at(outside).await.is_err(), "{outside}");
         }
     });
 }
+
+mod api;

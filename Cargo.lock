@@ -4933,9 +4933,12 @@ dependencies = [
 name = "rocky"
 version = "0.0.0"
 dependencies = [
+ "axum",
  "base64 0.22.1",
  "filedescriptor",
  "fontdb 0.24.0",
+ "futures-util",
+ "getrandom 0.4.3",
  "gtk",
  "lopdf",
  "open",

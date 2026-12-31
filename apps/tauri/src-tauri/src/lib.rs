@@ -186,6 +186,8 @@ pub fn run() {
             #[cfg(desktop)]
             template_scripts::cancel_template_script,
             #[cfg(desktop)]
+            template_scripts::answer_template_script,
+            #[cfg(desktop)]
             template_scripts::approve_template_script,
             #[cfg(desktop)]
             web_page::web_page_open,

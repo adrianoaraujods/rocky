@@ -47,6 +47,11 @@ impl CommandError {
             text: None,
         }
     }
+
+    #[cfg(desktop)]
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
 }
 
 impl std::fmt::Display for CommandError {

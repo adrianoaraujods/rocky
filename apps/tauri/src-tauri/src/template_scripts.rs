@@ -6,6 +6,9 @@
 //! not seen: it reads the script, and unless that very text was approved on this
 //! device it gives the text back to be shown. Which program runs a script, and
 //! what was approved, is kept in the app's own data, never in the vault.
+//! While a script runs, it can ask the user and read notes ([`api`]).
+
+mod api;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
@@ -23,12 +26,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::open_vault::OpenVault;
+use api::{Host, Opened, Questions, Told};
 
 /// The plugin that scripts are, off unless the vault's settings list it. Keep in
 /// step with `packages/app/src/plugins/template-scripts/`.
 const PLUGIN: &str = "template-scripts";
 
-/// How long a script may run.
+/// How long a script may run, without the time it waits for the user.
 const LIMIT: Duration = Duration::from_secs(30);
 
 /// The largest script the user can be asked to look at.
@@ -107,6 +111,8 @@ struct Run {
     stopped: AtomicBool,
     /// The program, until it has ended.
     child: Mutex<Option<Child>>,
+    /// What it asks the user.
+    questions: Arc<Questions>,
 }
 
 impl Run {
@@ -138,10 +144,17 @@ impl Run {
         Ok(Some(pipes))
     }
 
-    /// Waits until the program ends, or ends it after `limit`: then `None`.
+    /// Waits until the program ends, or ends it after `limit`: then `None`. The
+    /// time that a question is open does not count.
     fn wait(&self, limit: Duration) -> std::io::Result<Option<ExitStatus>> {
-        let started = Instant::now();
+        let mut ran = Duration::ZERO;
+        let mut looked = Instant::now();
         loop {
+            let now = Instant::now();
+            if !self.questions.are_open() {
+                ran += now - looked;
+            }
+            looked = now;
             {
                 let mut slot = lock(&self.child);
                 let Some(child) = slot.as_mut() else {
@@ -152,7 +165,7 @@ impl Run {
                     *slot = None;
                     return Ok(Some(status));
                 }
-                if started.elapsed() >= limit {
+                if ran >= limit {
                     kill_all(child);
                     child.wait()?;
                     *slot = None;
@@ -357,6 +370,7 @@ impl TemplateScripts {
         script: &Path,
         input: &ScriptInput,
         limit: Duration,
+        host: &Arc<Host>,
     ) -> Result<Outcome, String> {
         let name = script.file_name().unwrap_or_default().to_string_lossy();
         let extension = extension_of(&name);
@@ -395,11 +409,25 @@ impl TemplateScripts {
                 program: program.to_string_lossy().into_owned(),
             });
         }
+        // Only now: no port is open while nothing runs.
+        let api = Opened::new()
+            .map_err(|error| failed(format!("the API for scripts did not start ({error})")))?;
+        api.tell(&mut command);
         let started = run.start(&mut command).map_err(|error| {
             failed(format!("\"{}\" did not start ({error})", program.display()))
         })?;
         let Some(pipes) = started else {
             return Ok(Outcome::Cancelled);
+        };
+        let api = match api.serve(run.questions.clone(), host.clone()) {
+            Ok(api) => api,
+            Err(error) => {
+                run.stop();
+                run.wait(limit).map_err(|error| error.to_string())?;
+                return Err(failed(format!(
+                    "the API for scripts did not start ({error})"
+                )));
+            }
         };
         // A script need not read it, nor before it prints.
         std::thread::spawn(move || {
@@ -409,7 +437,10 @@ impl TemplateScripts {
         });
         let printed = Printed::of(pipes.stdout, MOST_OUTPUT);
         let messages = Printed::of(pipes.stderr, MOST_OUTPUT);
-        let ended = run.wait(limit).map_err(|error| error.to_string())?;
+        let ended = run.wait(limit);
+        // What the script left running can use it no more.
+        drop(api);
+        let ended = ended.map_err(|error| error.to_string())?;
         if run.stopped() {
             return Ok(Outcome::Cancelled);
         }
@@ -479,7 +510,15 @@ impl TemplateScripts {
         self.stop_those(|(of, run)| of == window && *run == id);
     }
 
-    /// Ends the scripts of `window`, which is gone.
+    /// Gives the user's answer to a question of the run `id` of `window`.
+    fn answer(&self, window: &str, id: u64, question: u64, text: String) {
+        let run = lock(&self.0.running).get(&(window.to_owned(), id)).cloned();
+        if let Some(run) = run {
+            run.questions.answer(question, text);
+        }
+    }
+
+    /// Ends the scripts of `window`, which is gone or loads its page anew.
     pub fn stop_of(&self, window: &str) {
         self.stop_those(|(of, _)| of == window);
     }
@@ -699,9 +738,9 @@ fn path_of_shell(shell: &Path, limit: Duration) -> Option<OsString> {
     is_path.then(|| OsString::from_vec(path.to_vec()))
 }
 
-/// Where the script at `script` of the open vault is on the device. Fails while
-/// the vault has scripts turned off.
-async fn script_at(open: &OpenVault, script: &str) -> Result<PathBuf, String> {
+/// Where the script at `script` of the open vault is on the device, and that
+/// vault's folder. Fails while the vault has scripts turned off.
+async fn script_at(open: &OpenVault, script: &str) -> Result<(PathBuf, PathBuf), String> {
     let said = |error: crate::vault::CommandError| error.to_string();
     let vault = open.turn("runTemplateScript").await.map_err(said)?;
     let on = &vault.settings().enabled_plugins;
@@ -709,7 +748,8 @@ async fn script_at(open: &OpenVault, script: &str) -> Result<PathBuf, String> {
         return Err("Template scripts are turned off in this vault.".into());
     }
     let path = VaultPath::new(script).map_err(|error| error.to_string())?;
-    crate::vault::on_device(&vault, &path).map_err(said)
+    let full = crate::vault::on_device(&vault, &path).map_err(said)?;
+    Ok((full, vault.storage().root().to_path_buf()))
 }
 
 /// Which program runs the scripts of each extension on this device.
@@ -727,7 +767,8 @@ pub fn set_script_commands(
 }
 
 /// Runs the script at `script` in the open vault, or gives its text to be shown
-/// when the user has not approved that yet. `run` is the window's number for it.
+/// when the user has not approved that yet. `run` is the window's number for it,
+/// and `events` hears what the script asks the user.
 #[tauri::command]
 pub async fn run_template_script(
     open: tauri::State<'_, OpenVault>,
@@ -736,17 +777,28 @@ pub async fn run_template_script(
     run: u64,
     script: String,
     input: ScriptInput,
+    events: tauri::ipc::Channel<Told>,
 ) -> Result<Outcome, String> {
     let label = window.label().to_owned();
     let scripts = scripts.inner().clone();
     // From here on, so that it can be cancelled while it waits.
     let running = scripts.begin(&label, run);
     let result = async {
-        let full = script_at(&open, &script).await?;
+        let (full, root) = script_at(&open, &script).await?;
+        let host = Arc::new(Host {
+            vault: open.inner().clone(),
+            root,
+            tell: Box::new(move |told| {
+                // A window that is gone ends the run too.
+                let _ = events.send(told);
+            }),
+        });
         let scripts = scripts.clone();
-        tauri::async_runtime::spawn_blocking(move || scripts.run(&running, &full, &input, LIMIT))
-            .await
-            .map_err(|error| error.to_string())?
+        tauri::async_runtime::spawn_blocking(move || {
+            scripts.run(&running, &full, &input, LIMIT, &host)
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
     .await;
     scripts.end(&label, run);
@@ -761,6 +813,18 @@ pub fn cancel_template_script(
     run: u64,
 ) {
     scripts.stop(window.label(), run);
+}
+
+/// Answers `question` of the calling window's run `run` of a script.
+#[tauri::command]
+pub fn answer_template_script(
+    scripts: tauri::State<'_, TemplateScripts>,
+    window: tauri::Window,
+    run: u64,
+    question: u64,
+    answer: String,
+) {
+    scripts.answer(window.label(), run, question, answer);
 }
 
 /// Lets the script that was shown with `approval` run on this device.

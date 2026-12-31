@@ -7,6 +7,7 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
+use tauri::webview::PageLoadEvent;
 use tauri::{
     AppHandle, Emitter as _, LogicalPosition, LogicalSize, Manager, Runtime, WebviewUrl,
     WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
@@ -147,7 +148,14 @@ pub fn make<R: Runtime>(
             window_settings::SMALLEST.width,
             window_settings::SMALLEST.height,
         )
-        .maximized(place.is_some_and(|place| place.maximized));
+        .maximized(place.is_some_and(|place| place.maximized))
+        // A script waits for the user as long as its question is open, which a
+        // page loaded anew does not show.
+        .on_page_load(|window, page| {
+            if page.event() == PageLoadEvent::Started {
+                window.state::<TemplateScripts>().stop_of(window.label());
+            }
+        });
     if let Some(WindowPlace {
         x: Some(x),
         y: Some(y),
