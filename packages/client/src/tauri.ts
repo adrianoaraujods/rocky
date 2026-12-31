@@ -48,6 +48,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   // The shell's folder picker refuses when the user did not grant all-files
   // access (Android 11+); the code exists on every client (web.ts throws it).
   "PermissionDenied",
+  "Changed",
 ])
 
 export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
@@ -74,8 +75,12 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     writeFile: (path, text, base) => call("write_file", { path, text, base }),
     createNote: (folder, name, documentType) =>
       call("create_note", { folder, name, documentType }),
-    writeFileBytes: (path, bytes) =>
-      call("write_file_bytes", { path, bytes: toBase64(bytes) }),
+    writeFileBytes: (path, bytes, base) =>
+      call("write_file_bytes", {
+        path,
+        bytes: toBase64(bytes),
+        base: base && toBase64(base),
+      }),
     createFile: (folder, name, text) =>
       call("create_file", { folder, name, text }),
     copyFile: (path) => call("copy_file", { path }),

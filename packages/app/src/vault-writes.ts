@@ -103,8 +103,8 @@ export function vaultWrites(): VaultWrites {
           await client.writeFile(path, text, base)
           tell({ changed: [path] })
         },
-        async writeFileBytes(path, bytes) {
-          await client.writeFileBytes(path, bytes)
+        async writeFileBytes(path, bytes, base) {
+          await client.writeFileBytes(path, bytes, base)
           tell({ changed: [path] })
         },
         async createNote(...args) {

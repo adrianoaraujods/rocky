@@ -104,9 +104,14 @@ export interface Client {
    * Saves `bytes`, exactly, as the existing file at `path`, as `writeFile` does text:
    * for a plugin's binary files, such as a spreadsheet's `.xlsx`. Fails with
    * `NotFound` for a path that is not an indexed file, and for a note whose
-   * bytes are not UTF-8; it never creates files.
+   * bytes are not UTF-8; it never creates files. With `base`, where `writeFile`
+   * heeds one, it fails with `Changed` when the file holds other bytes.
    */
-  writeFileBytes(path: string, bytes: Uint8Array): Promise<void>
+  writeFileBytes(
+    path: string,
+    bytes: Uint8Array,
+    base?: Uint8Array,
+  ): Promise<void>
 
   /**
    * Creates an empty note named `name` (a note name, without its extension)
@@ -1116,7 +1121,10 @@ export type ClientErrorCode =
   | "InvalidWord"
   /** The user did not let Rocky reach the vault's folder. */
   | "PermissionDenied"
-  /** The file no longer holds what a save was made on: `FileChangedError`. */
+  /**
+   * The file no longer holds what a save was made on: `FileChangedError`, for a
+   * save of text.
+   */
   | "Changed"
   /** The storage behind the vault failed. */
   | "Storage"

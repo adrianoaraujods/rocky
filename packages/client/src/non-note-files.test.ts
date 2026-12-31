@@ -138,4 +138,15 @@ it("saves a file's bytes through the native write_file_bytes command, as base64"
       args: { path: "Budget.xlsx", bytes: "UEv/AA==" },
     },
   ])
+
+  await client.writeFileBytes(
+    "Budget.xlsx",
+    new Uint8Array([0x50]),
+    new Uint8Array([0x50, 0x4b]),
+  )
+  expect(calls[1].args).toEqual({
+    path: "Budget.xlsx",
+    bytes: "UA==",
+    base: "UEs=",
+  })
 })

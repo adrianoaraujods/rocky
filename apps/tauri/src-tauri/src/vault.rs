@@ -148,8 +148,26 @@ async fn still_on(
         .map_err(|_| CommandError::new("Storage", format!("\"{path}\" is no longer UTF-8 text")))?;
     Err(CommandError {
         text: Some(text.to_owned()),
-        ..CommandError::new("Changed", format!("\"{path}\" changed since it was read"))
+        ..changed(path)
     })
+}
+
+/// Fails when the file at `path` no longer has the bytes `base` that a save was
+/// made on, as [`still_on`] does for a text.
+async fn still_has(
+    vault: &Vault<FolderStorage>,
+    path: &VaultPath,
+    base: Option<&[u8]>,
+) -> Result<()> {
+    let Some(base) = base else { return Ok(()) };
+    match vault.read_file(path).await? {
+        Some(bytes) if bytes != base => Err(changed(path)),
+        _ => Ok(()),
+    }
+}
+
+fn changed(path: &VaultPath) -> CommandError {
+    CommandError::new("Changed", format!("\"{path}\" changed since it was read"))
 }
 
 /// Saves `text` as the note at `path`, creating it when needed. With `base`, only
@@ -184,21 +202,29 @@ pub async fn write_file(
 
 /// Saves `bytes` (base64: Tauri's raw request bodies do not reach Android) as
 /// the existing file at `path`: a plugin's binary file, such as a
-/// spreadsheet's `.xlsx`. Never creates the file.
+/// spreadsheet's `.xlsx`. Never creates the file. With `base` (base64 too), only
+/// over those bytes.
 #[tauri::command]
 pub async fn write_file_bytes(
     open: tauri::State<'_, OpenVault>,
     path: String,
     bytes: String,
+    base: Option<String>,
 ) -> Result<()> {
     use base64::Engine as _;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(bytes)
-        .map_err(|error| {
-            CommandError::new("Unknown", format!("The bytes are not base64: {error}"))
-        })?;
+    let decoded = |text: String| {
+        base64::engine::general_purpose::STANDARD
+            .decode(text)
+            .map_err(|error| {
+                CommandError::new("Unknown", format!("The bytes are not base64: {error}"))
+            })
+    };
+    let bytes = decoded(bytes)?;
+    let base = base.map(decoded).transpose()?;
     let mut vault = open.turn("writeFileBytes").await?;
-    Ok(vault.write_file(&VaultPath::new(&path)?, &bytes).await?)
+    let path = VaultPath::new(&path)?;
+    still_has(&vault, &path, base.as_deref()).await?;
+    Ok(vault.write_file(&path, &bytes).await?)
 }
 
 /// Creates the file `name` (with its extension) in `folder` holding `text`,
@@ -1056,7 +1082,7 @@ pub fn no_vault() -> CommandError {
 mod tests {
     use rocky_core::{Error, FolderStorage, NameProblem, Vault, VaultPath};
 
-    use super::{CommandError, on_device, pick_error_code, still_on};
+    use super::{CommandError, on_device, pick_error_code, still_has, still_on};
 
     fn code(error: Error) -> &'static str {
         CommandError::from(error).code
@@ -1124,6 +1150,24 @@ mod tests {
 
             std::fs::remove_file(dir.path().join("Ideas.typ")).unwrap();
             assert!(still_on(&vault, &ideas, Some("one")).await.is_ok());
+        });
+    }
+
+    #[test]
+    fn a_save_made_on_older_bytes_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Budget.xlsx"), b"PK\xFF").unwrap();
+        tauri::async_runtime::block_on(async {
+            let vault = Vault::open(FolderStorage::new(dir.path()).unwrap())
+                .await
+                .unwrap();
+            let budget = VaultPath::new("Budget.xlsx").unwrap();
+            assert!(still_has(&vault, &budget, Some(b"PK\xFF")).await.is_ok());
+            assert!(still_has(&vault, &budget, None).await.is_ok());
+            let refused = still_has(&vault, &budget, Some(b"PK\xFE"))
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code, "Changed");
         });
     }
 

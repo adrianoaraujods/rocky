@@ -1,6 +1,6 @@
 import {
   type Client,
-  FileChangedError,
+  ClientError,
   type NoteProperties,
   type Property,
   type PropertyValue,
@@ -95,7 +95,7 @@ async function untilUnchanged(run: () => Promise<void>): Promise<void> {
   try {
     await run()
   } catch (cause) {
-    if (!(cause instanceof FileChangedError)) throw cause
+    if (!(cause instanceof ClientError && cause.code === "Changed")) throw cause
     await untilUnchanged(run)
   }
 }
@@ -213,10 +213,12 @@ export function frameFile(
         },
         async writeFileBytes(path, bytes) {
           if (path === named)
-            return nextSave(async () => {
-              await replaced(client)
-              await save(bytes, () => client.writeFileBytes(at, bytes))
-            })
+            return nextSave(() =>
+              untilUnchanged(async () => {
+                const base = await replaced(client)
+                await save(bytes, () => client.writeFileBytes(at, bytes, base))
+              }),
+            )
           await client.writeFileBytes(path, bytes)
           onWrite?.(path)
         },

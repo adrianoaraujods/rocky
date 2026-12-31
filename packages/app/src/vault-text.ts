@@ -61,8 +61,8 @@ export function textWrites(): TextWrites {
           await client.writeFile(path, text, base)
           tell(path, text.replace(/^\uFEFF/, ""))
         },
-        async writeFileBytes(path, bytes) {
-          await client.writeFileBytes(path, bytes)
+        async writeFileBytes(path, bytes, base) {
+          await client.writeFileBytes(path, bytes, base)
           let text: string
           try {
             text = editableText(bytes, path)

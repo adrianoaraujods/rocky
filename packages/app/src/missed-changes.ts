@@ -81,9 +81,9 @@ export function missedChanges(): MissedChanges {
           write(path, text, () => client.writeNote(path, text, base)),
         writeFile: (path, text, base) =>
           write(path, text, () => client.writeFile(path, text, base)),
-        async writeFileBytes(path, bytes) {
+        async writeFileBytes(path, bytes, base) {
           refuseIfMissed(path)
-          await client.writeFileBytes(path, bytes)
+          await client.writeFileBytes(path, bytes, base)
         },
       }
       return Object.assign(Object.create(client) as Client, writes)

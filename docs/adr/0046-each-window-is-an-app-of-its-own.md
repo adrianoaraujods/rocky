@@ -37,7 +37,7 @@ A page only gets the pointer's events of its own window, so there are two ways t
 - On Wayland the desktop has a tab's drag once it leaves the window. It does not say whether a drag was cancelled or let go outside every window, so Escape there can make a new window, and can also do nothing. Dropping the tab back where it was cancels the drag for sure. A new window opens where the desktop puts it, not at the pointer.
 - Elsewhere, Rocky does not know of another app's window over its own: a tab dropped there goes to the Rocky window under it. Where two Rocky windows overlap, the one used last gets it.
 - Dragging between windows is made for the mouse. By touch and keyboard, the menu does it.
-- A binary file, such as a spreadsheet, is saved whole. When two windows edit one at the same moment, the later save wins.
+- A drawing or a spreadsheet is saved whole, and cannot take in the edits of another window. When two windows edit one, the first to save wins: the save of the other is refused, and its page keeps its edits and says that the file changed. The user can then save over it.
 - The web and Android have one window, and the menu item is not shown there.
 
 ## Considered Options
