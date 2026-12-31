@@ -1220,6 +1220,15 @@ export type ScriptInput = {
   now: string
 }
 
+/** Something a template's script asks the user, with the answer in text. */
+export type ScriptQuestion = {
+  question: string
+  /** The answer there is to begin with. */
+  default?: string
+  /** The only answers there are; the `default` is one of them. */
+  options?: string[]
+}
+
 export type ScriptOutcome =
   /** The JSON object it printed, for `createFromTemplate`. */
   | { status: "values"; values: string }
@@ -1239,10 +1248,20 @@ export interface TemplateScriptHost {
    * device. */
   commands(): Promise<Record<string, string>>
   setCommands(commands: Record<string, string>): Promise<void>
-  /** Runs the script at `script`; the outcome fails with why it gave nothing. */
+  /**
+   * Runs the script at `script`; the outcome fails with why it gave nothing.
+   * `onQuestion` hears what it asks the user, one question at a time: it waits
+   * until `answer` is called or the run is cancelled. `signal` aborts when the
+   * script no longer waits for the answer.
+   */
   run(
     script: string,
     input: ScriptInput,
+    onQuestion: (
+      question: ScriptQuestion,
+      answer: (text: string) => Promise<void>,
+      signal: AbortSignal,
+    ) => void,
   ): { outcome: Promise<ScriptOutcome>; cancel(): Promise<void> }
   approve(approval: string): Promise<void>
 }

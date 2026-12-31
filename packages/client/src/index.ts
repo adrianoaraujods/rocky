@@ -54,6 +54,7 @@ export {
   RESERVED_PROPERTIES,
   type ScriptInput,
   type ScriptOutcome,
+  type ScriptQuestion,
   type SearchMatch,
   type SearchResult,
   type Snippet,

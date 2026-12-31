@@ -15,6 +15,7 @@ import {
   ClientError,
   type ClientErrorCode,
   FileChangedError,
+  type ScriptQuestion,
   type TemplateScriptHost,
   type TerminalHost,
   type TerminalListener,
@@ -263,9 +264,21 @@ export function createTauriTerminals(
   }
 }
 
+/** What the shell tells of a script that runs: `Told` in
+ * `template_scripts/api.rs`. */
+type ScriptEvent =
+  | ({ event: "asked"; id: number } & ScriptQuestion)
+  | { event: "withdrawn"; id: number }
+
+/** Where those are heard: a Tauri `Channel`, or a test's own. */
+export type ScriptEventChannel = {
+  onmessage: (message: ScriptEvent) => void
+}
+
 /** Runs the scripts of templates in the shell (`template_scripts.rs`). */
 export function createTauriTemplateScripts(
   invoke: Invoke = tauriInvoke,
+  createChannel: () => ScriptEventChannel = () => new Channel<ScriptEvent>(),
 ): TemplateScriptHost {
   async function call<T>(
     command: string,
@@ -282,10 +295,25 @@ export function createTauriTemplateScripts(
   return {
     commands: () => call("script_commands"),
     setCommands: (commands) => call("set_script_commands", { commands }),
-    run(script, input) {
+    run(script, input, onQuestion) {
       const run = ++last
+      const events = createChannel()
+      let shown: { id: number; gone: AbortController } | undefined
+      // oxlint-disable-next-line unicorn/prefer-add-event-listener
+      events.onmessage = (message) => {
+        if (message.event === "withdrawn") {
+          if (shown?.id === message.id) shown.gone.abort()
+          return
+        }
+        const { event: _, id: question, ...asked } = message
+        const gone = new AbortController()
+        shown = { id: question, gone }
+        const answer = (text: string) =>
+          call<void>("answer_template_script", { run, question, answer: text })
+        onQuestion(asked, answer, gone.signal)
+      }
       return {
-        outcome: call("run_template_script", { run, script, input }),
+        outcome: call("run_template_script", { run, script, input, events }),
         cancel: () => call("cancel_template_script", { run }),
       }
     },

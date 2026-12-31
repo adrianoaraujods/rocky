@@ -2,6 +2,7 @@ import type {
   Client,
   ScriptInput,
   ScriptOutcome,
+  ScriptQuestion,
   TemplateScriptHost,
   TreeNode,
   WorkspaceSettings,
@@ -53,7 +54,15 @@ function device(files: Record<string, string>) {
     input?: ScriptInput
     /** What a run waits for. */
     until?: Promise<ScriptOutcome>
+    /** Has the script that runs ask; gives what withdraws the question. */
+    ask?: (question: ScriptQuestion) => () => void
+    /** Whether the answers do not get there. */
+    refuses?: boolean
   } = {}
+  const answer = async (answered: string) => {
+    log.push(`answered ${answered}`)
+    if (given.refuses) throw new Error("the window is gone")
+  }
   const host: TemplateScriptHost = {
     commands: async () => commands,
     async setCommands(next) {
@@ -61,7 +70,7 @@ function device(files: Record<string, string>) {
         throw new Error("that is not an extension")
       commands = next
     },
-    run(script, input) {
+    run(script, input, onQuestion) {
       const text = files[script] ?? ""
       if (!approved.has(text)) {
         const ask = { text, approval: text, program: "/usr/bin/node" }
@@ -72,6 +81,11 @@ function device(files: Record<string, string>) {
       }
       log.push(`ran ${script}: ${text}`)
       given.input = input
+      given.ask = (question) => {
+        const gone = new AbortController()
+        act(() => onQuestion(question, answer, gone.signal))
+        return () => act(() => gone.abort())
+      }
       const values = { status: "values", values: '{"people":["Ana"]}' } as const
       return {
         outcome: given.until ?? Promise.resolve(values),
@@ -150,6 +164,18 @@ const allow = async () => {
   const button = await screen.findByRole("button", { name: "Allow and run" })
   await waitFor(() => expect(button).toHaveProperty("disabled", false))
   return button
+}
+
+/** A script that runs until `finish`. */
+async function running() {
+  const made = setup()
+  const { promise, resolve: finish } = Promise.withResolvers<ScriptOutcome>()
+  made.given.until = promise
+  const { answer } = await made.ask()
+  await made.user.click(await allow())
+  await waitFor(() => expect(made.given.ask).toBeDefined())
+  const question = (asked: ScriptQuestion) => made.given.ask?.(asked)
+  return { ...made, answer, question, finish }
 }
 
 describe("a template's script", () => {
@@ -231,6 +257,72 @@ describe("a template's script", () => {
     await waitFor(() => expect(other.answer.error).toContain("still running"))
     await user.click(screen.getByRole("button", { name: "Cancel" }))
     await waitFor(() => expect(answer.error).toContain("cancelled"))
+    expect(log.at(-1)).toBe("stopped")
+  })
+
+  it("asks the user, one question after the other", async () => {
+    const { question, user, log, finish, answer } = await running()
+    question({ question: "Who is coming?", default: "Ana" })
+    const field = await screen.findByLabelText("Who is coming?")
+    expect(screen.getByRole("dialog", { name: "Meeting.js asks" })).toBeTruthy()
+    expect(field).toHaveProperty("value", "Ana")
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    await user.keyboard("Bia, Caio{Enter}")
+    expect(log.at(-1)).toBe("answered Bia, Caio")
+    // It says that the script runs meanwhile.
+    await screen.findByRole("dialog", { name: "Running Meeting.js" })
+
+    question({ question: "Where?", options: ["Home", "Office"] })
+    const list = await screen.findByLabelText("Where?")
+    expect(list).toHaveProperty("value", "Home")
+    await user.selectOptions(list, "Office")
+    await user.click(screen.getByRole("button", { name: "Answer" }))
+    expect(log.at(-1)).toBe("answered Office")
+
+    question({ question: "Anything else?" })
+    const last = await screen.findByLabelText("Anything else?")
+    await waitFor(() => expect(document.activeElement).toBe(last))
+    await user.keyboard("{Enter}")
+    expect(log.at(-1)).toBe("answered ")
+    await act(async () => finish({ status: "values", values: "{}" }))
+    await waitFor(() => expect(answer.filled?.values).toBe("{}"))
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("is stopped when its question is cancelled", async () => {
+    const { question, user, log, answer } = await running()
+    question({ question: "Who?" })
+    await screen.findByLabelText("Who?")
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(answer.error).toContain("cancelled"))
+    expect(log.at(-1)).toBe("stopped")
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("closes a question that it no longer waits for", async () => {
+    const { question, finish, answer } = await running()
+    const withdraw = question({ question: "Who?" })
+    await screen.findByLabelText("Who?")
+    withdraw?.()
+    expect(screen.queryByLabelText("Who?")).toBeNull()
+    question({ question: "Where?" })
+    await screen.findByLabelText("Where?")
+    // It ended without the answer.
+    await act(async () => finish({ status: "values", values: "{}" }))
+    await waitFor(() => expect(answer.filled).toBeDefined())
+    expect(screen.queryByRole("dialog")).toBeNull()
+    question({ question: "Late?" })
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("is stopped, with the reason, when an answer can't reach it", async () => {
+    const { question, user, log, given, answer } = await running()
+    given.refuses = true
+    question({ question: "Who?" })
+    const field = await screen.findByLabelText("Who?")
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    await user.keyboard("Ana{Enter}")
+    await waitFor(() => expect(answer.error).toContain("the window is gone"))
     expect(log.at(-1)).toBe("stopped")
   })
 

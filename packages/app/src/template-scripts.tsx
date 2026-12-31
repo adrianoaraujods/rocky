@@ -118,24 +118,59 @@ export function useTemplateScripts(given: {
         setShown({ asks: { text, program, answer }, script })
       })
 
-    /** Runs it once, telling of it when that takes a while. */
+    /** Runs it once, showing what it asks, and that it runs when that takes a
+     * while. */
     async function attempt(
       from: TemplateScriptHost,
       script: string,
       input: Parameters<TemplateScriptHost["run"]>[1],
     ) {
-      const run = from.run(script, input)
       let timer: ReturnType<typeof setTimeout> | undefined
+      let ended = false
+      let questions = 0
       try {
         return await new Promise<ScriptOutcome>((resolve, reject) => {
-          run.outcome.then(resolve, reject)
           const cancel = () =>
             void run
               .cancel()
               .then(() => resolve({ status: "cancelled" }), reject)
-          timer = setTimeout(() => setShown({ script, cancel }), TELL_AFTER_MS)
+          const tellLater = () => {
+            clearTimeout(timer)
+            timer = setTimeout(
+              () => setShown({ script, cancel }),
+              TELL_AFTER_MS,
+            )
+          }
+          const run = from.run(script, input, (asked, send, signal) => {
+            // The outcome and the questions come on ways of their own.
+            if (ended || signal.aborted) return
+            clearTimeout(timer)
+            let open = true
+            /** Closes it; false when it was. */
+            const close = () => {
+              if (ended || !open) return false
+              open = false
+              setShown(undefined)
+              tellLater()
+              return true
+            }
+            const answer = (text: string) => {
+              if (!close()) return
+              send(text).catch((cause: unknown) => {
+                reject(cause)
+                // It would wait for the answer for good.
+                run.cancel().catch(() => {})
+              })
+            }
+            signal.addEventListener("abort", close)
+            const id = ++questions
+            setShown({ script, cancel, question: { ...asked, id, answer } })
+          })
+          run.outcome.then(resolve, reject)
+          tellLater()
         })
       } finally {
+        ended = true
         clearTimeout(timer)
         setShown(undefined)
       }
