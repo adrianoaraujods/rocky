@@ -16,7 +16,7 @@ CommonMark plus GitHub's additions (tables, task lists, strikethrough, autolinks
 
 ## Properties
 
-YAML frontmatter between `---` lines, starting on the very first line, with ADR-0020's schema and reserved keys (`title`, `aliases`, `icon`, `parents`, `cssclasses`, `tags`). The panel's edits keep the rest of the YAML as ADR-0020 says. Tags come only from `tags:`. Inline `#tags` in the body are text.
+YAML frontmatter between `---` lines, starting on the very first line, with ADR-0020's schema and reserved keys (`title`, `aliases`, `icon`, `cssclasses`, `tags`). The panel's edits keep the rest of the YAML as ADR-0020 says. Tags come only from `tags:`. Inline `#tags` in the body are text.
 
 Live preview shows frontmatter only in the properties panel: its text is hidden, and the caret, selections and edits stay out of it. Source mode shows the text and no panel, but still says why it could not be read. Frontmatter whose YAML does not parse stays visible in live preview, to be fixed there, and is hidden once it can be read and the caret has left it. A reserved key of the wrong kind (`title: 2024`) is shown read-only in the panel with the problem, and is fixed in source mode.
 

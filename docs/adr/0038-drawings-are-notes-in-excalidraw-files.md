@@ -8,7 +8,7 @@ Rocky makes and edits drawings in one format, `.excalidraw`. The user wants draw
 
 ## Decision
 
-- **`.excalidraw` is a note document type** (ADR-0027). A drawing has a note name in the shared name space, tags, aliases, parents and backlinks, and its links follow a rename.
+- **`.excalidraw` is a note document type** (ADR-0027). A drawing has a note name in the shared name space, tags, aliases and backlinks, and its links follow a rename.
 - **Its properties are a `properties` entry at the top of the file's JSON**, with the same keys and meaning as ADR-0020. The Properties item of Excalidraw's own menu opens them.
 - **Where a Markdown note embeds one, by its name or its file name, it is a picture**, drawn as those of ADR-0036. Its properties are no part of the picture.
 - **One link for each element**, kept in Excalidraw's own `link` field. A text element is linked as a whole: Excalidraw can't style part of a text, and its field opens in other apps too. The text in a shape has the shape's link, as Excalidraw selects the two as one. Rocky writes a wikilink, and a path as in a Markdown link where a wikilink can't have the name.

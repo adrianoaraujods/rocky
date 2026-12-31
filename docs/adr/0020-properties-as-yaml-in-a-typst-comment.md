@@ -16,7 +16,7 @@ cssclasses: [wide]
 ---*/
 ```
 
-The file stays valid Typst for any tool (the plain Typst CLI, Tinymist, VS Code), and inside Rocky the editor shows the header as a properties panel, so users never see the delimiters. Reserved properties are `title`, `aliases`, `icon`, `parents`, `cssclasses` and `tags`. Every other key is a free-form attribute. Invalid YAML is reported as a diagnostic and the note still renders.
+The file stays valid Typst for any tool (the plain Typst CLI, Tinymist, VS Code), and inside Rocky the editor shows the header as a properties panel, so users never see the delimiters. Reserved properties are `title`, `aliases`, `icon`, `cssclasses` and `tags`. Every other key is a free-form attribute. Invalid YAML is reported as a diagnostic and the note still renders.
 
 Live preview and read mode hide the header's text, and in live preview the caret, selections and edits stay out of it. Source mode and side by side show it as text, without the panel, and report there what is wrong with it.
 

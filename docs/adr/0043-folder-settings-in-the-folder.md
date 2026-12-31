@@ -6,7 +6,7 @@ status: accepted
 
 What the user chooses for a folder (display title, icon, folder note, templates, and the order of its items with separators, links and clones) is in `.rocky.json` inside that folder. It goes along when the folder is moved, copied or synced, and works without a central list to keep right. The idea is Fumadocs' `meta.json`.
 
-**Clones are entries there too, and the `parents` property goes away.** An order needs to say where a clone is among its siblings, so the folder's file has to name it anyway; with `parents` as well, the two would have to be kept the same through every rename. It also lets files without properties, and folders, be cloned.
+**Clones are entries there too, and the `parents` property, in which a note named the places it was cloned to, is gone.** An order needs to say where a clone is among its siblings, so the folder's file has to name it anyway; with `parents` as well, the two would have to be kept the same through every rename. It also lets files without properties, and folders, be cloned.
 
 ## Considered Options
 
@@ -25,4 +25,4 @@ What the user chooses for a folder (display title, icon, folder note, templates,
 - Deleting a file or folder removes its clones, and restoring it does not bring them back.
 - A plain note has no folder to hold clones, so giving it one turns it into a folder note first, as its first real child does (ADR-0025).
 - The folder note can be any note in the folder; the one with the folder's name stays the default (ADR-0022).
-- Until the ticket that removes `parents` is done, ADR-0025 describes the code.
+- `parents` is an attribute as any other. Rocky neither reads old ones as clones nor converts them.
