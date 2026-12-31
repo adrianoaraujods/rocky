@@ -101,6 +101,7 @@ function fakeClient(enabled: string[]): Client {
     listProperties: async () => [],
     propertyTypes: async () => [],
     setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
     listNotes: async () => [],
     async readProperties() {
       return { properties: [], title: null, header: null, error: null }

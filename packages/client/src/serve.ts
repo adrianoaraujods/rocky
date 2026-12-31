@@ -241,6 +241,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().propertyTypes()
       case "setPropertyType":
         return open().setPropertyType(...request.args)
+      case "setPropertyHidden":
+        return open().setPropertyHidden(...request.args)
       case "search":
         return open().search(...request.args)
       case "pendingText":

@@ -69,6 +69,7 @@ mod tests {
             "trash",
             "writeSettings",
             "setPropertyType",
+            "setPropertyHidden",
             "newCall",
         ] {
             assert_eq!(Turn::of(call), Turn::Changes, "{call}");

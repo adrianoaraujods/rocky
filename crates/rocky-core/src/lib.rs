@@ -81,7 +81,7 @@ pub use properties::{
     HeaderFormat, NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
 pub use property_links::YamlQuote;
-pub use property_type::PropertyType;
+pub use property_type::{PropertyHiding, PropertyType};
 pub use search::{SearchMatch, SearchResult};
 pub use settings::{LinkTargetStyle, MarkdownLinks, NameCollisions, Settings};
 pub use snippets::Snippet;

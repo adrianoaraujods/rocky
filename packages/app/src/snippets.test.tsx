@@ -83,6 +83,7 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     listProperties: async () => [],
     propertyTypes: async () => [],
     setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
     listNotes: async () => [],
     async readProperties(): Promise<NoteProperties> {
       return {

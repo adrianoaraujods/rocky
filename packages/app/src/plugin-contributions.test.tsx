@@ -126,6 +126,7 @@ function fakeClient(options: { enabled?: string[]; layout?: string } = {}) {
     listProperties: async () => [],
     propertyTypes: async () => [],
     setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,

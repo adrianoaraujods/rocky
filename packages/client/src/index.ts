@@ -30,6 +30,7 @@ export {
   type NameCollisions,
   type NoteProperties,
   type NoteSummary,
+  type PropertyHiding,
   type PropertyType,
   type PropertyTypes,
   type PropertyUse,

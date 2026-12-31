@@ -106,6 +106,8 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     listProperties: () => call("list_properties"),
     propertyTypes: () => call("property_types"),
     setPropertyType: (key, type) => call("set_property_type", { key, type }),
+    setPropertyHidden: (key, hidden) =>
+      call("set_property_hidden", { key, hidden }),
     search: (query) => call("search", { query }),
     pendingText: (documentType) => call("pending_text", { documentType }),
     contentHash: (path) => call("content_hash", { path }),

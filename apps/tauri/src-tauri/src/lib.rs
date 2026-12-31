@@ -100,6 +100,7 @@ pub fn run() {
             vault::list_properties,
             vault::property_types,
             vault::set_property_type,
+            vault::set_property_hidden,
             vault::search,
             vault::pending_text,
             vault::content_hash,

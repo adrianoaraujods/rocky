@@ -150,6 +150,7 @@ function fakeClient(saved: string | null = null): {
     listProperties: async () => [],
     propertyTypes: async () => [],
     setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,

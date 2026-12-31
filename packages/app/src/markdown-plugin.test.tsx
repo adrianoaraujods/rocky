@@ -111,6 +111,7 @@ function fakeClient(current: WorkspaceSettings = settings) {
     listProperties: async () => [],
     propertyTypes: async () => [],
     setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
     listNotes: async () => [],
     async readProperties(text, documentType): Promise<NoteProperties> {
       if (documentType !== "markdown" || !text.startsWith("---\n")) {

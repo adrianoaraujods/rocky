@@ -1021,6 +1021,24 @@ async fn a_property_has_the_type_chosen_for_it_until_it_is_automatic_again() {
 }
 
 #[tokio::test]
+async fn a_property_is_hidden_until_it_is_shown_again() {
+    let mut server = Server::signed_in(&[]).await;
+    for (hidden, expected) in [
+        (
+            json!("empty"),
+            json!([{ "key": "tags", "notes": 0, "hidden": "empty" }]),
+        ),
+        (Value::Null, json!([])),
+    ] {
+        let args = json!({ "key": "tags", "hidden": hidden });
+        let set = server.call("setPropertyHidden", args).await;
+        assert_eq!(set.status, StatusCode::OK);
+        let types = server.call("propertyTypes", json!({})).await;
+        assert_eq!(types.json(), expected);
+    }
+}
+
+#[tokio::test]
 async fn the_layout_is_saved_in_its_own_file_and_read_back() {
     let settings = "{ \"snippets\": [\"wide.css\"] }";
     let mut server = Server::signed_in(&[(".rocky/settings.json", settings)]).await;

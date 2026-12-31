@@ -39,6 +39,7 @@ function vaultWith(icons: Record<string, string | undefined>) {
     listProperties: async () => [],
     propertyTypes: async () => [],
     setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
     listNotes: async () =>
       paths.map((path) => ({ path, title: null, aliases: [] })),
     recentVaults: async () => [],

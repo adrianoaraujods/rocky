@@ -295,7 +295,8 @@ export interface Client {
 
   /**
    * What is known of the type of each property key that a note uses or that has
-   * one, by key; reserved keys have none. Notes count as in `listProperties`.
+   * one, and when each is hidden, by key. Reserved keys have no type and are
+   * there only when hidden. Notes count as in `listProperties`.
    */
   propertyTypes(): Promise<PropertyTypes[]>
 
@@ -305,6 +306,12 @@ export interface Client {
    * written.
    */
   setPropertyType(key: string, type: PropertyType | null): Promise<void>
+
+  /**
+   * Hides the property `key` in every note's panel, in the same file; null
+   * shows it. No note is written.
+   */
+  setPropertyHidden(key: string, hidden: PropertyHiding | null): Promise<void>
 
   /**
    * Searches every note's content for `query`, case-insensitively (issue
@@ -771,8 +778,11 @@ export type PropertyType =
   | "number"
   | "text"
 
+/** When a property is hidden: always, or while it is empty. */
+export type PropertyHiding = "always" | "empty"
+
 /**
- * What is known of the type of a property key. The first there is of `chosen`,
+ * What is known of a property key: its type and when it is hidden. The first there is of `chosen`,
  * `obsidian` and `used` is the key's.
  */
 export type PropertyTypes = {
@@ -785,6 +795,8 @@ export type PropertyTypes = {
   obsidian?: PropertyType
   /** The one most notes use. None when all they hold is empty or nested. */
   used?: PropertyType
+  /** When the user hides it. None when it always shows. */
+  hidden?: PropertyHiding
 }
 
 /** A property key that notes use. */

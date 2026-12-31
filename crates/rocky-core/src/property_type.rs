@@ -1,6 +1,31 @@
-//! What a property can hold (issue #155).
+//! What a property can hold (issue #155), and when it is hidden (issue #156).
 
 use crate::Value;
+
+/// When the properties panel leaves a property out, in every note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PropertyHiding {
+    Always,
+    /// While it has no value, an empty text or an empty list.
+    Empty,
+}
+
+impl PropertyHiding {
+    /// As it is written in the vault.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::Empty => "empty",
+        }
+    }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        [Self::Always, Self::Empty]
+            .into_iter()
+            .find(|one| one.name() == name)
+    }
+}
 
 /// The type of a property key, which is the same in the whole vault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

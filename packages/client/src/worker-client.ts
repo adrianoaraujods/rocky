@@ -95,6 +95,7 @@ export function createWorkerClient(port: Port): Client {
     listProperties: () => call("listProperties"),
     propertyTypes: () => call("propertyTypes"),
     setPropertyType: (key, type) => call("setPropertyType", key, type),
+    setPropertyHidden: (key, hidden) => call("setPropertyHidden", key, hidden),
     search: (query) => call("search", query),
     pendingText: (documentType) => call("pendingText", documentType),
     contentHash: (path) => call("contentHash", path),

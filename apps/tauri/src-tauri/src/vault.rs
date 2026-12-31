@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use rocky_core::{
     FolderStorage, Heading, IndexDelta, NodeKind, NoteSummary, ParentResolution, PluginFolder,
-    PropertyType, PropertyTypes, PropertyUse, ResolvedLink, SearchResult, Settings, SheetBacklink,
-    Snippet, TemplateValues, TrashEntry, UnreadLinks, Unreadable, Vault, VaultPath,
+    PropertyHiding, PropertyType, PropertyTypes, PropertyUse, ResolvedLink, SearchResult, Settings,
+    SheetBacklink, Snippet, TemplateValues, TrashEntry, UnreadLinks, Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -424,7 +424,7 @@ pub async fn list_properties(open: tauri::State<'_, OpenVault>) -> Result<Vec<Pr
     Ok(open.turn("listProperties").await?.list_properties())
 }
 
-/// The type of each property key in the vault (issue #155).
+/// The type of each property key in the vault (issue #155), and when it is hidden.
 #[tauri::command]
 pub async fn property_types(open: tauri::State<'_, OpenVault>) -> Result<Vec<PropertyTypes>> {
     Ok(open.turn("propertyTypes").await?.property_types().await?)
@@ -439,6 +439,17 @@ pub async fn set_property_type(
 ) -> Result<()> {
     let mut vault = open.turn("setPropertyType").await?;
     Ok(vault.set_property_type(&key, r#type).await?)
+}
+
+/// Hides a property in every note, or shows it (issue #156).
+#[tauri::command]
+pub async fn set_property_hidden(
+    open: tauri::State<'_, OpenVault>,
+    key: String,
+    hidden: Option<PropertyHiding>,
+) -> Result<()> {
+    let mut vault = open.turn("setPropertyHidden").await?;
+    Ok(vault.set_property_hidden(&key, hidden).await?)
 }
 
 /// The notes that link to the note at `path`, sorted by path (issue #65):

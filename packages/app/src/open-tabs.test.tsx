@@ -322,6 +322,7 @@ function memoryVault(files: Record<string, string>) {
     listProperties: async () => [],
     propertyTypes: async () => [],
     setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
     listNotes: async () =>
       Object.keys(files)
         .filter(isNote)

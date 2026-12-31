@@ -16,8 +16,9 @@ use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
     DocumentType, FolderStorage, Heading, NoteSummary, ParentResolution, PluginFolder,
-    PropertyType, PropertyTypes, PropertyUse, ResolvedLink, SearchResult, Settings, SheetBacklink,
-    Snippet, TemplateValues, TrashEntry, TreeChanges, UnreadLinks, Unreadable, Vault, VaultPath,
+    PropertyHiding, PropertyType, PropertyTypes, PropertyUse, ResolvedLink, SearchResult, Settings,
+    SheetBacklink, Snippet, TemplateValues, TrashEntry, TreeChanges, UnreadLinks, Unreadable,
+    Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -135,6 +136,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/listProperties", post(list_properties))
         .route("/vault/propertyTypes", post(property_types))
         .route("/vault/setPropertyType", post(set_property_type))
+        .route("/vault/setPropertyHidden", post(set_property_hidden))
         .route("/vault/search", post(search))
         .route("/vault/pendingText", post(pending_text))
         .route("/vault/contentHash", post(content_hash))
@@ -508,7 +510,7 @@ async fn list_properties(Extract(state): Extract<State>) -> Result<Vec<PropertyU
     Ok(Json(state.vault.lock().await.list_properties()))
 }
 
-/// The type of each property key in the vault (issue #155).
+/// The type of each property key in the vault (issue #155), and when it is hidden.
 async fn property_types(Extract(state): Extract<State>) -> Result<Vec<PropertyTypes>> {
     Ok(Json(state.vault.lock().await.property_types().await?))
 }
@@ -526,6 +528,22 @@ async fn set_property_type(
 ) -> Result<()> {
     let mut vault = state.vault.lock().await;
     vault.set_property_type(&args.key, args.r#type).await?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct SetPropertyHidden {
+    key: String,
+    hidden: Option<PropertyHiding>,
+}
+
+/// Hides a property in every note, or shows it (issue #156).
+async fn set_property_hidden(
+    Extract(state): Extract<State>,
+    Json(args): Json<SetPropertyHidden>,
+) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault.set_property_hidden(&args.key, args.hidden).await?;
     Ok(Json(()))
 }
 

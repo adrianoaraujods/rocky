@@ -1,10 +1,12 @@
 //! The type of each property key in the whole vault (issue #155): what its
-//! notes use, what Obsidian has and what the user chose. Runs natively and on
-//! wasm32.
+//! notes use, what Obsidian has and what the user chose; and which are hidden
+//! (issue #156). Runs natively and on wasm32.
 
 mod support;
 
-use rocky_core::{MemoryStorage, PropertyType, PropertyTypes, Storage, Vault, VaultPath};
+use rocky_core::{
+    MemoryStorage, PropertyHiding, PropertyType, PropertyTypes, Storage, Vault, VaultPath,
+};
 use support::async_test;
 
 const ON: &str = r#"{ "enabledPlugins": ["markdown", "excalidraw"] }"#;
@@ -95,7 +97,7 @@ async_test! {
 async_test! {
     async fn a_chosen_type_is_kept_in_its_file_and_nothing_else_changes() {
         let note = "---\ndue:   2026-12-30 # soon\n---\nBody\n";
-        let kept = r#"{ "hidden": ["x"], "types": { "odd": "colour" } }"#;
+        let kept = r#"{ "other": ["x"], "types": { "odd": "colour" } }"#;
         let mut vault = vault(&[("A.md", note), (FILE, kept)]).await;
 
         vault.set_property_type("due", Some(PropertyType::Text)).await.unwrap();
@@ -116,7 +118,7 @@ async_test! {
         assert_eq!(
             saved,
             serde_json::json!({
-                "hidden": ["x"],
+                "other": ["x"],
                 "types": { "odd": "colour", "due": "text", "new": "datetime" },
             }),
         );
@@ -176,5 +178,63 @@ async_test! {
         );
         assert_eq!(types(&vault).await[2].chosen, Some(PropertyType::Text));
         assert_eq!(read(&vault, OBSIDIAN).await.unwrap(), theirs);
+    }
+}
+
+async_test! {
+    async fn hiding_a_property_is_kept_with_the_types_and_changes_no_note() {
+        let note = "---\ndue:   2026-12-30 # soon\ntags: [a]\n---\nBody\n";
+        let kept = r#"{ "other": 1, "types": { "due": "text" }, "hidden": { "odd": "weekends" } }"#;
+        let mut vault = vault(&[("A.md", note), (FILE, kept)]).await;
+
+        vault.set_property_hidden("due", Some(PropertyHiding::Empty)).await.unwrap();
+        // A reserved property can be hidden too, and one that no note has.
+        vault.set_property_hidden("tags", Some(PropertyHiding::Always)).await.unwrap();
+        vault.set_property_hidden("new", Some(PropertyHiding::Always)).await.unwrap();
+        let hidden = |all: Vec<PropertyTypes>| {
+            all.into_iter().map(|one| (one.key, one.notes, one.hidden)).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            hidden(types(&vault).await),
+            [
+                ("due".into(), 1, Some(PropertyHiding::Empty)),
+                ("new".into(), 0, Some(PropertyHiding::Always)),
+                ("tags".into(), 0, Some(PropertyHiding::Always)),
+            ],
+        );
+        // Neither choice undoes the other.
+        vault.set_property_type("due", Some(PropertyType::Date)).await.unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_str(&read(&vault, FILE).await.unwrap()).unwrap();
+        assert_eq!(
+            saved,
+            serde_json::json!({
+                "other": 1,
+                "types": { "due": "date" },
+                "hidden": { "odd": "weekends", "due": "empty", "tags": "always", "new": "always" },
+            }),
+        );
+
+        vault.set_property_hidden("tags", None).await.unwrap();
+        vault.set_property_hidden("due", None).await.unwrap();
+        assert_eq!(
+            hidden(types(&vault).await),
+            [("due".into(), 1, None), ("new".into(), 0, Some(PropertyHiding::Always))],
+        );
+        assert_eq!(read(&vault, "A.md").await.unwrap(), note);
+    }
+}
+
+async_test! {
+    async fn showing_what_is_not_hidden_makes_no_file_and_a_broken_one_is_kept() {
+        let mut clean = vault(&[]).await;
+        clean.set_property_hidden("due", None).await.unwrap();
+        assert_eq!(read(&clean, FILE).await, None);
+        for broken in ["{ \"hidden\": ", r#"{ "hidden": ["due"] }"#] {
+            let mut vault = vault(&[(FILE, broken)]).await;
+            assert_eq!(types(&vault).await, []);
+            assert!(vault.set_property_hidden("due", Some(PropertyHiding::Always)).await.is_err());
+            assert_eq!(read(&vault, FILE).await.unwrap(), broken);
+        }
     }
 }

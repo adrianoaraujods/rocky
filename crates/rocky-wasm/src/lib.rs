@@ -298,8 +298,11 @@ export type PropertyType =
   | "number"
   | "text"
 
+/** When a property is hidden: always, or while it is empty. */
+export type PropertyHiding = "always" | "empty"
+
 /**
- * What is known of the type of a property key. The first there is of `chosen`,
+ * What is known of a property key: its type and when it is hidden. The first there is of `chosen`,
  * `obsidian` and `used` is the key's.
  */
 export interface PropertyTypes {
@@ -312,6 +315,8 @@ export interface PropertyTypes {
   obsidian?: PropertyType
   /** The one most notes use. None when all they hold is empty or nested. */
   used?: PropertyType
+  /** When the user hides it. None when it always shows. */
+  hidden?: PropertyHiding
 }
 
 /** A cell of a spreadsheet with a link. */
@@ -1105,7 +1110,7 @@ impl Vault {
     }
 
     /// The type of each property key that a note uses or that has one, but for
-    /// reserved keys.
+    /// reserved keys, and when each is hidden.
     #[wasm_bindgen(js_name = propertyTypes, unchecked_return_type = "Promise<PropertyTypes[]>")]
     pub fn property_types(&self) -> Promise {
         let inner = Rc::clone(&self.inner);
@@ -1139,6 +1144,30 @@ impl Vault {
             })?;
             let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
             vault.set_property_type(&key, chosen).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Hides the property `key` in every note; `null` shows it.
+    #[wasm_bindgen(js_name = setPropertyHidden, unchecked_return_type = "Promise<void>")]
+    pub fn set_property_hidden(
+        &self,
+        key: String,
+        #[wasm_bindgen(unchecked_param_type = "PropertyHiding | null")] hidden: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let hidden = serde_wasm_bindgen::from_value(hidden).map_err(|error| {
+                named_error(
+                    "InvalidProperties",
+                    &format!("not a way to hide a property: {error}"),
+                )
+            })?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault
+                .set_property_hidden(&key, hidden)
+                .await
+                .map_err(to_js)?;
             Ok(JsValue::UNDEFINED)
         })
     }

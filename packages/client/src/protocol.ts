@@ -13,6 +13,7 @@ import type {
   LinkRewrite,
   NoteProperties,
   NoteSummary,
+  PropertyHiding,
   PropertyType,
   PropertyTypes,
   PropertyUse,
@@ -108,6 +109,10 @@ export type Calls = {
   listNotes: { args: []; result: NoteSummary[] }
   listProperties: { args: []; result: PropertyUse[] }
   propertyTypes: { args: []; result: PropertyTypes[] }
+  setPropertyHidden: {
+    args: [key: string, hidden: PropertyHiding | null]
+    result: undefined
+  }
   setPropertyType: {
     args: [key: string, type: PropertyType | null]
     result: undefined
