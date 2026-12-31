@@ -11,6 +11,10 @@ mod menu;
 mod open_vault;
 #[cfg(target_os = "linux")]
 mod page_layer;
+#[cfg(target_os = "linux")]
+mod pdf_links;
+#[cfg(target_os = "linux")]
+mod print_page;
 mod properties;
 mod recent;
 #[cfg(desktop)]
@@ -177,6 +181,8 @@ pub fn run() {
             web_page::web_page_reload,
             #[cfg(desktop)]
             web_page::web_page_close,
+            #[cfg(target_os = "linux")]
+            print_page::print_page,
             properties::read_properties,
             properties::write_properties,
             vault::recent_vaults,

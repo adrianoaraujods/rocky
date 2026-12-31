@@ -42,6 +42,11 @@ portable-pty = "=0.9.0"
 tauri-plugin-single-instance = { version = "=3.0.0-alpha.3", features = ["deep-link"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# To put the links in the PDFs that WebKitGTK makes (`print_page.rs`).
+lopdf = { version = "=0.48.0", default-features = false }
+tempfile = "=3.27.0"
+# The version tauri-runtime-wry uses, to print pages without a window.
+webkit2gtk = "=2.0.2"
 # The version tauri-runtime-wry uses, to place web pages (`page_layer.rs`).
 gtk = "=0.18.2"
 # The version tauri-plugin-opener uses.

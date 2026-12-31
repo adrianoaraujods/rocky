@@ -6,6 +6,7 @@
  */
 export { toBase64 } from "./base64.ts"
 export type { Port } from "./protocol.ts"
+export { htmlOf, type PagePrinter } from "./page-printer.ts"
 export { createWorkerClient } from "./worker-client.ts"
 export type {
   WebPageBounds,

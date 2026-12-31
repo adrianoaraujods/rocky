@@ -8,6 +8,7 @@ import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 
 import { toBase64 } from "./base64.ts"
+import { htmlOf, type PagePrinter } from "./page-printer.ts"
 import { treeReader } from "./tree.ts"
 import {
   type Client,
@@ -17,6 +18,7 @@ import {
   type VaultDelta,
   type VaultRef,
 } from "./types.ts"
+import { keepRowsWhole, keepText, markLinks } from "./webkit-page.ts"
 
 /** Calls a shell command; Tauri's `invoke` by default. */
 export type Invoke = <T>(
@@ -284,5 +286,27 @@ export function createTauriSelectedFiles(
     open: (id) => invoke("open_selected_file", { id }),
     saveAs: (name, bytes) =>
       invoke("save_file_as", { name, bytes: toBase64(bytes) }),
+  }
+}
+
+/**
+ * The printer of the desktop app, by the system it is on: WebKitGTK prints
+ * without a dialog, and WebView2 has one. WKWebView prints only a window's own
+ * page, so there is none on macOS.
+ */
+export function createTauriPagePrinter(
+  invoke: Invoke = tauriInvoke,
+  { userAgent }: Pick<Navigator, "userAgent"> = navigator,
+): PagePrinter | undefined {
+  if (/android/i.test(userAgent)) return undefined
+  if (/windows/i.test(userAgent)) return "dialog"
+  if (!/linux/i.test(userAgent)) return undefined
+  return async (page) => {
+    keepText(page)
+    await keepRowsWhole(page)
+    const links = markLinks(page)
+    return new Uint8Array(
+      await invoke<ArrayBuffer>("print_page", { html: htmlOf(page), links }),
+    )
   }
 }
