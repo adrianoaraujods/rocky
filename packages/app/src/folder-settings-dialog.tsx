@@ -64,6 +64,9 @@ type Chosen = {
   order: FolderOrder
 }
 
+/** The settings as they were read, with the items that are shown in `items`. */
+type Known = FolderDetails & { all: readonly FolderItem[] }
+
 const nameIn = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 
 const firstField = (form: HTMLFormElement | null) =>
@@ -73,7 +76,7 @@ const firstField = (form: HTMLFormElement | null) =>
 
 /** What of `now` is not in the settings that were read. */
 function changesOf(
-  { settings, items }: FolderDetails,
+  { settings, items, all }: Known,
   now: Chosen,
 ): FolderChanges | undefined {
   const changes: FolderChanges = {}
@@ -91,7 +94,10 @@ function changesOf(
     )
   const to = now.order.items.map(({ item }) => item)
   if (JSON.stringify(to) !== JSON.stringify(items))
-    changes.items = { from: items, to: now.order.sorted ? null : to }
+    // Sorting by name takes the settings of those that are not shown too.
+    changes.items = now.order.sorted
+      ? { from: [...all], to: null }
+      : { from: items, to }
   return Object.keys(changes).length > 0 ? changes : undefined
 }
 
@@ -109,7 +115,7 @@ export function FolderSettingsDialog({
   onClose,
   onChange,
 }: FolderSettingsDialogProps) {
-  const [details, setDetails] = useState<FolderDetails>()
+  const [details, setDetails] = useState<Known>()
   const [chosen, setChosen] = useState<Chosen>()
   const [error, setError] = useState<string>()
   const [saving, setSaving] = useState(false)
@@ -140,7 +146,7 @@ export function FolderSettingsDialog({
           templates,
         } = read.settings
         const items = listed(read.items)
-        setDetails({ ...read, items })
+        setDetails({ ...read, items, all: read.items })
         const order = orderOf(items)
         setChosen({ title, icon, index, open, templates, order })
       },

@@ -1053,7 +1053,10 @@ async fn a_folder_is_given_settings_and_new_notes_start_from_its_template() {
     let own = server
         .call("folderSettings", json!({ "folder": "Work" }))
         .await;
-    assert_eq!(own.json(), json!({ "settings": changes, "inherited": {} }));
+    assert_eq!(
+        own.json(),
+        json!({ "settings": changes, "inherited": {}, "items": [{ "path": "Sub" }] })
+    );
     let inside = server
         .call("folderSettings", json!({ "folder": "Work/Sub" }))
         .await;

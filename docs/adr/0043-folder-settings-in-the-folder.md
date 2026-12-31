@@ -18,6 +18,7 @@ What the user chooses for a folder (display title, icon, folder note, templates,
 ## Consequences
 
 - Items that the file does not list are shown after those it does, so that a new file is never hidden. Fumadocs hides them.
+- The order is written whole when it is saved. If the file or the folder changed while the dialog was open, the two are merged, so that neither side's change is lost. An item Rocky does not understand is kept as it is written.
 - A note no longer says where its clones are. A clone is only an entry, with the path of the real file. When that file is moved or renamed outside Rocky, the entry leads nowhere until the user points it to the file again.
 - A plain note has no folder to hold clones, so giving it one turns it into a folder note first, as its first real child does (ADR-0025).
 - The folder note can be any note in the folder; the one with the folder's name stays the default (ADR-0022).

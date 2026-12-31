@@ -193,8 +193,12 @@ A note that belongs to a folder and shares its name, stored inside it: `Projects
 _Avoid_: Index note, main file
 
 **Folder settings**:
-What the user chose for one folder, such as its display title, its icon, its folder note, whether it starts open, the templates of new notes, and the order of what is in it with its clones, kept in the folder as `.rocky.json`. A template there, by type of note, is what every new note in the folder starts from, and in the folders inside it that do not choose their own; None is a choice too. The vault itself has only templates. It goes where the folder goes, and exists only once something was chosen.
+What the user chose for one folder, such as its display title, its icon, its folder note, whether it starts open, the templates of new notes, and the order of what is in it with its clones, kept in the folder as `.rocky.json`. A template there, by type of note, is what every new note in the folder starts from, and in the folders inside it that do not choose their own; None is a choice too. The vault itself has only templates and an order. It goes where the folder goes, and exists only once something was chosen.
 _Avoid_: Metadata file, meta file, workspace setting (that is the whole vault's)
+
+**Item**:
+One of the things a folder lists in its settings, in their order: a file or folder, a separator (a line, with or without a label) or a web link. What the settings do not list comes after, folders first, then by name. A note can be shown as its title or an alias, for as long as it has that, and a folder can show its contents in its own place, without its row. **Reorder items…** changes them; dragging in the tree only ever moves files. An item follows its file when that is renamed in Rocky, and goes when that is moved away or deleted.
+_Avoid_: Entry (in the interface), child
 
 **Outline**:
 The tool that lists the headings of the focused note, or a PDF's own table of contents.

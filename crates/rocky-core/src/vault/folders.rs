@@ -208,7 +208,8 @@ impl<S: Storage> Vault<S> {
     }
 
     /// Has the settings of every folder name what is at `from` as it is about
-    /// to be at `to`, or in the trash without one. Gives the files written, for [`Vault::restore_files`].
+    /// to be at `to`, or in the trash without one. Gives the files written, for
+    /// [`Vault::restored`].
     /// When one cannot be written, none is.
     pub(super) async fn follow_in_folders(
         &mut self,
