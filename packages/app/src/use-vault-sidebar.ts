@@ -72,6 +72,9 @@ export type Draft = {
   | { action: "rename"; node: TreeNode; row: string }
 )
 
+/** What the field of a draft is at: a row or a folder of the tree. */
+const placeOf = (draft: Draft) => ("row" in draft ? draft.row : draft.folder)
+
 /** The draft of a new `what` in `folder`: a type of file, or a folder. */
 export function newDraft(what: NewFileType | "folder", folder: string): Draft {
   if (what === "folder") return { action: "folder", folder }
@@ -340,6 +343,18 @@ export function useVaultSidebar({
     },
     [toggleRow, shownTree],
   )
+
+  /**
+   * Closes the field that `done` was typed in. Another may have been opened
+   * while its name was applied, which stays.
+   */
+  function closeDraft(done: Draft) {
+    setOpenDraft((current) =>
+      current?.action === done.action && placeOf(current) === placeOf(done)
+        ? undefined
+        : current,
+    )
+  }
 
   const inRoot = (path: string) =>
     !root || path === root || path.startsWith(`${root}/`)
@@ -1182,7 +1197,7 @@ export function useVaultSidebar({
       return await applySuggested(asked, asked.suggested)
     } catch (cause) {
       if (!(cause instanceof ScriptCancelled)) throw cause
-      setDraft(undefined)
+      closeDraft(asked)
     }
   }
 
@@ -1353,7 +1368,7 @@ export function useVaultSidebar({
     try {
       if (made) await refreshTree()
     } finally {
-      setDraft(undefined)
+      closeDraft(asked)
     }
     if (made) entryMoved(made.from ?? made.to, made.to)
   }

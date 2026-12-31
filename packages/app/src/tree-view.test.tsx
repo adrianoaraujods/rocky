@@ -839,6 +839,28 @@ describe("Names typed in the tree", () => {
     expect(screen.queryByRole("alert")).toBeNull()
   })
 
+  it("leaves the field open that was asked for as a rename was under way", async () => {
+    const setup = memoryVault(files)
+    const { tree } = setup.client
+    const { user } = await show(setup)
+    const waiting: (() => void)[] = []
+    setup.client.tree = async () => {
+      await new Promise<void>((resolve) => waiting.push(resolve))
+      return tree.call(setup.client)
+    }
+    await user.click(screen.getByRole("button", { name: "Rename Ideas" }))
+    await user.keyboard("Thoughts{Enter}")
+    await waitFor(() => expect(setup.calls).not.toEqual([]))
+
+    await user.click(screen.getByRole("button", { name: "Rename Work" }))
+    await act(async () => waiting.forEach((answer) => answer()))
+
+    await screen.findByRole("button", { name: "Rename Thoughts" })
+    expect(
+      screen.getByRole("textbox", { name: "New name for Work" }),
+    ).toBeTruthy()
+  })
+
   it("makes a folder in a closed one, which opens, and goes to it", async () => {
     const { user } = await show(memoryVault(files))
     await user.click(screen.getByRole("button", { name: "Close folder Work" }))
