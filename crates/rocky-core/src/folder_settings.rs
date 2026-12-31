@@ -9,6 +9,7 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
+use crate::folder_items::{FolderItem, ItemsChange, read_items};
 use crate::json_edit::{Entries, with_entry};
 use crate::settings::take;
 use crate::text::text_of;
@@ -36,6 +37,11 @@ pub struct FolderSettings {
     /// What new notes in it, and in the folders inside it, start from, by
     /// document type.
     pub templates: BTreeMap<String, FolderTemplate>,
+    /// The order of what is in it, with separators and links. What it does not
+    /// name comes after it. [`FolderDetails::items`](crate::FolderDetails::items)
+    /// has it with that.
+    #[serde(skip)]
+    pub items: Vec<FolderItem>,
 }
 
 /// What a new note starts from: `"/Templates/Meeting.typ"` in the file, or
@@ -100,6 +106,7 @@ pub struct FolderChanges {
     #[serde(deserialize_with = "given")]
     pub open: Option<Option<bool>>,
     pub templates: BTreeMap<String, Option<FolderTemplate>>,
+    pub items: Option<ItemsChange>,
 }
 
 /// Tells `null` from what is not there.
@@ -119,9 +126,13 @@ impl FolderSettings {
     /// What the file holding `bytes` says; nothing when it is not valid.
     pub(crate) fn read(bytes: &[u8]) -> Self {
         let mut settings = Self::default();
-        let Ok(mut map) = serde_json::from_str::<Map<String, Value>>(&text_of(bytes)) else {
+        let text = text_of(bytes);
+        let Ok(mut map) = serde_json::from_str::<Map<String, Value>>(&text) else {
             return settings;
         };
+        if map.contains_key("items") {
+            settings.items = read_items(&text);
+        }
         let map = &mut map;
         take(map, "title", &mut settings.title);
         take(map, "icon", &mut settings.icon);
@@ -140,15 +151,30 @@ impl FolderSettings {
     }
 
     /// What changes in the settings of `folder` now that what was at `from` is
-    /// at `to`: they name it there. A folder note that left the folder is that
-    /// no more.
+    /// at `to`, or in the trash: they name it there. A folder note that left the
+    /// folder is that no more. What went to the trash can come back, so only the
+    /// order forgets it.
     pub(crate) fn following(
         &self,
         folder: &VaultPath,
         from: &VaultPath,
-        to: &VaultPath,
+        to: Option<&VaultPath>,
     ) -> FolderChanges {
         let mut changes = FolderChanges::default();
+        if from.parent().as_ref() == Some(folder)
+            && self
+                .items
+                .iter()
+                .any(|item| item.name() == Some(from.name()))
+        {
+            changes.items = Some(ItemsChange::Entry {
+                name: from.name().to_owned(),
+                now: to.and_then(|to| self.place_of(folder, from, to)),
+            });
+        }
+        let Some(to) = to else {
+            return changes;
+        };
         if let Some(index) = &self.index
             && folder.join(index).as_ref() == Ok(from)
         {
@@ -166,6 +192,22 @@ impl FolderSettings {
             }
         }
         changes
+    }
+
+    /// The name in the order of `folder` of what was at `from` in it and is at
+    /// `to` now. A note that became the folder note of a new folder is that
+    /// folder there (ADR-0025).
+    fn place_of(&self, folder: &VaultPath, from: &VaultPath, to: &VaultPath) -> Option<String> {
+        let parent = to.parent()?;
+        if parent == *folder {
+            return Some(to.name().to_owned());
+        }
+        let has_a_place = |name: &str| self.items.iter().any(|item| item.name() == Some(name));
+        let is_folder_note = parent.parent().as_ref() == Some(folder)
+            && to.name() == from.name()
+            && (from.name().strip_prefix(parent.name())).is_some_and(|rest| rest.starts_with('.'))
+            && !has_a_place(parent.name());
+        is_folder_note.then(|| parent.name().to_owned())
     }
 }
 
@@ -204,6 +246,9 @@ impl FolderChanges {
             }
             let value = template.as_ref().map(serde_json::to_string).transpose()?;
             text = with_template(&text, of, value.as_deref())?;
+        }
+        if let Some(items) = &self.items {
+            text = items.apply(&text)?;
         }
         let is_empty = serde_json::from_str::<Entries>(&text)?.0.is_empty();
         Ok((!is_empty).then_some(text))

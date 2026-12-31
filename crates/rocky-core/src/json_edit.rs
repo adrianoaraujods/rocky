@@ -98,8 +98,89 @@ pub(crate) fn with_entry(
     })
 }
 
-/// What is between the braces of `object`.
+/// What is between the braces of `object`, or the brackets of a list.
 fn inside(object: &str) -> Range<usize> {
     let start = object.len() - object.trim_start().len() + 1;
     start..object.trim_end().len() - 1
+}
+
+/// The values in `list`, the text of a JSON list, each as written.
+pub(crate) fn elements(list: &str) -> serde_json::Result<Vec<&RawValue>> {
+    serde_json::from_str(list)
+}
+
+/// `list`, the text of a JSON list, with `value` (JSON too) in the place of the
+/// one at `position`, or without that one.
+pub(crate) fn with_element(
+    list: &str,
+    position: usize,
+    value: Option<&str>,
+) -> serde_json::Result<String> {
+    let all = elements(list)?;
+    let at = |position: usize| place(list, all[position]);
+    let gone = match (value, position + 1 < all.len(), position.checked_sub(1)) {
+        (Some(_), ..) => at(position),
+        (None, true, _) => at(position).start..at(position + 1).start,
+        (None, false, Some(before)) => at(before).end..at(position).end,
+        (None, false, None) => inside(list),
+    };
+    Ok([&list[..gone.start], value.unwrap_or(""), &list[gone.end..]].concat())
+}
+
+/// The space in a JSON list: before each value, and before the closing bracket.
+pub(crate) struct Margins {
+    value: String,
+    end: String,
+}
+
+impl Margins {
+    /// Those of a new list among `entries`, those of the object `text`: a line
+    /// for each value, further in than the entries, if those have lines.
+    pub fn in_object(entries: &Entries, text: &str) -> Self {
+        let end = match entries.0.first() {
+            Some((name, _)) => {
+                let before = &text[..place(text, name).start];
+                before[before.trim_end().len()..].to_owned()
+            }
+            None => "\n  ".to_owned(),
+        };
+        let Some(line) = end.rfind('\n') else {
+            return Self {
+                value: " ".to_owned(),
+                end: " ".to_owned(),
+            };
+        };
+        // The entries are one step in, in an object that is in nothing.
+        let step = &end[line + 1..];
+        let step = if step.is_empty() { "  " } else { step };
+        Self {
+            value: format!("{end}{step}"),
+            end,
+        }
+    }
+
+    /// Those of `list`, if it has anything in it.
+    fn of(list: &str) -> serde_json::Result<Option<Self>> {
+        let all = elements(list)?;
+        let (Some(first), Some(last)) = (all.first(), all.last()) else {
+            return Ok(None);
+        };
+        let inside = inside(list);
+        Ok(Some(Self {
+            value: list[inside.start..place(list, first).start].to_owned(),
+            end: list[place(list, last).end..inside.end].to_owned(),
+        }))
+    }
+}
+
+/// `values`, each JSON, as a list spaced as `list` is, or else by `margins`.
+pub(crate) fn with_elements(
+    list: Option<&str>,
+    values: &[String],
+    margins: impl FnOnce() -> Margins,
+) -> serde_json::Result<String> {
+    let known = list.map(Margins::of).transpose()?.flatten();
+    let Margins { value, end } = known.unwrap_or_else(margins);
+    let between = format!(",{value}");
+    Ok(format!("[{value}{}{end}]", values.join(&between)))
 }

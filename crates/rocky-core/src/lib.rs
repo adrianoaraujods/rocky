@@ -37,6 +37,7 @@ mod drawing;
 mod error;
 #[cfg(not(target_arch = "wasm32"))]
 mod folder;
+mod folder_items;
 mod folder_settings;
 mod headings;
 mod ignore;
@@ -74,6 +75,7 @@ pub use document::{DocumentType, DocumentTypes};
 pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use folder::FolderStorage;
+pub use folder_items::{FolderItem, ItemsChange, TreeExtra};
 pub use folder_settings::{FolderChanges, FolderSettings, FolderTemplate};
 pub use headings::{Heading, extract_headings, match_heading};
 pub use links::{Link, LinkSyntax, ParentResolution, Resolution, ResolvedLink, extract_links};

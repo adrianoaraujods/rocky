@@ -765,7 +765,7 @@ impl<S: Storage> Vault<S> {
     /// Moves the note, file or folder at `path` (with its contents) to the
     /// trash: the operating system's trash where the storage has one
     /// (desktop), else the vault's fallback trash, `.rocky/trash/`. Rocky
-    /// never destroys files.
+    /// never destroys files. It has no place in the order of its folder any more.
     pub async fn trash(&mut self, path: &VaultPath) -> Result<()> {
         if path.is_root() {
             return Err(Error::InvalidPath(path.to_string()));
@@ -773,7 +773,11 @@ impl<S: Storage> Vault<S> {
         if self.index.kind(path).is_none() {
             return Err(Error::NotFound(path.clone()));
         }
-        self.storage.trash(path).await?;
+        // First: a failure then leaves all as it was.
+        let written = self.follow_in_folders(path, None).await?;
+        if let Err(error) = self.storage.trash(path).await {
+            return Err(self.restored(written, error).await);
+        }
         for entry in self.index.inside(path) {
             self.index.remove(&entry);
         }

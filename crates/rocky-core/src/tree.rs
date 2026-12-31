@@ -1,8 +1,9 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::ser::SerializeStruct as _;
 use serde::{Serialize, Serializer};
 
+use crate::folder_items::{FolderItem, TreeExtra, by_name};
 use crate::folder_settings::FolderSettings;
 use crate::index::NoteIndex;
 use crate::{DocumentTypes, NameProblem, VaultPath};
@@ -53,7 +54,16 @@ pub struct TreeNode {
     /// Whether there are more clones under this note than it lists: some would
     /// be a clone of a clone too many times over.
     pub cut_short: bool,
-    /// Folders first, then files, each by name ignoring case. Empty for
+    /// The name to show instead of its own, one of a note's title and aliases,
+    /// from the settings of the folder it is in.
+    pub show_as: Option<String>,
+    /// Whether what is in this folder is to be listed in its place, from the
+    /// settings of the folder it is in.
+    pub inline: bool,
+    /// The separators and links of a folder, in order.
+    pub extras: Vec<TreeExtra>,
+    /// In the order of the folder's settings, and after that what those do not
+    /// name: folders first, then files, each by name ignoring case. Empty for
     /// files. Notes have the clone children whose `parents` name them.
     pub children: Vec<TreeNode>,
 }
@@ -70,7 +80,7 @@ struct Listed<'a>(&'a TreeNode, Option<&'a VaultPath>);
 impl Serialize for Listed<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let Self(node, lister) = self;
-        let mut map = serializer.serialize_struct("TreeNode", 15)?;
+        let mut map = serializer.serialize_struct("TreeNode", 18)?;
         map.serialize_field("name", &node.name)?;
         if !lister.is_some_and(|lister| node.is_in(lister)) {
             map.serialize_field("path", &node.path)?;
@@ -110,6 +120,15 @@ impl Serialize for Listed<'_> {
         }
         if node.cut_short {
             map.serialize_field("cutShort", &true)?;
+        }
+        if let Some(name) = &node.show_as {
+            map.serialize_field("showAs", name)?;
+        }
+        if node.inline {
+            map.serialize_field("inline", &true)?;
+        }
+        if !node.extras.is_empty() {
+            map.serialize_field("extras", &node.extras)?;
         }
         if !node.children.is_empty() {
             let children = node.children.iter();
@@ -293,10 +312,65 @@ where
             );
         }
         sort(&mut nodes);
+        let settings = self.folders.get(path);
+        let (nodes, extras) = match settings.map(|settings| &*settings.items) {
+            None | Some([]) => (nodes, Vec::new()),
+            Some(items) => self.ordered(nodes, items),
+        };
         TreeNode {
             children: nodes,
+            extras,
             ..self.node(path, NodeKind::Folder)
         }
+    }
+
+    /// `nodes`, what a folder lists, in the order of its `items`, and the
+    /// separators and links that go between them.
+    fn ordered(
+        &self,
+        nodes: Vec<TreeNode>,
+        items: &[FolderItem],
+    ) -> (Vec<TreeNode>, Vec<TreeExtra>) {
+        let names: HashSet<&str> = items.iter().filter_map(FolderItem::name).collect();
+        let (named, rest): (Vec<_>, Vec<_>) = nodes
+            .into_iter()
+            .partition(|node| !node.clone && names.contains(&*node.name));
+        let mut named: HashMap<String, TreeNode> = named
+            .into_iter()
+            .map(|node| (node.name.clone(), node))
+            .collect();
+        let mut nodes = Vec::with_capacity(named.len() + rest.len());
+        let mut extras = Vec::new();
+        for item in items {
+            match item {
+                FolderItem::Entry {
+                    name,
+                    show_as,
+                    inline,
+                } => nodes.extend(named.remove(name).map(|node| TreeNode {
+                    show_as: show_as.clone().filter(|name| self.has_name(&node, name)),
+                    inline: *inline && node.kind == NodeKind::Folder,
+                    ..node
+                })),
+                FolderItem::Separator { .. } | FolderItem::Link { .. } => extras.push(TreeExtra {
+                    at: nodes.len(),
+                    item: item.clone(),
+                }),
+                FolderItem::Other(_) => {}
+            }
+        }
+        nodes.extend(rest);
+        (nodes, extras)
+    }
+
+    /// Whether `name` is the title or an alias of the note at `node`, or of the
+    /// folder note there: a note with a name chosen can become one.
+    fn has_name(&self, node: &TreeNode, name: &str) -> bool {
+        let note = node.folder_note.as_ref().unwrap_or(&node.path);
+        self.notes.get(note).is_some_and(|note| {
+            let title = note.title.iter();
+            title.chain(&note.aliases).any(|known| known.trim() == name)
+        })
     }
 
     fn chosen_note(&self, folder: &VaultPath) -> Option<VaultPath> {
@@ -413,6 +487,9 @@ where
             folder_note,
             same_name,
             cut_short: false,
+            show_as: None,
+            inline: false,
+            extras: Vec::new(),
             children: Vec::new(),
         }
     }
@@ -420,13 +497,7 @@ where
 
 /// Folders first, then by name.
 fn sort(nodes: &mut [TreeNode]) {
-    nodes.sort_by_cached_key(|node| {
-        (
-            node.kind != NodeKind::Folder,
-            node.name.to_lowercase(),
-            node.name.clone(),
-        )
-    });
+    nodes.sort_by_cached_key(|node| by_name(node.kind, &node.name));
 }
 
 /// What two notes' names must share to collide: the note name, ignoring

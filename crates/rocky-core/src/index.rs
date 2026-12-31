@@ -9,6 +9,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use crate::contain::contained;
 use crate::dependencies::resolve_dependency;
 use crate::drawing::Drawing;
+use crate::folder_items::FolderItem;
 use crate::folder_settings::{FOLDER_FILE, FolderSettings};
 use crate::headings::Heading;
 use crate::links::Link;
@@ -545,6 +546,17 @@ impl Index {
         &self.folders
     }
 
+    /// Whether the folder of the note at `path`, or the one around that, chose a
+    /// name that the tree shows for something in it.
+    fn is_shown_as(&self, path: &VaultPath) -> bool {
+        let folder = path.parent();
+        let around = folder.as_ref().and_then(VaultPath::parent);
+        [folder, around].into_iter().flatten().any(|folder| {
+            let settings = self.folders.get(&folder);
+            settings.is_some_and(|settings| settings.items.iter().any(FolderItem::is_shown_as))
+        })
+    }
+
     /// Records what the settings at `path`, a folder's file, say.
     pub fn set_folder(&mut self, path: &VaultPath, settings: FolderSettings) {
         let Some(folder) = path.parent() else {
@@ -658,6 +670,12 @@ impl Index {
         }
         let icon = |note: Option<&NoteIndex>| note.and_then(|note| note.icon.clone());
         if icon(note.as_ref()) != icon(self.notes.get(&path)) {
+            self.touch(&path);
+        }
+        // The tree may show it by a name that it has or had.
+        let known = self.notes.get(&path);
+        let names = |note: &NoteIndex| (note.title.clone(), note.aliases.clone());
+        if note.as_ref().map(names) != known.map(names) && self.is_shown_as(&path) {
             self.touch(&path);
         }
         self.set_aliases(

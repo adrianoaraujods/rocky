@@ -570,7 +570,7 @@ impl<S: Storage> Vault<S> {
     /// index. The settings of folders that name it do so where it is then.
     pub(super) async fn move_entry(&mut self, from: &VaultPath, to: &VaultPath) -> Result<()> {
         // First: a failure then leaves all as it was.
-        let written = self.follow_in_folders(from, to).await?;
+        let written = self.follow_in_folders(from, Some(to)).await?;
         if let Err(error) = self.storage.rename(from, to).await {
             return Err(self.restored(written, error).await);
         }

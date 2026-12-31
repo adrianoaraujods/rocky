@@ -1,6 +1,7 @@
 //! The settings of folders (ADR-0043), each in its folder's `.rocky.json`.
 
 use super::*;
+use crate::folder_items::{FolderItem, Inside, ItemsChange, by_name};
 use crate::folder_settings::{FolderChanges, FolderTemplate, problem_in, unreadable};
 
 /// What a folder's settings are and what they leave to the folders around it
@@ -11,6 +12,9 @@ pub struct FolderDetails {
     /// What the folders around it say of the types that it has no template of
     /// its own for, by document type.
     pub inherited: BTreeMap<String, InheritedTemplate>,
+    /// All that is in it, in the order of the tree, with the separators and
+    /// links. Neither its folder note nor its settings are there.
+    pub items: Vec<FolderItem>,
     /// Why its file cannot be read. It has no settings then, and none can be
     /// written.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -38,6 +42,7 @@ impl<S: Storage> Vault<S> {
             details.problem = problem_in(&text_of(&bytes));
             details.settings = FolderSettings::read(&bytes);
         }
+        details.items = self.inside(folder).ordered(&details.settings.items);
         let mut around = folder.parent();
         while let Some(folder) = around {
             around = folder.parent();
@@ -93,8 +98,36 @@ impl<S: Storage> Vault<S> {
                 changes.index = Some(None);
             }
         }
+        let Some(ItemsChange::Edit { from, to }) = changes.items.take() else {
+            self.write_folder_file(folder, |_| changes).await?;
+            return Ok(());
+        };
+        // What the file says now, and not what the index knows of it.
+        let now = self.storage.read(&file).await?.unwrap_or_default();
+        let items = FolderSettings::read(&now).items;
+        let inside = self.inside(folder);
+        let edited = inside.edited(&items, &from, to.as_deref());
+        changes.items = Some(ItemsChange::All(
+            edited.map_err(|problem| Error::Storage(problem.into()))?,
+        ));
         self.write_folder_file(folder, |_| changes).await?;
         Ok(())
+    }
+
+    /// What is directly in `folder`, by name.
+    fn inside(&self, folder: &VaultPath) -> Inside<'_> {
+        let note = self.folder_note(folder);
+        let mut children = self.index.children(folder);
+        children.retain(|(path, _)| path.name() != FOLDER_FILE);
+        children.sort_by_cached_key(|(path, kind)| by_name(*kind, path.name()));
+        let (unlisted, listed) = children
+            .into_iter()
+            .map(|(path, _)| path)
+            .partition::<Vec<_>, _>(|path| Some(*path) == note.as_ref());
+        Inside {
+            listed: listed.into_iter().map(VaultPath::name).collect(),
+            unlisted: unlisted.into_iter().map(VaultPath::name).collect(),
+        }
     }
 
     /// The template that a new note of `document_type`, or of the vault's
@@ -175,12 +208,12 @@ impl<S: Storage> Vault<S> {
     }
 
     /// Has the settings of every folder name what is at `from` as it is about
-    /// to be at `to`. Gives the files written, for [`Vault::restore_files`].
+    /// to be at `to`, or in the trash without one. Gives the files written, for [`Vault::restore_files`].
     /// When one cannot be written, none is.
     pub(super) async fn follow_in_folders(
         &mut self,
         from: &VaultPath,
-        to: &VaultPath,
+        to: Option<&VaultPath>,
     ) -> Result<Written> {
         let nothing = FolderChanges::default();
         let folders = self.index.folders().iter();
