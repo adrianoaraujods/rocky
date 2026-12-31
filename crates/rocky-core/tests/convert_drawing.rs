@@ -271,6 +271,7 @@ async_test! {
             ("A.md", "[x](Plan.excalidraw.md) [[Plan]]\n"),
             ("B.md", "[[Plan.excalidraw]] [[Plan.excalidraw.md]]\n"),
             ("C.csv", "[[Plan.excalidraw.md]]\n"),
+            (".rocky.json", r#"{"templates":{"drawing":"/Plan.excalidraw.md"}}"#),
         ];
         let mut failed = 0;
         for at in 0.. {
@@ -302,6 +303,15 @@ async_test! {
             convert(&mut vault, "Plan.excalidraw.md", &drawing(&[])).await.unwrap();
         }
         assert!(failed >= 5, "{failed}");
+    }
+
+    async fn a_drawing_that_is_a_folder_note_still_is_that() {
+        let files = [("Work/Plan.excalidraw.md", ORIGINAL), ("Work/.rocky.json", r#"{"index":"Plan.excalidraw.md"}"#)];
+        let disk = Faulty::new(&files);
+        let mut vault = Vault::open(disk.clone()).await.unwrap();
+        convert(&mut vault, "Work/Plan.excalidraw.md", &drawing(&[])).await.unwrap();
+        assert_eq!(vault.folder_note(&path("Work")), Some(path("Work/Plan.excalidraw")));
+        assert_eq!(disk.text("Work/.rocky.json").await.unwrap(), r#"{"index":"Plan.excalidraw"}"#);
     }
 
     async fn a_new_drawing_that_another_program_changed_stays_when_a_step_fails() {

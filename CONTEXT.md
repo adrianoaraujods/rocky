@@ -147,11 +147,11 @@ A property key Rocky gives meaning to: `title`, `aliases`, `icon`, `cssclasses`,
 _Avoid_: System property
 
 **Title**:
-Display text for a note, from its `title` property; the note name when absent.
+Display text for a note, from its `title` property; the note name when absent. A folder can have one too, in its folder settings: the file tree and the location above an open file show it, and everything else goes by the folder's real name.
 _Avoid_: Name (the name is the identity)
 
 **Icon**:
-What stands for a note wherever Rocky lists it (file tree, tabs, quick open, search, backlinks), from its `icon` property; its document type's icon when that is absent, empty or not text. One or two characters or one emoji show as they are. Else it is the name of a [Lucide](https://lucide.dev/icons) icon, in any case, as `book-open` or `BookOpen`; `lucide:x` is always the icon. Else the first letters of two words, or the first character. Only what is shown is shortened, never the value. **Change icon**, in a file's menu, asks for one of the Lucide icons and writes its name in the property; a file that is not a note has no icon of its own.
+What stands for a note wherever Rocky lists it (file tree, tabs, quick open, search, backlinks), from its `icon` property; its document type's icon when that is absent, empty or not text. One or two characters or one emoji show as they are. Else it is the name of a [Lucide](https://lucide.dev/icons) icon, in any case, as `book-open` or `BookOpen`; `lucide:x` is always the icon. Else the first letters of two words, or the first character. Only what is shown is shortened, never the value. A folder shows the icon of its folder settings, or else that of its folder note. **Change icon**, in the menu of a file or folder, asks for one of the Lucide icons and writes its name in the property, or in the folder settings; a file that is not a note has no icon of its own.
 
 **Alias**:
 An extra name, from the `aliases` property, that note links also resolve to when no note or file has it as its name.
@@ -189,11 +189,11 @@ _Avoid_: Transclusion
 Where deleted files go: the operating system's trash where one exists, otherwise `.rocky/trash/` in the vault. Rocky never destroys files.
 
 **Folder note**:
-A note that belongs to a folder and shares its name, stored inside it: `Projects/Projects.typ`. In the tree, the folder's name is underlined and opens this note; the rest of its row opens and closes the folder. A folder can name another note in it as its folder note, in its folder settings; that note keeps its own name when the folder is renamed.
+A note that belongs to a folder and shares its name, stored inside it: `Projects/Projects.typ`. In the tree, the folder's name is underlined and opens this note; the rest of its row opens and closes the folder. A folder can name another note in it as its folder note, in its folder settings or with **Use as folder note** in that note's menu; that note keeps its own name when the folder is renamed, and moves without it.
 _Avoid_: Index note, main file
 
 **Folder settings**:
-What the user chose for one folder, such as its display title, its icon, its folder note, and the order of what is in it with its clones, kept in the folder as `.rocky.json`. It goes where the folder goes, and exists only once something was chosen.
+What the user chose for one folder, such as its display title, its icon, its folder note, whether it starts open, the templates of new notes, and the order of what is in it with its clones, kept in the folder as `.rocky.json`. A template there, by type of note, is what every new note in the folder starts from, and in the folders inside it that do not choose their own; None is a choice too. The vault itself has only templates. It goes where the folder goes, and exists only once something was chosen.
 _Avoid_: Metadata file, meta file, workspace setting (that is the whole vault's)
 
 **Outline**:

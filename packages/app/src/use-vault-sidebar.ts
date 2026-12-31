@@ -921,7 +921,7 @@ export function useVaultSidebar({
     }
     try {
       // Read by what opens it: only that knows of edits still to be saved.
-      await onOpenNote({ path, name: noteName(node.name) }, newTab)
+      await onOpenNote({ path, name: displayNameOf(path) }, newTab)
     } catch (cause) {
       setError(`The note could not be opened: ${String(cause)}`)
     }

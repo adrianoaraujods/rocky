@@ -450,6 +450,7 @@ function TemplateFields({
         const own = chosen[type.id]
         const around = inherited[type.id]
         const used = own ?? around?.template
+        const fits = !used || type.extensions.some((end) => used.endsWith(end))
         const offered = templates
           .filter(({ path }) =>
             type.extensions.some((end) => path.endsWith(end)),
@@ -463,7 +464,9 @@ function TemplateFields({
             problem={
               used && !isThere(used)
                 ? `The template ${used} is not there any more, so new notes start empty.`
-                : undefined
+                : fits
+                  ? undefined
+                  : `The template ${used} is of another type, so new notes start empty.`
             }
           >
             <NativeSelect
