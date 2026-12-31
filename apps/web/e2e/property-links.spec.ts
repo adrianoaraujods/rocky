@@ -52,7 +52,7 @@ for (const { kind, file, start, end } of KINDS) {
     const yaml = [
       'up: "see [[Ideas#Next|the next one]] or [[Dup]]"',
       'related: ["[[Ideas]]", plain, "[[Nowhere]]"]',
-      "parents: [/Work, Archive, Gone]",
+      'parents: [Archive, "[[/Work/Work]]"]',
       "site: https://x.example/a.",
       "list: [[Ideas]]",
     ].join("\n")
@@ -61,15 +61,14 @@ for (const { kind, file, start, end } of KINDS) {
 
     await expect(panel).toContainText("see the next one or Dup")
     await expect(panel).toContainText("Ideas, plain, Nowhere")
-    await expect(panel).toContainText("Work, Archive, Gone")
+    await expect(panel).toContainText("Archive, /Work/Work")
     const state = "data-link-state"
     await expect(link(page, "the next one")).toHaveAttribute(state, "resolved")
     await expect(link(page, "Ideas")).toHaveAttribute(state, "resolved")
     await expect(link(page, "Dup")).toHaveAttribute(state, "ambiguous")
     await expect(link(page, "Nowhere")).toHaveAttribute(state, "missing")
-    await expect(link(page, "/Work")).toHaveAttribute(state, "resolved")
-    await expect(link(page, "Gone")).toHaveAttribute(state, "missing")
-    // A folder without a note has nothing to open.
+    await expect(link(page, "/Work/Work")).toHaveAttribute(state, "resolved")
+    // A name alone is text, whatever the property.
     await expect(link(page, "Archive")).toHaveCount(0)
     // Without quotes it is a list in a list, and no link.
     await expect(field(page, "list")).toHaveValue('[["Ideas"]]')
@@ -77,7 +76,7 @@ for (const { kind, file, start, end } of KINDS) {
       "href",
       "https://x.example/a",
     )
-    await expect(panel.getByRole("link")).toHaveCount(7)
+    await expect(panel.getByRole("link")).toHaveCount(6)
 
     await link(page, "Nowhere").click()
     await expect(
@@ -100,7 +99,7 @@ for (const { kind, file, start, end } of KINDS) {
       await page.getByRole("button", { name: "Close Ideas" }).click()
       await expect(panel).toBeVisible()
     }
-    await link(page, "/Work").click()
+    await link(page, "/Work/Work").click()
     await expect(
       page.getByRole("article", { name: "Work", exact: true }),
     ).toBeVisible({ timeout: 60_000 })
@@ -123,7 +122,7 @@ for (const { kind, file, start, end } of KINDS) {
     page,
   }) => {
     const yaml =
-      '# mine\nup:   "[[Ideas]]"   # above\nparents: [ Work ]\nplaces:\n  - Rome, Italy\nstatus: draft\n'
+      '# mine\nup:   "[[Ideas]]"   # above\nrelated: [ Work ]\nplaces:\n  - Rome, Italy\nstatus: draft\n'
     await openHome(page, { [file]: `${start}${yaml}${end}Text.\n` })
 
     // Beside the link the field is text, brackets and all.
@@ -162,16 +161,17 @@ for (const { kind, file, start, end } of KINDS) {
     await page.keyboard.type("Dup]]")
     await page.keyboard.press("Enter")
 
-    // `parents` holds names, and a comma in one does not part it.
-    const parents = field(page, "parents")
-    await parents.focus()
+    // In a list, a comma in a link does not part it.
+    const related = field(page, "related")
+    await related.focus()
     await page.keyboard.press("End")
     await page.keyboard.type(", [[")
     await picker.getByLabel("Filter files").fill("rome")
     await picker.getByRole("button", { name: /^Rome/ }).click()
-    await expect(parents).toBeFocused()
+    await headings.getByRole("button", { name: "Whole note" }).click()
+    await expect(related).toBeFocused()
 
-    const text = `${start}# mine\nup:   "[[Ideas]] and [[${picked}]]; [[Dup]]"   # above\nparents: [ Work, "${picked}" ]\nplaces:\n  - Rome, Italy\nstatus: draft\n${end}Text.\n`
+    const text = `${start}# mine\nup:   "[[Ideas]] and [[${picked}]]; [[Dup]]"   # above\nrelated: [ Work, "[[${picked}]]" ]\nplaces:\n  - Rome, Italy\nstatus: draft\n${end}Text.\n`
     await expect.poll(() => readBrowserVault(page, file)).toBe(text)
     await page.keyboard.press("Tab")
     await expect(link(page, picked)).toHaveCount(2)

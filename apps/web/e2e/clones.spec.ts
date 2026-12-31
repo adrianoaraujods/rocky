@@ -10,15 +10,22 @@ import { expect, test } from "./fixtures.ts"
 // The first vault open builds the core WASM worker and its index.
 test.setTimeout(120_000)
 
-test("parents show marked clones under folders and plain notes; unlinking edits only parents and home deletion trashes the file", async ({
+const SHARED = "/*---\ntitle: Shared note\ntags: [keep]\n---*/\nBody stays.\n"
+const HUB = "/*---\nparents: [./Plain]\n---*/\nHub text.\n"
+
+/** The settings of a folder that shows what is at `path` too. */
+const shows = (path: string) => `{ "items": ["/${path}"] }\n`
+
+test("clones are marked in every folder that shows them; removing one leaves the note and home deletion trashes the file", async ({
   page,
 }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
-    "Home/Shared.typ":
-      "/*---\ntitle: Shared note\nparents:\n  - /Archive\n  - Plain\ntags: [keep]\n---*/\nBody stays.\n",
+    "Home/Shared.typ": SHARED,
     "Archive/Keep.typ": "Keep",
-    "Plain.typ": "Plain",
+    "Archive/.rocky.json": shows("Home/Shared.typ"),
+    "Plain/Plain.typ": "Plain",
+    "Plain/.rocky.json": shows("Home/Shared.typ"),
   })
   await openBrowserVault(page)
   await expandTree(page)
@@ -30,7 +37,7 @@ test("parents show marked clones under folders and plain notes; unlinking edits 
     '[data-path="Home/Shared.typ"][data-clone-parent="Archive"]',
   )
   const plainClone = tree.locator(
-    '[data-path="Home/Shared.typ"][data-clone-parent="Plain.typ"]',
+    '[data-path="Home/Shared.typ"][data-clone-parent="Plain"]',
   )
 
   // The one file has one home and two visibly distinct overlay positions.
@@ -41,32 +48,24 @@ test("parents show marked clones under folders and plain notes; unlinking edits 
   await expect(archiveClone.getByText("Clone", { exact: true })).toBeVisible()
   await expect(plainClone.getByText("Clone", { exact: true })).toBeVisible()
 
-  // Unlinking a plain-note parent changes YAML, not the note or its other
-  // positions, and does not put anything in the trash.
+  // Removing one changes neither the note nor its other positions, and does not
+  // put anything in the trash.
   await plainClone
     .getByRole("button", { name: "Remove clone Shared", exact: true })
     .click()
   await expect(plainClone).toHaveCount(0)
   await expect(home).toHaveCount(1)
   await expect(archiveClone).toHaveCount(1)
-  const afterUnlink = await readBrowserVault(page, "Home/Shared.typ")
-  expect(afterUnlink).toContain("title: Shared note")
-  expect(afterUnlink).toContain("parents:\n  - /Archive\n")
-  expect(afterUnlink).not.toContain("Plain")
-  expect(afterUnlink).toContain("tags: [keep]")
-  expect(afterUnlink?.endsWith("Body stays.\n")).toBe(true)
+  expect(await readBrowserVault(page, "Home/Shared.typ")).toBe(SHARED)
   expect(
     await readBrowserVault(page, ".rocky/trash/Home/Shared.typ"),
   ).toBeNull()
 
-  // A folder-parent clone unlinks the same way.
   await archiveClone
     .getByRole("button", { name: "Remove clone Shared", exact: true })
     .click()
   await expect(archiveClone).toHaveCount(0)
-  expect(await readBrowserVault(page, "Home/Shared.typ")).not.toContain(
-    "parents:",
-  )
+  expect(await readBrowserVault(page, "Home/Shared.typ")).toBe(SHARED)
 
   // The home still owns the file: deleting it removes that file to trash.
   await home.getByRole("button", { name: "Delete Shared", exact: true }).click()
@@ -77,14 +76,12 @@ test("parents show marked clones under folders and plain notes; unlinking edits 
   ).toContain("Body stays.")
 })
 
-test("a note's first real child keeps the clones under it, and its own", async ({
-  page,
-}) => {
+test("a note's first real child keeps the clones of it", async ({ page }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
-    "Shared.typ": "/*---\nparents: [Hub, Plain]\n---*/\nShared.\n",
-    "Hub.typ": "/*---\nparents: [./Plain]\n---*/\nHub text.\n",
-    "Plain.typ": "Plain",
+    "Hub.typ": HUB,
+    "Plain/Plain.typ": "Plain",
+    "Plain/.rocky.json": shows("Hub.typ"),
   })
   await openBrowserVault(page)
   const tree = sidebar(page)
@@ -110,13 +107,10 @@ test("a note's first real child keeps the clones under it, and its own", async (
   await expandTree(page)
   const under = (note: string, parent: string) =>
     tree.locator(`[data-path="${note}"][data-clone-parent="${parent}"]`)
-  // Under Hub, and under Hub's clone below Plain.
-  await expect(under("Shared.typ", "Hub/Hub.typ")).toHaveCount(2)
-  await expect(under("Shared.typ", "Plain.typ")).toHaveCount(1)
-  await expect(under("Hub/Hub.typ", "Plain.typ")).toHaveCount(1)
-  expect(await readBrowserVault(page, "Shared.typ")).toContain(
-    "parents: [Hub, Plain]",
-  )
+  // The folder is where the note was, with what is in it.
+  await expect(under("Hub", "Plain")).toHaveCount(1)
+  await expect(tree.locator('[data-path="Hub/Garden.typ"]')).toHaveCount(2)
+  expect(await readBrowserVault(page, "Plain/.rocky.json")).toBe(shows("Hub"))
 
   await page.getByRole("tab", { name: "Hub", exact: true }).click()
   const hub = page.getByRole("article", { name: "Hub", exact: true })
@@ -124,29 +118,27 @@ test("a note's first real child keeps the clones under it, and its own", async (
   await hub.getByRole("textbox", { name: "Hub source" }).click()
   await page.keyboard.press("ControlOrMeta+End")
   await page.keyboard.type(" More")
+  // A name in `parents` is text as any other.
   await expect
     .poll(() => readBrowserVault(page, "Hub/Hub.typ"))
-    .toContain("More")
-  expect(await readBrowserVault(page, "Hub/Hub.typ")).toContain(
-    "parents: [Plain]",
-  )
+    .toBe(`${HUB} More`)
 })
 
-test("everything under a note or its clone expands and collapses apart from its other positions", async ({
+test("everything under a folder or its clone expands and collapses apart from its other positions", async ({
   page,
 }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
-    "Shared.typ": "/*---\nparents: [Hub]\n---*/\nShared.\n",
-    "Hub.typ": "/*---\nparents: [Plain]\n---*/\nHub text.\n",
-    "Plain.typ": "Plain",
+    "Shared.typ": "Shared.\n",
+    "Hub/Hub.typ": "Hub text.\n",
+    "Hub/.rocky.json": shows("Shared.typ"),
+    "Plain/Plain.typ": "Plain",
+    "Plain/.rocky.json": shows("Hub"),
   })
   await openBrowserVault(page)
   const tree = sidebar(page)
-  const hub = tree.locator('[data-path="Hub.typ"]:not([data-clone-parent])')
-  const hubClone = tree.locator(
-    '[data-path="Hub.typ"][data-clone-parent="Plain.typ"]',
-  )
+  const hub = tree.locator('[data-path="Hub"]:not([data-clone-parent])')
+  const hubClone = tree.locator('[data-path="Hub"][data-clone-parent="Plain"]')
   const plain = tree.getByRole("treeitem", { name: "Plain", exact: true })
 
   // Clones come after the vault's first reading.

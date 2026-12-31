@@ -53,11 +53,12 @@ test("renaming a linked note previews the link rewrites and updates them", async
   ).toHaveAttribute("data-link-state", "resolved", { timeout: 60_000 })
 })
 
-test("a note stays under a parent that is renamed", async ({ page }) => {
+test("a clone stays in a folder that is renamed", async ({ page }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
-    "Trip.typ": "/*---\nparents: [Rome]\n---*/\n= Trip\n",
-    "Rome.typ": "= Rome\n",
+    "Trip.typ": '/*---\nparents: [Rome, "[[Rome]]"]\n---*/\n= Trip\n',
+    "Rome/Rome.typ": "= Rome\n",
+    "Rome/.rocky.json": '{ "items": ["/Trip.typ"] }',
   })
   await openBrowserVault(page)
   const tree = sidebar(page)
@@ -67,6 +68,7 @@ test("a note stays under a parent that is renamed", async ({ page }) => {
   await expect(trips).toHaveCount(2)
   await tree.getByRole("button", { name: "Rename Rome" }).click()
   await enterName(page, "New name for Rome", "Rome, 2024")
+  // A link in `parents` follows, as in any property.
   const dialog = page.getByRole("dialog", { name: "Update links?" })
   await expect(dialog).toContainText("Trip: Rome → Rome, 2024", {
     timeout: 60_000,
@@ -79,6 +81,9 @@ test("a note stays under a parent that is renamed", async ({ page }) => {
     tree.getByRole("button", { name: "Rome, 2024", exact: true }),
   ).toBeVisible()
   await expect(trips).toHaveCount(2)
+  expect(await readBrowserVault(page, "Trip.typ")).toContain(
+    'parents: [Rome, "[[Rome, 2024]]"]',
+  )
 })
 
 test("an open note still compiles after it moves and after a file it imports does", async ({
