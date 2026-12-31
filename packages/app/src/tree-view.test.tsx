@@ -18,6 +18,13 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { FileMenuContext } from "./file-menu.tsx"
 import { validatePluginManifest } from "./plugins.ts"
+import { localTime } from "./templates.ts"
+import {
+  type FileToFill,
+  type TemplateScripts,
+  ScriptCancelled,
+  TemplateScriptsContext,
+} from "./template-scripts.tsx"
 import { OPEN_AFTER_MS } from "./use-tree-drag.ts"
 import {
   type SidebarActions,
@@ -143,13 +150,16 @@ function memoryVault(
       folder: string,
       name: string,
       now: string,
+      values?: string,
     ) {
       if (name === "Broken")
         throw new ClientError("InvalidTemplate", `line 3: "x" is not known`)
       const path = join(folder, name + /\.[^.]*$/.exec(template)?.[0])
       if (vault.paths.includes(path))
         throw new ClientError("AlreadyExists", `${path} already exists`)
-      calls.push(`${template} makes ${path} on ${now}`)
+      calls.push(
+        `${template} makes ${path} on ${now}${values ? ` with ${values}` : ""}`,
+      )
       vault.paths = [...vault.paths, path]
       return { path }
     },
@@ -199,7 +209,13 @@ const files = [
 async function show(
   setup: ReturnType<typeof memoryVault>,
   props: Partial<VaultSidebarProps> = {},
-  { asItStarts = false } = {},
+  {
+    asItStarts = false,
+    valuesFor = async () => ({ now: localTime(new Date()) }),
+  }: {
+    asItStarts?: boolean
+    valuesFor?: TemplateScripts["valuesFor"]
+  } = {},
 ) {
   const opened: (string | undefined)[] = []
   const all: VaultSidebarProps = {
@@ -209,7 +225,14 @@ async function show(
     onRootChange: () => {},
     ...props,
   }
-  const view = render(<VaultSidebar {...all} />)
+  const scripts = { valuesFor, setCommands: async () => {} }
+  const view = render(<VaultSidebar {...all} />, {
+    wrapper: ({ children }) => (
+      <TemplateScriptsContext value={scripts}>
+        {children}
+      </TemplateScriptsContext>
+    ),
+  })
   await screen.findByRole("tree")
   // Does nothing while it is disabled, for a tree without folders.
   if (!asItStarts)
@@ -1733,6 +1756,52 @@ describe("New from template", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("line 3")
     expect(setup.calls).toEqual([])
     expect(opened).toEqual([])
+  })
+
+  it("fills it in with what its script gives, and makes nothing without", async () => {
+    const setup = memoryVault(paths)
+    const asked: [string, FileToFill][] = []
+    const results = [
+      async () => ({ now: "2026-03-07T14:05:09", values: '{"a":1}' }),
+      async () => Promise.reject(new Error("Meeting.js failed")),
+      async () => Promise.reject(new ScriptCancelled()),
+    ]
+    const { user } = await show(
+      setup,
+      { settings: on },
+      {
+        valuesFor: async (template, file) => {
+          asked.push([template, file])
+          return (await results.shift()?.()) ?? { now: "" }
+        },
+      },
+    )
+    const make = async (name: string) => {
+      await chooseFrom(user, "Work", command)
+      await choose(user, /^Meeting/)
+      await user.keyboard(`${name}{Enter}`)
+    }
+    await make("Monday")
+    const made =
+      'Templates/Meeting.typ makes Work/Monday.typ on 2026-03-07T14:05:09 with {"a":1}'
+    await waitFor(() => expect(setup.calls).toEqual([made]))
+    expect(asked).toEqual([
+      [
+        "Templates/Meeting.typ",
+        { title: "Monday", folder: "Work", path: "Work/Monday.typ" },
+      ],
+    ])
+
+    await make("Friday")
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Meeting.js failed",
+    )
+    await user.keyboard("{Escape}")
+    // Cancelling is no failure: the field goes, and that is all.
+    await make("Sunday")
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull())
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(setup.calls).toEqual([made])
   })
 
   it("goes in the folder of the open file when asked from outside", async () => {

@@ -2,8 +2,9 @@ import type { TreeNode, WorkspaceSettings } from "@rocky/client"
 
 import { isHidden } from "./hidden-files.ts"
 import { type NewFileType, newFileTypes } from "./new-files.ts"
-import { stemOf } from "./paths.ts"
+import { extensionOf } from "./paths.ts"
 import { type PluginManifest, pluginEnabled } from "./plugins.ts"
+import { scriptsAmong } from "./script-files.ts"
 
 /** The built-in plugin that templates are (ADR-0029). */
 export const TEMPLATES_PLUGIN_ID = "templates"
@@ -43,14 +44,15 @@ export type Template = {
 
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 
-/** The extension of the file at `path`, as `.md`; "" for none. */
-export function extensionOf(path: string): string {
-  const name = nameOf(path)
-  return name.slice(stemOf(name).length).toLowerCase()
-}
-
-/** The files in `folder` of `tree`, and in the folders there. */
-export function templatesIn(tree: TreeNode, folder: string): Template[] {
+/**
+ * The files in `folder` of `tree`, and in the folders there, without the
+ * scripts, which are known by their extensions.
+ */
+export function templatesIn(
+  tree: TreeNode,
+  folder: string,
+  scripts?: ReadonlySet<string>,
+): Template[] {
   if (!folder) return []
   const found: Template[] = []
   function add(node: TreeNode) {
@@ -78,7 +80,10 @@ export function templatesIn(tree: TreeNode, folder: string): Template[] {
     node.children.forEach(add)
   }
   add(tree)
-  return found
+  if (!scripts) return found
+  const paths = found.map(({ path }) => path)
+  const those = scriptsAmong(paths, scripts)
+  return found.filter(({ path }) => !those.has(path))
 }
 
 /** The type of the files made from `template`, which keep its extension. */

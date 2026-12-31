@@ -15,6 +15,7 @@ import {
   ClientError,
   type ClientErrorCode,
   FileChangedError,
+  type TemplateScriptHost,
   type TerminalHost,
   type TerminalListener,
   type TerminalSession,
@@ -77,10 +78,10 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     createFile: (folder, name, text) =>
       call("create_file", { folder, name, text }),
     copyFile: (path) => call("copy_file", { path }),
-    createFromTemplate: (template, folder, name, now) =>
-      call("create_from_template", { template, folder, name, now }),
-    insertTemplate: (template, note, now) =>
-      call("insert_template", { template, note, now }),
+    createFromTemplate: (template, folder, name, now, values) =>
+      call("create_from_template", { template, folder, name, now, values }),
+    insertTemplate: (template, note, now, values) =>
+      call("insert_template", { template, note, now, values }),
     createFolder: (folder, name) => call("create_folder", { folder, name }),
     rename: (path, name) => call("rename", { path, name }),
     moveTo: (path, folder) => call("move_to", { path, folder }),
@@ -89,8 +90,8 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     folderSettings: (folder) => call("folder_settings", { folder }),
     changeFolderSettings: (folder, changes) =>
       call("change_folder_settings", { folder, changes }),
-    createChildNote: (parent, name, template, now) =>
-      call("create_child_note", { parent, name, template, now }),
+    createChildNote: (parent, name, template, now, values) =>
+      call("create_child_note", { parent, name, template, now, values }),
     drawingConversion: (path, drawing) =>
       call("drawing_conversion", { path, drawing }),
     convertDrawing: (path, hash, drawing) =>
@@ -259,6 +260,36 @@ export function createTauriTerminals(
       await call("terminal_take", { id, events })
       return session(id, caughtUp)
     },
+  }
+}
+
+/** Runs the scripts of templates in the shell (`template_scripts.rs`). */
+export function createTauriTemplateScripts(
+  invoke: Invoke = tauriInvoke,
+): TemplateScriptHost {
+  async function call<T>(
+    command: string,
+    args?: Record<string, unknown>,
+  ): Promise<T> {
+    try {
+      return await invoke<T>(command, args)
+    } catch (error) {
+      throw toClientError(error)
+    }
+  }
+  // A page loaded anew must not take the number of a run from before.
+  let last = Date.now()
+  return {
+    commands: () => call("script_commands"),
+    setCommands: (commands) => call("set_script_commands", { commands }),
+    run(script, input) {
+      const run = ++last
+      return {
+        outcome: call("run_template_script", { run, script, input }),
+        cancel: () => call("cancel_template_script", { run }),
+      }
+    },
+    approve: (approval) => call("approve_template_script", { approval }),
   }
 }
 

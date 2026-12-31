@@ -22,6 +22,8 @@ import {
   pluginAvailability,
 } from "./plugins.ts"
 import { buildRegistry, type RegisteredSetting } from "./registry.ts"
+import { ScriptCommandsSetting } from "./script-commands.tsx"
+import { TEMPLATE_SCRIPTS_PLUGIN_ID } from "./script-files.ts"
 import { Section } from "./settings-section.tsx"
 import { Shortcuts } from "./shortcut-settings.tsx"
 import { SpellingSetting } from "./spelling.tsx"
@@ -144,6 +146,9 @@ export function WorkspaceSettingsPanel({
                   onChange={change}
                 />
               ),
+            )}
+            {settings.enabledPlugins?.includes(TEMPLATE_SCRIPTS_PLUGIN_ID) && (
+              <ScriptCommandsSetting />
             )}
             <SpellingSetting settings={settings} onChange={change} />
             <OwnWordsSetting />
@@ -331,7 +336,7 @@ function PluginRow({
         {!availability.ok && <span>{availability.reason}</span>}
         {adds && <span className="text-muted-foreground">{adds}</span>}
         <span>
-          {accessOf(plugin.permissions)}
+          {PLUGIN_ACCESS[plugin.id] ?? accessOf(plugin.permissions)}
           {!builtIn && ` ${TIER_TEXT[plugin.tier]}`}
         </span>
         <span className="text-muted-foreground break-words">
@@ -351,6 +356,12 @@ function PluginRow({
       </label>
     </li>
   )
+}
+
+/** What a built-in plugin lets happen that no permission says. */
+const PLUGIN_ACCESS: Record<string, string> = {
+  [TEMPLATE_SCRIPTS_PLUGIN_ID]:
+    "Runs a script next to a template, with its name, to work out values for it. Each one is shown to you before it first runs on this device, and when it changes. It can do anything you can.",
 }
 
 const TIER_TEXT: Record<PluginTier, string> = {

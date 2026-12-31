@@ -9,6 +9,7 @@ import {
   type PagePrinter,
   type SelectedFilesHost,
   type Snippet,
+  type TemplateScriptHost,
   type TerminalHost,
   type VaultRef,
   type WebPageHost,
@@ -177,6 +178,7 @@ import { type Opening, updateOpenings, type VaultMove } from "./vault-moves.ts"
 import { useClosing } from "./use-closing.tsx"
 import { useCommands } from "./use-commands.tsx"
 import { useInsertTemplate } from "./insert-template.tsx"
+import { useTemplateScripts } from "./template-scripts.tsx"
 import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { useEmbedPlugins } from "./use-embed-plugins.ts"
@@ -294,6 +296,8 @@ export type AppProps = {
    * a vault from a self-hosted server never offers one either.
    */
   terminals?: TerminalHost
+  /** Runs the scripts of templates (ADR-0042); only the desktop shell can. */
+  templateScripts?: TemplateScriptHost
   /**
    * Shows web pages in child webviews (issue #101); only the desktop shell
    * has one. Without it, or off the desktop, the web page plugin offers
@@ -341,6 +345,7 @@ export function App({
   pdfLoader,
   framePages = BUILT_IN_FRAME_PAGES,
   terminals,
+  templateScripts,
   webPages,
   appWindow,
 }: AppProps) {
@@ -1804,7 +1809,16 @@ export function App({
     visit: restoreRun,
     setNotice,
   })
+  const { scripts, scriptDialog } = useTemplateScripts({
+    client,
+    vault: openVaultRef,
+    settings,
+    plugins,
+    host: templateScripts,
+    saveFile: flushToCopy,
+  })
   const templateInserter = useInsertTemplate({
+    scripts,
     client,
     plugins,
     settings,
@@ -2656,6 +2670,7 @@ export function App({
       tabMoves={tabMoves.moves}
       tabActions={{ splits: tabSplits, files: openVaultRef && fileActions }}
       propertyAdds={propertyAdds}
+      templateScripts={scripts}
       openTexts={openTexts}
       openPages={openPages}
       frameShortcuts={commands.frameShortcuts}
@@ -2869,6 +2884,7 @@ export function App({
           )}
           {commands.palette}
           {templateInserter.templateDialog}
+          {scriptDialog}
           {writingMenu}
         </div>
         {narrow && (

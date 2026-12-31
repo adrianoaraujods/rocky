@@ -14,6 +14,12 @@ export function stemOf(fileName: string): string {
   return fileName.replace(/(?<=.)\.[^.]*$/, "")
 }
 
+/** The extension of the file at `path`, as `.md`; "" for none. */
+export function extensionOf(path: string): string {
+  const name = path.slice(path.lastIndexOf("/") + 1)
+  return name.slice(stemOf(name).length).toLowerCase()
+}
+
 /** How a path changes when `from` becomes `to`. */
 export type RenamedPath = {
   path: string

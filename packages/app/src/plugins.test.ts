@@ -48,6 +48,7 @@ describe("plugin manifests (ADR-0029)", () => {
       "excalidraw",
       "spreadsheet",
       "templates",
+      "template-scripts",
       "terminal",
       "web-page",
     ])

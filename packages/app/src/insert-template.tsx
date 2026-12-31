@@ -4,17 +4,17 @@ import type { Client, TreeNode, WorkspaceSettings } from "@rocky/client"
 import { type ReactNode, useRef, useState } from "react"
 
 import { leaveCell } from "./markdown-table.ts"
-import { stemOf } from "./paths.ts"
+import { extensionOf, stemOf } from "./paths.ts"
 import type { PluginManifest } from "./plugins.ts"
+import { ScriptCancelled, type TemplateScripts } from "./template-scripts.tsx"
 import { TemplateDialog } from "./template-dialog.tsx"
 import {
-  extensionOf,
   INSERT_TEMPLATE,
-  localTime,
   type Template,
   templatesFolder,
   typeOfTemplate,
 } from "./templates.ts"
+import { parentFolder } from "./tree-rows.ts"
 
 /** What is asked for: a template for the note at `path`, in `view`. */
 type Request = {
@@ -31,6 +31,7 @@ export function useInsertTemplate({
   plugins,
   settings,
   saveFile,
+  scripts,
   setNotice,
 }: {
   client: Client | undefined
@@ -38,6 +39,7 @@ export function useInsertTemplate({
   settings: WorkspaceSettings | undefined
   /** Saves the edits to the file at a path; fails when it cannot. */
   saveFile: (path: string) => Promise<void>
+  scripts: TemplateScripts
   setNotice: (notice: string | undefined) => void
 }): {
   insertTemplate: (view: EditorView, path: string) => void
@@ -78,10 +80,14 @@ export function useInsertTemplate({
   async function insert({ client: from, view, path }: Request, of: Template) {
     try {
       await saveFile(of.path)
-      await putIn(view, stemOf(nameIn(path)), (note) =>
-        from.insertTemplate(of.path, note, localTime(new Date())),
+      const title = stemOf(nameIn(path))
+      const file = { title, folder: parentFolder(path), path }
+      const { now, values } = await scripts.valuesFor(of.path, file)
+      await putIn(view, title, (note) =>
+        from.insertTemplate(of.path, note, now, values),
       )
     } catch (cause) {
+      if (cause instanceof ScriptCancelled) return
       setNotice(`The template was not inserted: ${String(cause)}`)
     }
   }

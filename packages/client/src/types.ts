@@ -71,18 +71,25 @@ export interface Client {
    * `2026-12-24T14:30:05`. Fails as `createNote` does, and with
    * `InvalidTemplate` when the template asks for something else, saying what
    * and on which line; then there is no new file.
+   *
+   * `values` is the JSON object that the template's script printed, whose keys
+   * are more names for it. It stays text, so that its numbers are not changed on
+   * the way. Only the desktop's transport takes it, as only the desktop runs
+   * scripts (ADR-0042).
    */
   createFromTemplate(
     template: string,
     folder: string,
     name: string,
     now: string,
+    values?: string,
   ): Promise<MadeFile>
 
   /**
    * What puts the note at `template` in `note`, which is being edited: its text
    * in place of the selected text, and its properties merged with the note's,
-   * whose own values win. `{{ title }}` is the note's title. It writes nothing.
+   * whose own values win. `{{ title }}` is the note's title, and `values` as for
+   * `createFromTemplate`. It writes nothing.
    * Fails with `InvalidTemplate` as `createFromTemplate` does, and with
    * `InvalidProperties` when the note's properties cannot take more.
    */
@@ -90,6 +97,7 @@ export interface Client {
     template: string,
     note: NoteInEditor,
     now: string,
+    values?: string,
   ): Promise<TemplateInsertion>
 
   /**
@@ -193,13 +201,14 @@ export interface Client {
    * `X/X.typ` and the child goes in `X/`; a folder note's child goes in its
    * folder. Resolves to the new note and where the parent is now. With
    * `template`, the note is made from that as `createFromTemplate` does, `now`
-   * included. Fails like `createNote`, moving nothing.
+   * and `values` included. Fails like `createNote`, moving nothing.
    */
   createChildNote(
     parent: string,
     name: string,
     template?: string,
     now?: string,
+    values?: string,
   ): Promise<ChildNote>
 
   /**
@@ -1195,4 +1204,45 @@ export interface TerminalSession {
   release(): Promise<void>
   /** Ends the shell. Safe to call after it exited. */
   close(): Promise<void>
+}
+
+/** What a template's script is told, as JSON on its standard input. */
+export type ScriptInput = {
+  /** The name of the file that the template is for. */
+  title: string
+  /** The folder it is in, "" for the vault's root. */
+  folder: string
+  path: string
+  /** The id of its document type, such as `markdown`. */
+  type: string
+  today: string
+  /** The user's local time, `2026-12-24T14:30:05`. */
+  now: string
+}
+
+export type ScriptOutcome =
+  /** The JSON object it printed, for `createFromTemplate`. */
+  | { status: "values"; values: string }
+  /**
+   * It did not run: the user has not approved the text it has now on this
+   * device. `approve` takes the `approval`, once they were shown the `text`.
+   */
+  | { status: "ask"; text: string; approval: string; program: string }
+  | { status: "cancelled" }
+
+/**
+ * Runs the scripts of templates (ADR-0042), programs next to a template in the
+ * open vault. Only the desktop shell provides it (`@rocky/client/tauri`).
+ */
+export interface TemplateScriptHost {
+  /** The command that runs the scripts of each extension (`.js`), kept on this
+   * device. */
+  commands(): Promise<Record<string, string>>
+  setCommands(commands: Record<string, string>): Promise<void>
+  /** Runs the script at `script`; the outcome fails with why it gave nothing. */
+  run(
+    script: string,
+    input: ScriptInput,
+  ): { outcome: Promise<ScriptOutcome>; cancel(): Promise<void> }
+  approve(approval: string): Promise<void>
 }

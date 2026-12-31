@@ -1,16 +1,12 @@
 import type { TreeNode } from "@rocky/client"
-import { useMemo, useRef } from "react"
+import { use, useMemo, useRef } from "react"
 
 import { CommandDialog } from "./command-dialog.tsx"
 import { NewFileIcon } from "./new-file-menu.tsx"
 import type { NewFileType } from "./new-files.ts"
-import { noteName } from "./paths.ts"
-import {
-  extensionOf,
-  NEW_FROM_TEMPLATE,
-  type Template,
-  templatesIn,
-} from "./templates.ts"
+import { extensionOf, noteName } from "./paths.ts"
+import { NEW_FROM_TEMPLATE, type Template, templatesIn } from "./templates.ts"
+import { TemplateScriptsContext } from "./template-scripts.tsx"
 
 /** Asks for the template to make a file from, or to insert in a note. */
 export function TemplateDialog({
@@ -38,13 +34,14 @@ export function TemplateDialog({
 }) {
   // The name field of a new file takes the focus once a template is picked.
   const picked = useRef(false)
+  const { extensions: scripts } = use(TemplateScriptsContext)
   const templates = useMemo(() => {
-    const found = tree && templatesIn(tree, folder)
+    const found = tree && templatesIn(tree, folder, scripts)
     if (extension === undefined) return found
     return found?.filter(
       ({ note, name }) => note && extensionOf(name) === extension,
     )
-  }, [tree, folder, extension])
+  }, [tree, folder, extension, scripts])
   const makesFile = extension === undefined
   const none = templates?.length === 0
   const kind = extension ? `${extension} templates` : "templates"

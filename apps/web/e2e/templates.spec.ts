@@ -345,3 +345,37 @@ test("a template is only inserted in a note edited as text", async ({
       .getByRole("button", { name: "Insert template…" }),
   ).toBeDisabled()
 })
+
+test("a template with a script needs the desktop app, and makes nothing", async ({
+  page,
+}) => {
+  await start(page, {
+    ".rocky/settings.json": JSON.stringify({
+      enabledPlugins: ["markdown", "templates", "template-scripts"],
+    }),
+    "Plan.md": "Before\n",
+    "Templates/Meeting.md": "{{ people }}\n",
+    "Templates/Meeting.py": "print('{}')\n",
+  })
+  await newFile(page, COMMAND)
+  await expect(
+    picker(page).getByRole("button", { name: "Meeting.md" }),
+  ).toBeVisible()
+  await expect(
+    picker(page).getByRole("button", { name: "Meeting.py" }),
+  ).toHaveCount(0)
+  await make(page, "Meeting.md", "Monday")
+  await expect(sidebar(page).getByRole("alert")).toContainText(
+    "Meeting.py, which runs only in the desktop app",
+  )
+  expect(await readBrowserVault(page, "Monday.md")).toBeFalsy()
+
+  await page.keyboard.press("Escape")
+  await sidebar(page).getByRole("treeitem", { name: "Plan" }).click()
+  await page.locator(".cm-content").click()
+  await insert(page, "Meeting")
+  await expect(
+    page.getByText("which runs only in the desktop app"),
+  ).toBeVisible()
+  expect(await readBrowserVault(page, "Plan.md")).toBe("Before\n")
+})

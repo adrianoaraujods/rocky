@@ -5,6 +5,7 @@ import {
   createTauriClient,
   createTauriPagePrinter,
   createTauriSelectedFiles,
+  createTauriTemplateScripts,
   createTauriTerminals,
   pickFolderVault,
 } from "@rocky/client/tauri"
@@ -105,6 +106,9 @@ createRoot(root).render(
       vaultFiles={vaultFiles}
       platform={platform}
       terminals={terminals}
+      templateScripts={
+        platform === "desktop" ? createTauriTemplateScripts() : undefined
+      }
       webPages={webPages}
       appWindow={appWindow}
       windows={windows}

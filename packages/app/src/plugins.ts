@@ -8,6 +8,9 @@ import spreadsheetManifest from "./plugins/spreadsheet/rocky-plugin.json"
 import templatesManifest from "./plugins/templates/rocky-plugin.json" with {
   type: "json",
 }
+import templateScriptsManifest from "./plugins/template-scripts/rocky-plugin.json" with {
+  type: "json",
+}
 import terminalManifest from "./plugins/terminal/rocky-plugin.json"
 import webPageManifest from "./plugins/web-page/rocky-plugin.json"
 import {
@@ -673,6 +676,7 @@ export const BUILT_IN_PLUGINS: readonly PluginManifest[] = [
   validatePluginManifest(excalidrawManifest),
   validatePluginManifest(spreadsheetManifest),
   validatePluginManifest(templatesManifest),
+  validatePluginManifest(templateScriptsManifest),
   validatePluginManifest(terminalManifest),
   validatePluginManifest(webPageManifest),
 ]

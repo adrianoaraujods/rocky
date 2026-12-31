@@ -301,8 +301,8 @@ describe("the web page plugin in the app (issue #101)", () => {
       "disabled",
       true,
     )
-    // The terminal plugin is desktop only too: one reason per plugin.
-    expect(screen.getAllByText(/runs on desktop, not on web/).length).toBe(2)
+    // Terminals and template scripts are desktop only too: one reason per plugin.
+    expect(screen.getAllByText(/runs on desktop, not on web/).length).toBe(3)
   })
 
   it("is not offered when the shell has no web page host", async () => {

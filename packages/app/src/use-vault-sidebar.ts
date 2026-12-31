@@ -11,7 +11,14 @@ import {
   type WorkspaceSettings,
   vaultName,
 } from "@rocky/client"
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
+import {
+  use,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react"
 import { flushSync } from "react-dom"
 
 import { download } from "./download.ts"
@@ -31,8 +38,9 @@ import {
   textOf,
 } from "./new-files.ts"
 import { movedIds, noteOf, type OpenedRows, parentFolder } from "./tree-rows.ts"
-import { noteName, stemOf } from "./paths.ts"
-import { localTime, type Template, typeOfTemplate } from "./templates.ts"
+import { extensionOf, noteName, stemOf } from "./paths.ts"
+import { ScriptCancelled, TemplateScriptsContext } from "./template-scripts.tsx"
+import { type Template, typeOfTemplate } from "./templates.ts"
 import { applyProfile, type Profile } from "./profiles.ts"
 import sampleNote from "./sample-note.typ?raw"
 import { messageOf } from "./tab-state.tsx"
@@ -220,6 +228,7 @@ export function useVaultSidebar({
   treeShown,
   onProblem,
 }: VaultSidebarProps) {
+  const { valuesFor } = use(TemplateScriptsContext)
   const [vault, setVault] = useState<
     { ref: VaultRef; tree: TreeNode } | undefined
   >(() =>
@@ -1064,6 +1073,21 @@ export function useVaultSidebar({
     return template
   }
 
+  /** What `template` is filled in with for a file called `title` in `folder`. */
+  function filledWith(template: string, folder: string, title: string) {
+    const name = template.slice(template.lastIndexOf("/") + 1)
+    const file = `${title}${name.slice(stemOf(name).length)}`
+    const path = folder ? `${folder}/${file}` : file
+    return valuesFor(template, { title, folder, path })
+  }
+
+  /** The folder that a note made inside `parent` goes in. */
+  function inside(parent: string): string {
+    const entry = vault && entryAt(vault.tree, parent)
+    if (!entry || entry.kind === "folder") return entry?.path ?? parent
+    return parent.slice(0, parent.length - extensionOf(parent).length)
+  }
+
   /** Opens a file made from a template, when Rocky can show it. */
   function openMade({ path, cursor }: MadeFile, note: boolean) {
     if (cursor !== undefined) onCursor?.(path, cursor)
@@ -1118,8 +1142,18 @@ export function useVaultSidebar({
    */
   async function submit(asked: Draft, typed: string) {
     const type = "type" in asked ? asked.type : undefined
-    if (!asked.suggested || !isBlank(typed, type)) return apply(asked, typed)
-    let name = asked.suggested
+    try {
+      if (!asked.suggested || !isBlank(typed, type))
+        return await apply(asked, typed)
+      return await applySuggested(asked, asked.suggested)
+    } catch (cause) {
+      if (!(cause instanceof ScriptCancelled)) throw cause
+      setDraft(undefined)
+    }
+  }
+
+  async function applySuggested(asked: Draft, suggested: string) {
+    let name = suggested
     for (let tries = 1; ; tries++) {
       try {
         return await apply(asked, name)
@@ -1139,9 +1173,13 @@ export function useVaultSidebar({
         const note = newNoteName(asked.type, name)
         const count = vaults.current
         const template = await templateFor(asked.folder, asked.type)
+        const filled =
+          template !== null
+            ? await filledWith(template, asked.folder, note)
+            : undefined
         // It was in the vault that was open then.
         if (vaults.current !== count) return
-        const { path, cursor }: MadeFile = await (template === null
+        const { path, cursor }: MadeFile = await (template === null || !filled
           ? client
               .createNote(asked.folder, note, asked.type?.id)
               .then((created) => ({ path: created }))
@@ -1149,7 +1187,8 @@ export function useVaultSidebar({
               template,
               asked.folder,
               note,
-              localTime(new Date()),
+              filled.now,
+              filled.values,
             ))
         onNoteCreated?.(path)
         if (template !== null) openMade({ path, cursor }, true)
@@ -1174,13 +1213,16 @@ export function useVaultSidebar({
         const { template, type } = asked
         const count = vaults.current
         await onBeforeCopy?.(template)
+        const title = newNoteName(type, name)
+        const { now, values } = await filledWith(template, asked.folder, title)
         // It was in the vault that was open then.
         if (vaults.current !== count) return
         const file = await client.createFromTemplate(
           template,
           asked.folder,
-          newNoteName(type, name),
-          localTime(new Date()),
+          title,
+          now,
+          values,
         )
         if (type.note) onNoteCreated?.(file.path)
         onCopied?.()
@@ -1194,22 +1236,29 @@ export function useVaultSidebar({
         setSelected(made.to)
         break
       case "child": {
+        const count = vaults.current
+        const template = await templateFor(asked.parent)
+        // Its script can take a while, so it goes before the edits are saved.
+        const filled =
+          template !== null
+            ? await filledWith(template, inside(asked.parent), name)
+            : undefined
+        if (vaults.current !== count) return
         // The parent may move (`X.typ` to `X/X.typ`): save its edits first.
         // The links to it follow, in notes only known once it has moved.
-        const count = vaults.current
         await onBeforeRename?.(asked.parent)
         await onBeforeRewrite?.()
-        const template = await templateFor(asked.parent)
         // It was in the vault that was open then.
         if (vaults.current !== count) return
         const { path, cursor } = await putInside(asked.parent, () =>
-          template === null
+          template === null || !filled
             ? client.createChildNote(asked.parent, name)
             : client.createChildNote(
                 asked.parent,
                 name,
                 template,
-                localTime(new Date()),
+                filled.now,
+                filled.values,
               ),
         )
         // The parent's row may now be its folder's, which starts closed.
