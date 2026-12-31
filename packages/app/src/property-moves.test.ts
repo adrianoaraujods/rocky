@@ -66,3 +66,11 @@ it("gives up a move that is refused, but not the edit made with it", async () =>
     after: "ABz",
   })
 })
+
+it("keeps a move made just before one that is refused", async () => {
+  const unwritten = new UnwrittenProperties()
+  void unwritten.move(client(), abz, { key: "b", before: "a" })
+  const written = await unwritten.move(client(), abz, { key: "z", before: "a" })
+  expect(written).toMatchObject({ before: "abz", after: "baz" })
+  expect(written?.refused).toEqual(new Error("z is anchored"))
+})

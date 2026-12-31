@@ -131,8 +131,9 @@ export class UnwrittenProperties {
         // The text may have been refused for something half typed in it.
         if (now() !== before || edits !== this.edits) continue
         if (moves.length > 0) {
-          this.moves = []
-          refused = { refused: cause }
+          // Those before it may be fine without it.
+          this.moves = moves.slice(0, -1)
+          refused ??= { refused: cause }
           continue
         }
         for (const edit of edits.values()) edit.refused = true
