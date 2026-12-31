@@ -5,6 +5,7 @@ import { Children, Fragment, type ReactElement, type ReactNode } from "react"
 import { cn } from "cn"
 import { useFinalFocus } from "../hooks/use-final-focus.ts"
 import { Kbd } from "./kbd.tsx"
+import { Tooltip } from "./tooltip.tsx"
 
 export type ContextMenuProps = {
   open: boolean
@@ -172,14 +173,17 @@ export function ContextMenuItem({
   shortcut?: string
   /** For one choice of several: whether it is the one in effect. */
   checked?: boolean
-  /** Why it cannot be used now, said on hover; it is disabled then. */
+  /**
+   * Why it cannot be used now: it is disabled then, and says so under the
+   * pointer and with the keyboard on it.
+   */
   unavailable?: string
 }) {
-  return (
+  const item = (
     <MenuPrimitive.Item
       data-slot="context-menu-item"
       disabled={disabled || unavailable !== undefined}
-      title={unavailable}
+      aria-description={unavailable}
       {...(checked !== undefined && {
         role: "menuitemradio",
         "aria-checked": checked,
@@ -196,6 +200,13 @@ export function ContextMenuItem({
       )}
       {checked && <CheckIcon aria-hidden />}
     </MenuPrimitive.Item>
+  )
+  return unavailable === undefined ? (
+    item
+  ) : (
+    <Tooltip content={unavailable} side="right">
+      {item}
+    </Tooltip>
   )
 }
 

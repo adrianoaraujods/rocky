@@ -270,3 +270,44 @@ describe("Tooltip", () => {
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
   })
 })
+
+describe("A menu item that cannot be used now", () => {
+  const show = () => {
+    const picked = vi.fn<() => void>()
+    render(
+      <ContextMenu open onOpenChange={() => {}} label="File" anchor={undefined}>
+        <ContextMenuItem>Rename</ContextMenuItem>
+        <ContextMenuItem unavailable="It has none" onClick={picked}>
+          Change icon
+        </ContextMenuItem>
+      </ContextMenu>,
+    )
+    return picked
+  }
+
+  it("says why under the pointer, and does nothing", async () => {
+    const user = userEvent.setup()
+    const picked = show()
+    const item = await screen.findByRole("menuitem", { name: "Change icon" })
+    await user.hover(item)
+    const reason = await screen.findByRole("tooltip", undefined, {
+      timeout: 2000,
+    })
+    expect(reason.textContent).toBe("It has none")
+    await user.click(item)
+    expect(picked).not.toHaveBeenCalled()
+  })
+
+  it("is reached with the arrow keys, and says why then", async () => {
+    const user = userEvent.setup()
+    const picked = show()
+    const item = await screen.findByRole("menuitem", { name: "Change icon" })
+    screen.getByRole("menuitem", { name: "Rename" }).focus()
+    await user.keyboard("{ArrowDown}")
+    await waitFor(() => expect(document.activeElement).toBe(item))
+    expect((await screen.findByRole("tooltip")).textContent).toBe("It has none")
+    expect(item.getAttribute("aria-description")).toBe("It has none")
+    await user.keyboard("{Enter}")
+    expect(picked).not.toHaveBeenCalled()
+  })
+})

@@ -141,8 +141,8 @@ test("an open file moves to the right with what was just typed, until there is n
   await row(page, "Work").click({ button: "right" })
   const beside = page.getByRole("menuitem", { name: "Open to the right" })
   await expect(beside).toBeDisabled()
-  await expect(beside).toHaveAttribute(
-    "title",
+  await beside.hover()
+  await expect(page.getByRole("tooltip")).toHaveText(
     "There is no room for another panel",
   )
 })

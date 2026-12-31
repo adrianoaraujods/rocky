@@ -1283,7 +1283,9 @@ describe("A row's menu", () => {
     await openItems("Plain", false)
     const beside = screen.getByRole("menuitem", { name: "Open to the right" })
     expect(beside.getAttribute("aria-disabled")).toBe("true")
-    expect(beside.title).toBe("There is no room for another panel")
+    expect(beside.getAttribute("aria-description")).toBe(
+      "There is no room for another panel",
+    )
   })
 
   it("deletes the row it is on", async () => {
@@ -1386,7 +1388,9 @@ describe("Move file to…", () => {
     fireEvent.contextMenu(item("Ideas, clone"))
     const move = await screen.findByRole("menuitem", { name: "Move file to…" })
     expect(move.getAttribute("aria-disabled")).toBe("true")
-    expect(move.title).toBe("Only the file itself can be moved, not its clone")
+    expect(move.getAttribute("aria-description")).toBe(
+      "Only the file itself can be moved, not its clone",
+    )
   })
 
   it("moves a folder when asked for its folder note, from outside the tree", async () => {
