@@ -1,16 +1,26 @@
 /**
- * Linking by drag and paste (issue #64, ADR-0021): dropping a tree item
- * (`text/rocky-path`) asks the host for the link and inserts it where the
- * item was dropped; pasting an http(s) URL over a selection wraps it. Both
- * are driven on a real CodeMirror view with synthetic DOM events, the way
- * the browser's would arrive — jsdom has no constructors for drag or
- * clipboard events, so the event carries the shape they have.
+ * Linking by drag and paste (issue #64, ADR-0021): a tree item dropped on the
+ * note asks the host for the link and inserts it where the item was dropped;
+ * pasting an http(s) URL over a selection wraps it. Both are driven on a real
+ * CodeMirror view; jsdom has no constructor for clipboard events, so the event
+ * carries the shape they have.
  */
-import { EditorSelection, type Extension } from "@codemirror/state"
+import {
+  Compartment,
+  EditorSelection,
+  EditorState,
+  type Extension,
+} from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { type LinkDropRequest, linkDrop, pasteUrlLink } from "./index.ts"
+import {
+  dropLinks,
+  type LinkDropRequest,
+  linkDrop,
+  pasteUrlLink,
+  TAKES_LINKS,
+} from "./index.ts"
 
 const views: EditorView[] = []
 
@@ -62,20 +72,20 @@ function dragData(values: Record<string, string>): DataTransfer {
   } as unknown as DataTransfer
 }
 
+const element = (view: EditorView) =>
+  view.dom.parentElement!.querySelector(TAKES_LINKS)
+
 describe("dropping a tree item into the editor", () => {
+  const at = { x: 0, y: 0 }
+
   it("asks the host for the link and inserts it where the item was dropped", () => {
     const host = recorder()
     const view = editor([linkDrop(host)])
 
-    const handled = fire(view, "drop", {
-      dataTransfer: dragData({ "text/rocky-path": "Work/Ideas.typ" }),
-      clientX: 0,
-      clientY: 0,
-    })
-
-    expect(handled).toBe(true)
+    expect(dropLinks(element(view)!, ["Work/Ideas.typ"], at)).toBe(true)
     expect(host.requests).toHaveLength(1)
-    expect(host.requests[0]?.path).toBe("Work/Ideas.typ")
+    expect(host.requests[0]?.paths).toEqual(["Work/Ideas.typ"])
+    expect(host.requests[0]?.view).toBe(view)
 
     host.requests[0]?.insert('#link("Ideas")[Ideas]')
     expect(view.state.doc.toString()).toBe('#link("Ideas")[Ideas]')
@@ -89,40 +99,37 @@ describe("dropping a tree item into the editor", () => {
       selection: EditorSelection.range(0, 5),
     })
 
-    fire(view, "drop", {
-      dataTransfer: dragData({ "text/rocky-path": "Work/Ideas.typ" }),
-      clientX: 0,
-      clientY: 0,
-    })
+    dropLinks(element(view)!, ["Work/Ideas.typ"], at)
 
-    expect(host.requests).toHaveLength(1)
     expect(host.requests[0]?.selection).toBe("ideas")
   })
 
-  it("accepts the tree's drag as a link drop, not a move", () => {
-    const view = editor([linkDrop(recorder())])
-    const data = dragData({ "text/rocky-path": "Work/Ideas.typ" })
-
-    const handled = fire(view, "dragover", { dataTransfer: data })
-
-    // The drop is allowed (CodeMirror prevented the default), and it is a
-    // link drop: the tree picked the item up as a move, here it is not.
-    expect(handled).toBe(true)
-    expect(data.dropEffect).toBe("link")
+  it("puts what is dropped above the text after the properties", () => {
+    const header = "/*---\nup: x\n---*/"
+    for (const [doc, after] of [
+      [`${header}\nText`, `${header}\nLINK Text`],
+      [header, `${header}\nLINK `],
+    ]) {
+      const host = recorder()
+      const view = editor([linkDrop(host, { headerEnd: () => header.length })])
+      view.dispatch({ changes: { from: 0, insert: doc } })
+      dropLinks(element(view)!, ["Ideas.typ"], at)
+      host.requests[0]?.insert("LINK ")
+      expect(view.state.doc.toString()).toBe(after)
+    }
   })
 
-  it("leaves a drop without the tree's path type to CodeMirror", () => {
-    const host = recorder()
-    const view = editor([linkDrop(host)])
-
-    fire(view, "drop", {
-      dataTransfer: dragData({}),
-      clientX: 0,
-      clientY: 0,
+  it("takes none where the note cannot be edited", () => {
+    const readOnly = new Compartment()
+    const view = editor([
+      linkDrop(recorder()),
+      readOnly.of(EditorState.readOnly.of(true)),
+    ])
+    expect(element(view)).toBeNull()
+    view.dispatch({
+      effects: readOnly.reconfigure(EditorState.readOnly.of(false)),
     })
-
-    expect(host.requests).toHaveLength(0)
-    expect(view.state.doc.toString()).toBe("")
+    expect(element(view)).toBe(view.dom)
   })
 })
 

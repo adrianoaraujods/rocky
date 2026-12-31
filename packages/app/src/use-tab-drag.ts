@@ -66,7 +66,7 @@ export interface TabDragHandle {
 }
 
 /** Scrolls the strip under the pointer when it is near an end that hides tabs. */
-function scrollStrip(point: Point): boolean {
+export function scrollStrip(point: Point): boolean {
   for (const strip of document.querySelectorAll<HTMLElement>("[data-strip]")) {
     const box = strip.getBoundingClientRect()
     if (
@@ -95,6 +95,25 @@ function scrollStrip(point: Point): boolean {
     return (vertical ? list.scrollTop : list.scrollLeft) !== was
   }
   return false
+}
+
+/**
+ * Puts the ghost `element` at `point`, with its card `gap` below the pointer
+ * and to its right, or on the other side where the window would cut it off.
+ */
+export function placeCard(
+  element: HTMLElement | null,
+  { x, y }: Point,
+  gap = GHOST_GAP,
+) {
+  if (!element) return
+  element.style.transform = `translate3d(${x}px, ${y}px, 0)`
+  const card = element.firstElementChild
+  if (!(card instanceof HTMLElement)) return
+  const flipX = x + GHOST_GAP + card.offsetWidth > window.innerWidth
+  const flipY = y + gap + card.offsetHeight > window.innerHeight
+  card.style.left = `${flipX ? -GHOST_GAP - card.offsetWidth : GHOST_GAP}px`
+  card.style.top = `${flipY ? -GHOST_GAP - card.offsetHeight : gap}px`
 }
 
 function swallow(event: MouseEvent) {
@@ -130,20 +149,10 @@ export function useTabDrag(options: TabDragOptions): TabDragHandle {
   const end = useRef<(() => void) | undefined>(undefined)
   useEffect(() => () => end.current?.(), [])
 
-  const placeGhost = useCallback(() => {
-    const element = ghost.current
-    if (!element) return
-    const { x, y } = pointer.current
-    element.style.transform = `translate3d(${x}px, ${y}px, 0)`
-    // Below and right of the pointer, or on the other side where the window
-    // would cut it off.
-    const card = element.firstElementChild
-    if (!(card instanceof HTMLElement)) return
-    const flipX = x + GHOST_GAP + card.offsetWidth > window.innerWidth
-    const flipY = y + GHOST_GAP + card.offsetHeight > window.innerHeight
-    card.style.left = `${flipX ? -GHOST_GAP - card.offsetWidth : GHOST_GAP}px`
-    card.style.top = `${flipY ? -GHOST_GAP - card.offsetHeight : GHOST_GAP}px`
-  }, [])
+  const placeGhost = useCallback(
+    () => placeCard(ghost.current, pointer.current),
+    [],
+  )
 
   const press = useCallback(
     (event: ReactPointerEvent<HTMLElement>, tabId: string) => {

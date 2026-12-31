@@ -1,74 +1,108 @@
 // Rocky: linking by dragging from the tree and by pasting URLs (issue #64,
-// ADR-0021). Dropping a tree item — the drag carries its vault path — asks
-// the host for the link and inserts it where the item was dropped; pasting
-// an http(s) URL over a selection wraps it. As with the picker, the editor
-// never builds the target itself (the vault's index decides what is unique),
-// so it only reports what was dropped and applies the text the host chooses.
+// ADR-0021). Dropping a tree item asks the host for the link and inserts it
+// where the item was dropped; pasting an http(s) URL over a selection wraps it.
+// As with the picker, the editor never builds the target itself (the vault's
+// index decides what is unique), so it only reports what was dropped and applies the text the host chooses.
 
-import { type Extension } from "@codemirror/state"
+import { EditorState, type Extension, Facet } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 
-/** The drag data type carrying a dragged tree item's vault path: the tree
- * sets it on dragstart, the editor reads it on drop. */
+/** The drag data type carrying a dragged tree item's vault path. */
 export const ROCKY_DRAG_PATH_TYPE = "text/rocky-path"
 
-/** What a dropped tree item needs to place the link it becomes. */
+/** What dropped tree items need to place the links they become. */
 export type LinkDropRequest = {
-  /** The dragged tree item's vault path. */
-  path: string
+  /** The vault paths of the dragged tree items: most often one. */
+  paths: readonly string[]
   /** The editor's selected text, empty when nothing was selected. */
   selection: string
-  /** Replaces the drop position with `text`, the link to insert. */
+  /** The editor they were dropped on. */
+  view: EditorView
+  /** Puts `text`, the links to insert, at the drop position. */
   insert(text: string): void
 }
 
-/** How the host answers a tree item dropped into the editor. */
+/** How the host answers tree items dropped into the editor. */
 export type LinkDropHost = {
-  /** The user dropped the tree item at `path`; build its link and insert it. */
+  /** The user dropped the tree items at `paths`; build their links and insert them. */
   drop(request: LinkDropRequest): void
 }
 
+type LinkDropOptions = {
+  /** The end of the note's properties header, which stays above any link. */
+  headerEnd?: (state: EditorState) => number | null
+  /** Whether a link dropped on a block that is drawn goes in a paragraph below. */
+  belowBlocks?: boolean
+}
+
+const linkDropFacet = Facet.define<{ host: LinkDropHost } & LinkDropOptions>()
+
+/** Finds the editors that take links now: those with `linkDrop` to write in. */
+export const TAKES_LINKS = "[data-takes-links]"
+
 /**
- * Dropping a tree item into the editor inserts a link to it at the drop
- * position, the selection becoming the link's text — as in the picker. The
- * tree picks items up as moves; over the editor the drag is answered as a
- * link drop, so nothing moves. Drags without the tree's path type are left
- * to CodeMirror.
+ * Has the editor take tree items dropped on its note, as links to them at the
+ * drop position, the selection becoming the link's text — as in the picker.
+ * The app handles the drag, over the note's margins too, and calls `dropLinks`.
  */
-export function linkDrop(host: LinkDropHost): Extension {
-  return EditorView.domEventHandlers({
-    dragover(event) {
-      if (!event.dataTransfer?.types.includes(ROCKY_DRAG_PATH_TYPE))
-        return false
-      // Allowing the drop is what makes the `drop` event fire at all.
-      event.preventDefault()
-      event.dataTransfer.dropEffect = "link"
-      return true
-    },
-    drop(event, view) {
-      const path = event.dataTransfer?.getData(ROCKY_DRAG_PATH_TYPE)
-      if (!path || view.state.readOnly) return false
-      const selection = view.state.selection.main
-      // The link goes where the item was dropped; when the coordinates do
-      // not map into the document (a drop on the editor's padding, say), it
-      // goes where the cursor was.
-      const from =
-        view.posAtCoords({ x: event.clientX, y: event.clientY }, false) ??
-        selection.head
-      host.drop({
-        path,
-        selection: view.state.sliceDoc(selection.from, selection.to),
-        insert(text) {
-          view.dispatch({
-            changes: { from, insert: text },
-            userEvent: "input.drop",
-          })
-          view.focus()
-        },
+export function linkDrop(
+  host: LinkDropHost,
+  options: LinkDropOptions = {},
+): Extension {
+  return [
+    linkDropFacet.of({ host, ...options }),
+    EditorView.editorAttributes.compute(
+      [EditorState.readOnly],
+      (state): Record<string, string> =>
+        state.readOnly ? {} : { "data-takes-links": "" },
+    ),
+  ]
+}
+
+/**
+ * Drops the tree items at `paths` in the editor whose element is `editor`, at
+ * the place in its text nearest to `point`. False when it takes none.
+ */
+export function dropLinks(
+  editor: Element,
+  paths: readonly string[],
+  point: { x: number; y: number },
+): boolean {
+  const view =
+    editor instanceof HTMLElement ? EditorView.findFromDOM(editor) : null
+  const [drop] = view?.state.facet(linkDropFacet) ?? []
+  if (!view || !drop || view.state.readOnly) return false
+  const { state } = view
+  let from = view.posAtCoords(point, false)
+  let before = ""
+  const header = from === 0 ? (drop.headerEnd?.(state) ?? null) : null
+  if (header !== null) {
+    // A header is one only at the very top of the file.
+    if (header < state.doc.length) from = header + 1
+    else [from, before] = [header, "\n"]
+  } else if (drop.belowBlocks) {
+    const block = view.lineBlockAt(from)
+    if (block.widget) {
+      from = block.to
+      before = "\n\n"
+    }
+  }
+  const { main } = state.selection
+  drop.host.drop({
+    paths,
+    selection: state.sliceDoc(main.from, main.to),
+    view,
+    insert(text) {
+      // The text may be shorter by now.
+      const at = Math.min(from, view.state.doc.length)
+      view.dispatch({
+        changes: { from: at, insert: `${before}${text}` },
+        userEvent: "input.drop",
       })
-      return true
+      view.focus()
     },
   })
+  return true
 }
 
 /**

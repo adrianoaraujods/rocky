@@ -26,6 +26,7 @@ import {
   pointOf,
 } from "./test-drag.ts"
 import { openInNewTab, splitPanel } from "./test-tools.ts"
+import { endTreeDrag, startTreeDrag } from "./use-tree-drag.ts"
 
 beforeAll(() => layOutWindow())
 
@@ -715,5 +716,181 @@ describe("edge sidebars", () => {
     refused.drop()
     expect(tabNames(panels()[0])).toEqual(["Search"])
     expect(screen.getByRole("tab", { name: "Backlinks" })).toBeTruthy()
+  })
+})
+
+const nodeAt = (path: string, kind: TreeNode["kind"]): TreeNode => ({
+  name: path.slice(path.lastIndexOf("/") + 1),
+  path,
+  kind,
+  children: [],
+})
+
+/** A vault with notes, a folder with a note, and a file no tab shows. */
+function vaultWithFolder(): Client {
+  const client = fakeClient()
+  return {
+    ...client,
+    tree: async () => ({
+      ...nodeAt("", "folder"),
+      children: [
+        {
+          ...nodeAt("Shelf", "folder"),
+          children: [nodeAt("Shelf/Old.typ", "note")],
+        },
+        nodeAt("Ideas.typ", "note"),
+        nodeAt("Plan.typ", "note"),
+        nodeAt("Work.typ", "note"),
+        nodeAt("Pack.zip", "file"),
+      ],
+    }),
+    linkTarget: async (_from, path) => path.replace(".typ", ""),
+  }
+}
+
+const row = (path: string) =>
+  document.querySelector(`[data-takes-moves] [data-path="${path}"]`)!
+
+async function start(engine?: Engine) {
+  const user = userEvent.setup()
+  render(<App client={vaultWithFolder()} pickVault={picks()} engine={engine} />)
+  await openVault(user)
+  await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
+  return user
+}
+
+describe("dragging from the file tree to a panel", () => {
+  const dataTransfer = {
+    types: ["text/rocky-path"],
+    setData: () => {},
+    getData: () => "",
+    effectAllowed: "",
+    dropEffect: "",
+  }
+
+  /** Holds what is dragged over a place of the window. */
+  function hold(place: Parameters<typeof pointOf>[0]) {
+    const { x, y } = pointOf(place)
+    const event = { dataTransfer, clientX: x, clientY: y }
+    const over = screen.getByRole("main")
+    const taken = !fireEvent.dragOver(over, event)
+    return { taken, drop: () => act(() => void fireEvent.drop(over, event)) }
+  }
+  function pickUpRow(path: string) {
+    act(() => void fireEvent.dragStart(row(path), { dataTransfer }))
+    return {
+      end: () => act(() => void fireEvent.dragEnd(row(path), { dataTransfer })),
+    }
+  }
+
+  it("opens a file in a new panel on the side it is dropped on", async () => {
+    await start()
+    pickUpRow("Plan.typ")
+    const held = hold({ panel: panels()[0], at: "right" })
+    expect(held.taken).toBe(true)
+    expect(dropLabel()).toBe("Open to the right")
+    held.drop()
+    expect(dragging()).toBe(false)
+    await vi.waitFor(() => expect(panels()).toHaveLength(2))
+    expect(tabNames(panels()[1])).toEqual(["Plan"])
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(tabIn(panels()[1], "Plan")),
+    )
+  })
+
+  it("opens a file at its place in the row of tabs", async () => {
+    await start()
+    pickUpRow("Plan.typ")
+    hold({ strip: panels()[0], index: 0 }).drop()
+    await vi.waitFor(() =>
+      expect(tabNames(panels()[0])).toEqual(["Plan", "Ideas"]),
+    )
+  })
+
+  it("opens a folder as a file tree of it", async () => {
+    await start()
+    pickUpRow("Shelf")
+    hold({ panel: panels()[0], at: "centre" }).drop()
+    await vi.waitFor(() =>
+      expect(tabNames(panels()[0]).at(-1)).toContain("Files"),
+    )
+    await vi.waitFor(() =>
+      expect(within(panels()[0]).getByRole("tree").textContent).toContain(
+        "Old",
+      ),
+    )
+    expect(within(panels()[0]).queryByRole("button", { name: "Plan" })).toBe(
+      null,
+    )
+  })
+
+  it("opens a file in a new sidebar", async () => {
+    await start()
+    pickUpRow("Plan.typ")
+    hold({ edge: "right" }).drop()
+    const sidebar = await screen.findByRole("region", {
+      name: "Right sidebar panel",
+    })
+    expect(tabNames(sidebar)).toEqual(["Plan"])
+  })
+
+  it("opens every item of one drag", async () => {
+    await start()
+    act(() =>
+      startTreeDrag({
+        path: "Plan.typ",
+        items: ["Plan.typ", "Work.typ", "Shelf/Old.typ"].map((path) => ({
+          path,
+          folder: false,
+          link: path,
+        })),
+        files: [],
+      }),
+    )
+    hold({ panel: panels()[0], at: "right" }).drop()
+    await vi.waitFor(() =>
+      expect(tabNames(panels()[1])).toEqual(["Plan", "Work", "Old"]),
+    )
+    expect(panels()).toHaveLength(2)
+  })
+
+  it("says which file no tab can show", async () => {
+    await start()
+    act(() =>
+      startTreeDrag({
+        path: "Pack.zip",
+        items: [{ path: "Pack.zip", folder: false, link: "Pack.zip" }],
+        files: ["Pack.zip"],
+      }),
+    )
+    const held = hold({ panel: panels()[0], at: "centre" })
+    expect(held.taken).toBe(false)
+    expect(dropLabel()).toBe("Pack.zip can't open in a tab")
+    act(() => endTreeDrag())
+  })
+
+  it("leaves nothing behind when the drag is cancelled", async () => {
+    await start()
+    const { end } = pickUpRow("Plan.typ")
+    hold({ panel: panels()[0], at: "right" })
+    expect(dragging()).toBe(true)
+    end()
+    expect(dragging()).toBe(false)
+    expect(document.documentElement.hasAttribute("data-tree-drag")).toBe(false)
+    expect(tabNames(panels()[0])).toEqual(["Ideas"])
+  })
+
+  it("puts a link in the middle of the note it is over, focused or not", async () => {
+    const user = await start(fakeEngine())
+    await splitPanel(user)
+    const text = await screen.findByRole("textbox", { name: "Ideas source" })
+    pickUpRow("Plan.typ")
+    const held = hold({ panel: panels()[0], at: "centre" })
+    expect(dropLabel()).toBe("Insert link")
+    held.drop()
+    await vi.waitFor(() =>
+      expect(text.textContent).toContain('#link("Plan")[Plan]'),
+    )
+    expect(tabNames(panels()[0])).toEqual(["Ideas"])
   })
 })

@@ -11,6 +11,7 @@ import {
   type LinkPickerController,
   lineEndings,
   linkDrop,
+  propertiesHeaderEnd,
   livePreview,
   pasteUrlLink,
   type PreviewMode,
@@ -326,7 +327,9 @@ export function NoteEditor({
         rockyLinks(linkHost),
         rockyCompletions(rockySource),
         ...(linkPicker?.extensions ?? []),
-        ...(linkDropHost ? [linkDrop(linkDropHost)] : []),
+        ...(linkDropHost
+          ? [linkDrop(linkDropHost, { headerEnd: propertiesHeaderEnd })]
+          : []),
         pasteUrlLink(),
         speller
           ? spelling(speller, {

@@ -1,10 +1,12 @@
 import type { MouseEvent } from "react"
 
+import type { TabPlace } from "./layout.ts"
+
 /**
  * Whether a file opens in a tab of its own, which stays: "beside" puts that in a
- * new panel, right of the focused one.
+ * new panel, right of the focused one, and a place puts it there.
  */
-export type NewTab = boolean | "beside"
+export type NewTab = boolean | "beside" | TabPlace
 
 /**
  * Whether a click, or the Enter that stands for one, asks for a tab that stays:

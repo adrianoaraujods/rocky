@@ -7,7 +7,12 @@ import type {
   Property,
   VaultDelta,
 } from "@rocky/client"
-import { type LinkPickerController, spelling } from "@rocky/editor"
+import {
+  linkDrop,
+  type LinkDropHost,
+  type LinkPickerController,
+  spelling,
+} from "@rocky/editor"
 import { obsidianMd, reparse } from "codemirror-obsidian-md/editor"
 import { FilePenIcon, TableIcon } from "lucide-react"
 import {
@@ -32,6 +37,7 @@ import { markupEnter } from "./markdown-enter.ts"
 import {
   frontmatterPanel,
   hideFrontmatter,
+  noteHeaderEnd,
   panelShows,
   setFrontmatterInPanel,
 } from "./markdown-frontmatter.ts"
@@ -114,6 +120,8 @@ export type MarkdownTabProps = {
   onSaved?: (path: string, text: string) => void
   /** The link picker's keys (Ctrl+K), when the app has a picker. */
   linkPicker?: LinkPickerController
+  /** Builds the link a tree item dropped on the note becomes. */
+  linkDropHost?: LinkDropHost
   /** Opens the link picker for a link in the properties. */
   onPickLink?: (request: PickerRequest) => void
   doubleBracket?: boolean
@@ -148,6 +156,7 @@ export function MarkdownTab({
   onEdit,
   onSaved,
   linkPicker,
+  linkDropHost,
   onPickLink,
   doubleBracket,
   pasted,
@@ -463,6 +472,13 @@ export function MarkdownTab({
   const extensions = useMemo(
     () => [
       ...(linkPicker?.extensions ?? []),
+      linkDropHost
+        ? linkDrop(linkDropHost, {
+            headerEnd: noteHeaderEnd,
+            // Text next to a table would be a part of it.
+            belowBlocks: true,
+          })
+        : [],
       EditorView.domEventHandlers({
         // Must not dispatch: a click moves the caret right after, and
         // CodeMirror then drops the focus change it had queued behind the
@@ -470,7 +486,7 @@ export function MarkdownTab({
         focus: (_event, editor) => onView?.(editor, file.path),
       }),
     ],
-    [linkPicker, file.path, onView],
+    [linkPicker, linkDropHost, file.path, onView],
   )
 
   const onText = useCallback(

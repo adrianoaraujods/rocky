@@ -374,6 +374,7 @@ export function PanelView({
                   onFollowLink={onFollowLink}
                   onOpenWebLink={onOpenWebLink}
                   linkPicker={linkPicker}
+                  linkDropHost={linkDropHost}
                   onPickLink={onPickLink}
                   doubleBracket={doubleBracket}
                   pasted={pasted}

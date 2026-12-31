@@ -410,6 +410,7 @@ export function TreeView(props: TreeViewProps) {
         drop?.folder === root && drop.verdict === "move" ? "" : undefined
       }
       data-dragging={dragging !== undefined || undefined}
+      data-takes-moves=""
       className="group/tree data-drop:bg-primary/5 data-drop:ring-primary/60 relative flex grow flex-col rounded-md pb-10 data-drop:ring-2 data-drop:ring-inset"
     >
       <ul

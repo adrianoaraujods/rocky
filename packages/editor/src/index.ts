@@ -11,11 +11,13 @@ export {
   typstLanguageHelp,
 } from "./plugin.ts"
 export {
+  dropLinks,
   type LinkDropHost,
   type LinkDropRequest,
   linkDrop,
   pasteUrlLink,
   ROCKY_DRAG_PATH_TYPE,
+  TAKES_LINKS,
 } from "./drag-paste.ts"
 export { hostDiagnosticsEffect } from "./diagnostics.ts"
 export { external } from "./external.ts"
@@ -51,6 +53,7 @@ export {
   type RockyCompletionSource,
   rockyCompletions,
 } from "./rocky-completion.ts"
+export { propertiesHeaderEnd } from "./properties.ts"
 export { type ProseReader, type SpellChecker, spelling } from "./spelling.ts"
 export { TYPST_EDITOR_LINE_HEIGHT, typstTheme } from "./theme.ts"
 export {

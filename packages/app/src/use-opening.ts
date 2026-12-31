@@ -14,6 +14,7 @@ import {
   type OpenedPluginFile,
   pluginFileTabId,
   SAMPLE_TAB_ID,
+  type TabPlace,
 } from "./layout.ts"
 import type { NewTab } from "./new-tab-click.ts"
 import type { RegisteredDocumentType } from "./plugins.ts"
@@ -38,7 +39,12 @@ export type Turn = {
 const inTab = (newTab: NewTab) => ({
   keep: newTab !== false,
   beside: newTab === "beside",
+  at: placeIn(newTab),
 })
+
+/** The place `newTab` names, if it does. */
+export const placeIn = (newTab: NewTab): TabPlace | undefined =>
+  typeof newTab === "object" || newTab === "next" ? newTab : undefined
 
 const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 
@@ -213,10 +219,13 @@ export function useOpening({
           )
           // Never opened without its text, which the next save would lose: a tab
           // that was closed meanwhile stays closed.
+          const at = placeIn(newTab)
           if (opening.text === undefined || editing(tabId))
-            return newTab === "beside"
-              ? { type: "showBeside", tabId }
-              : { type: "activateTab", panelId: panel?.id ?? "", tabId }
+            return at && panel
+              ? { type: "placeTab", tabId, at }
+              : newTab === "beside"
+                ? { type: "showBeside", tabId }
+                : { type: "activateTab", panelId: panel?.id ?? "", tabId }
           return { type: "openNote", note: note(), ...inTab(newTab) }
         }
         const done = await layoutDispatch(action, () => {
@@ -296,6 +305,7 @@ export function useOpening({
       documentType: string
       keep?: boolean
       beside?: boolean
+      at?: TabPlace
       source?: boolean
     },
     own: Turn,

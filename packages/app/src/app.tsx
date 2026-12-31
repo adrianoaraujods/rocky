@@ -56,6 +56,7 @@ import {
   type Panel,
   type SidebarEdge,
   type Tab,
+  type TabPlace,
   type ToolId,
   initialLayout,
   layout,
@@ -158,7 +159,7 @@ import { type Trail, withRename, withoutTrashed } from "./trail.ts"
 import { useLastVault } from "./use-last-vault.ts"
 import { useLeavingPage } from "./use-leaving-page.ts"
 import { ModeToggles } from "./use-mode-toggle.ts"
-import { useOpening } from "./use-opening.ts"
+import { placeIn, useOpening } from "./use-opening.ts"
 import { usePluginRegistry } from "./use-plugin-registry.ts"
 import { asksForLink } from "./use-shortcuts.ts"
 import { useStart } from "./use-start.ts"
@@ -182,6 +183,7 @@ import { useLinkPicker } from "./use-link-picker.ts"
 import { useOpenPath } from "./use-open-path.ts"
 import { usePhoneLayout } from "./use-phone-layout.ts"
 import { useTabDrag } from "./use-tab-drag.ts"
+import { openDropped, useTreeDrop } from "./use-tree-drop.ts"
 import {
   TITLE_BAR_HEIGHT,
   TitleBar,
@@ -801,18 +803,19 @@ export function App({
     else setLayoutState(restored)
   }
 
+  const measureNow = () =>
+    windowBody.current
+      ? measureWindow(
+          windowBody.current,
+          narrow
+            ? { drawer: phone.drawer, shown: phone.shownPanelId }
+            : undefined,
+        )
+      : undefined
   const tabDrag = useTabDrag({
     state: layoutState,
     tools: shownTools,
-    measure: () =>
-      windowBody.current
-        ? measureWindow(
-            windowBody.current,
-            narrow
-              ? { drawer: phone.drawer, shown: phone.shownPanelId }
-              : undefined,
-          )
-        : undefined,
+    measure: measureNow,
     onDrop: (target, tab) => {
       dropped.current = tab
       // The drop's preview was already in the drawer's place.
@@ -825,6 +828,23 @@ export function App({
     },
   })
   const draggedTabId = tabDrag.drag?.tab.id
+  const treeDrop = useTreeDrop({
+    state: layoutState,
+    tools: shownTools,
+    measure: measureNow,
+    opensInTab: (path) =>
+      opensHere(path) || (webPagesOn && isInternetShortcut(path)),
+    onDrop: (items, target) =>
+      void openDropped(items, target, {
+        openPath,
+        turn,
+        layoutDispatch,
+        focusAfter,
+        closeCover,
+        openDrawer: (edge) => phone.openDrawer(edge, true),
+        setNotice,
+      }),
+  })
 
   // A dropped tab takes the keyboard focus once it is in its new panel, which
   // for a drawing is only after its frame has saved.
@@ -977,13 +997,15 @@ export function App({
   // link built the same way as one the picker chose. The host is stable, so
   // the editor reads the layout and the client as they are at the drop.
   const [linkDropHost] = useState<LinkDropHost>(() => ({
-    drop: (request) => {
-      void buildLinkText(
-        focusedNotePath(),
-        request.path,
-        request.selection,
+    drop: ({ paths, selection, view, insert }) => {
+      // The note it is dropped on, which need not be the focused one.
+      const [from = focusedNotePath()] =
+        [...views.current].find(([, open]) => open === view) ?? []
+      const text = paths.length === 1 ? selection : ""
+      void Promise.all(
+        paths.map((path) => buildLinkText(from, path, text)),
       ).then(
-        (text) => request.insert(text),
+        (links) => insert(links.join(" ")),
         (cause: unknown) =>
           setNotice(`The link could not be made: ${String(cause)}`),
       )
@@ -1452,7 +1474,7 @@ export function App({
   }
 
   /** Opens a vault shortcut from the tree, a path link or another tool. */
-  async function openShortcut(path: string) {
+  async function openShortcut(path: string, at?: TabPlace, shown?: () => void) {
     if (!client) return
     setCandidates(undefined)
     setNotice(undefined)
@@ -1465,7 +1487,7 @@ export function App({
       }
       if (webPagesOn) {
         closeCover()
-        layoutDispatch({ type: "openWebPage", url })
+        await layoutDispatch({ type: "openWebPage", url, at }, shown)
       } else if (openExternal) {
         await openExternal(url)
       } else {
@@ -1488,7 +1510,7 @@ export function App({
   ): Promise<boolean> {
     if (!client) return false
     if (isInternetShortcut(path)) {
-      await openShortcut(path)
+      await openShortcut(path, placeIn(newTab), own.shown)
       return false
     }
     const documentType = typeOf(path)
@@ -2655,6 +2677,13 @@ export function App({
           void closing?.close()
         }}
       />
+      {treeDrop.result && (
+        <TabDragOverlay
+          drag={{ result: treeDrop.result }}
+          handle={treeDrop}
+          tools={shownTools}
+        />
+      )}
       {tabDrag.drag && (
         <TabDragOverlay
           drag={tabDrag.drag}
