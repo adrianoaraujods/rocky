@@ -225,7 +225,7 @@ Any file in the vault's templates folder (`Templates`, unless the workspace sett
 _Avoid_: Profile, Typst template (a Typst file that notes import)
 
 **Template script**:
-A program next to a template, with its name (`Meeting.py` for `Meeting.md`), that works out values for it: it reads the new file's details as JSON and prints a JSON object, whose keys are more names for the template's marks. It runs on the desktop only, once the user has approved its text on that device, and is asked about again whenever that changes. The device's settings say which program runs each extension. A template has one script at most, and one with a script makes nothing where that cannot run. A script is not listed as a template. Template scripts are a built-in plugin, off by default ([ADR-0042](docs/adr/0042-template-scripts-are-programs-of-the-device.md)).
+A program next to a template, with its name (`Meeting.py` for `Meeting.md`), that works out values for it: it reads the new file's details as JSON and prints a JSON object, whose keys are more names for the template's marks. While it runs, it can ask the user questions and read notes, over a local API with a key of that run ([docs/template-scripts.md](docs/template-scripts.md)); cancelling a question stops it. It runs on the desktop only, once the user has approved its text on that device, and is asked about again whenever that changes. The device's settings say which program runs each extension. A template has one script at most, and one with a script makes nothing where that cannot run. A script is not listed as a template. Template scripts are a built-in plugin, off by default ([ADR-0042](docs/adr/0042-template-scripts-are-programs-of-the-device.md)).
 _Avoid_: Macro, plugin
 
 **Spelling language**:

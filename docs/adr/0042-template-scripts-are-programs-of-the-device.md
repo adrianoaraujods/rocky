@@ -23,4 +23,7 @@ Such a program can do whatever the user can. Rocky does not try to limit it: the
 - A script that is stopped ends with the programs it started, but not with one that made a process group of its own.
 - Scripts work only on the desktop, and need their language installed.
 - The API only reads. This is a promise about the API, not about scripts.
-- `/ask` answers when the user does. It keeps the connection alive meanwhile, because some clients give up on a silent one.
+- `/ask` answers when the user does. It keeps the connection alive meanwhile, because some clients give up on a silent one. The time limit of a script stands still while a question is open, so a question lasts as long as its window: closing it, or loading its page anew, stops the script.
+- Every program and web page on the device can reach the port. A request needs the key of the run, and one with an `Origin`, or a `Host` other than the address given, is refused before that. The second stops a page whose own name leads to `127.0.0.1`. There are no CORS headers.
+- The API reads what the vault core reads: a link in the vault to a folder elsewhere is part of the vault there too. It reads only the vault the script is in, also when another is opened meanwhile.
+- The key is in the script's environment, which the user's other programs can read, as they can the notes themselves. Other users of the device cannot.
