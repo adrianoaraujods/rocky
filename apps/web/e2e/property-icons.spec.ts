@@ -53,7 +53,7 @@ const iconsOf = (panel: Locator) =>
 const places = (panel: Locator) =>
   panel.locator("[data-property]").evaluateAll((rows) =>
     rows.map((row) =>
-      ["dt > :first-child", "dt > :last-child", "input"].map((part) => {
+      ["dt > :first-child", "dt > :last-child", "dd > div"].map((part) => {
         const box = row.querySelector(part)?.getBoundingClientRect()
         if (!box) throw new Error(`a row has no ${part}`)
         return { x: box.x, y: box.y, width: box.width }

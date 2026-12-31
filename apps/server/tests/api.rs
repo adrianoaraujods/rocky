@@ -1000,6 +1000,27 @@ async fn read_file_answers_raw_bytes_and_a_404_for_a_missing_path() {
 }
 
 #[tokio::test]
+async fn a_property_has_the_type_chosen_for_it_until_it_is_automatic_again() {
+    let mut server = Server::signed_in(&[("A.typ", "/*---\ndue: 2026-12-30\n---*/\n")]).await;
+    for (chosen, expected) in [
+        (
+            json!("text"),
+            json!([{ "key": "due", "notes": 1, "chosen": "text", "used": "date" }]),
+        ),
+        (
+            Value::Null,
+            json!([{ "key": "due", "notes": 1, "used": "date" }]),
+        ),
+    ] {
+        let args = json!({ "key": "due", "type": chosen });
+        let set = server.call("setPropertyType", args).await;
+        assert_eq!(set.status, StatusCode::OK);
+        let types = server.call("propertyTypes", json!({})).await;
+        assert_eq!(types.json(), expected);
+    }
+}
+
+#[tokio::test]
 async fn the_layout_is_saved_in_its_own_file_and_read_back() {
     let settings = "{ \"snippets\": [\"wide.css\"] }";
     let mut server = Server::signed_in(&[(".rocky/settings.json", settings)]).await;

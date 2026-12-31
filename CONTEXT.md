@@ -139,7 +139,7 @@ A CSS class a note declares in its own properties. It is applied only while that
 _Avoid_: cssclass (the Obsidian key name), tag
 
 **Properties**:
-A note's YAML header, written at the very top of the file between `/*---` and `---*/` so the file stays valid Typst. The app shows it as a properties panel, or as text where the source shows, never both. In the panel an icon before each key says what its value holds, or that the property is a reserved one; dragging that icon, or Alt+Up and Alt+Down on it, moves the property in the panel and in the file. While a key or value is typed there, those that other notes have are suggested, the most used first; hidden notes do not count.
+A note's YAML header, written at the very top of the file between `/*---` and `---*/` so the file stays valid Typst. The app shows it as a properties panel, or as text where the source shows, never both. In the panel an icon before each key says its property type, or that the property is a reserved one. A click on that icon opens the property's menu; dragging it, or Alt+Up and Alt+Down on it, moves the property in the panel and in the file. While a key or value is typed there, those that other notes have are suggested, the most used first; hidden notes do not count.
 _Avoid_: Frontmatter (implies bare `---`, which is not valid Typst), metadata
 
 **Reserved property**:
@@ -217,7 +217,7 @@ A language the vault's notes are checked in, chosen in its workspace settings; n
 _Avoid_: Dictionary (the downloaded files, or the user's own words)
 
 **Property type**:
-What a property key holds in the whole vault: checkbox, date, date and time, list, number or text. It is worked out from the notes unless the user chose it, and it never changes what is in a note.
+What a property key holds in the whole vault: checkbox, date, date and time, list, number or text. It is worked out from the notes unless the user chose it, and it never changes what is in a note. The user chooses it in the menu of a property's icon, and it is kept in `.rocky/properties.json`. Without that it is the key's type in Obsidian (`.obsidian/types.json`, which Rocky only reads), else the one most notes use; hidden notes do not count. A value that does not fit is edited as text, with a warning. A reserved property has none.
 _Avoid_: Kind, format
 
 ## Architecture
