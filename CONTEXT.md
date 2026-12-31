@@ -99,7 +99,7 @@ The window with the ribbon and the sidebars, which opens the vault. Closing it c
 _Avoid_: Parent window, first window
 
 **Extra window**:
-A desktop window beside the main one, on the same vault, with only a main zone. "Open in new window" makes one. It is kept in the vault's layout and closes with its last tab, or with the main window (ADR-0046).
+A desktop window beside the main one, on the same vault, with only a main zone. "Open in new window" makes one, and so does dragging a tab out of every window or its "Move to new window". It is kept in the vault's layout and closes with its last tab, or with the main window (ADR-0046).
 _Avoid_: Pop-out, popup, child window, secondary window
 
 **Window frame**:
