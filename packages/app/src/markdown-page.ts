@@ -7,10 +7,7 @@ import { hasUrlScheme } from "@rocky/editor"
 import type { Construct } from "codemirror-obsidian-md/editor"
 import { toDom } from "hast-util-to-dom"
 import { render as renderMath } from "katex"
-import {
-  HIGHLIGHT_COLORS,
-  remarkObsidianCallouts,
-} from "remark-obsidian-md/syntax"
+import { remarkObsidianCallouts } from "remark-obsidian-md/syntax"
 import remarkRehype, { type Options as RehypeOptions } from "remark-rehype"
 import { unified } from "unified"
 
@@ -20,6 +17,7 @@ import { imageMimeType } from "./image-tab.tsx"
 import { LATEX_LIMITS } from "./latex-limits.ts"
 import { diagramPicture, isDiagram } from "./markdown-diagrams.ts"
 import { type EmbedPlugins, embedReaders } from "./markdown-embeds.ts"
+import { readHighlight } from "./markdown-highlights.ts"
 import { formattingOf } from "./markdown-html.ts"
 import pageStyle from "./markdown-page.css?inline"
 import { markdownTree } from "./markdown-parse.ts"
@@ -371,12 +369,8 @@ class NoteReader {
   }
 
   private highlight(part: Part, inTable: boolean): Part {
-    const inside = (part.value ?? "").slice(2, -2)
-    const first = String.fromCodePoint(inside.codePointAt(0) ?? 0)
-    const color = (HIGHLIGHT_COLORS as Record<string, string>)[first]
-    const children = part.children
-      ? this.read(part, inTable)
-      : lines(inside.slice(color ? first.length : 0))
+    const { color, text: inside } = readHighlight(part.value ?? "")
+    const children = part.children ? this.read(part, inTable) : lines(inside)
     return {
       ...element("mark", undefined, children),
       data: {

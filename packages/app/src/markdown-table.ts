@@ -33,6 +33,7 @@ import {
 import { type Construct, constructsField } from "codemirror-obsidian-md/editor"
 
 import { frontmatterLength } from "./frontmatter.ts"
+import { readHighlight } from "./markdown-highlights.ts"
 import { formattingOf } from "./markdown-html.ts"
 import {
   type Align,
@@ -683,10 +684,7 @@ class TableView {
       case "obsidianComment":
         return
       case "obsidianHighlight":
-        this.element("mark", "", parent).textContent = value.replace(
-          /^==|==$/g,
-          "",
-        )
+        this.drawHighlight(value, parent)
         return
       case "obsidianFootnote":
       case "footnoteReference":
@@ -705,6 +703,13 @@ class TableView {
     else if (node.type === "link" || node.type === "linkReference")
       this.drawNodes(node.children, parent)
     else parent.append("alt" in node && node.alt ? node.alt : value)
+  }
+
+  private drawHighlight(value: string, parent: HTMLElement) {
+    const { color, text } = readHighlight(value)
+    const mark = this.element("mark", "", parent)
+    mark.textContent = text
+    if (color) mark.dataset.highlight = color
   }
 
   // The cell being written

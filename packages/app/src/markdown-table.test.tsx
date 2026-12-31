@@ -200,6 +200,20 @@ describe("a table in a Markdown note", () => {
     )
   })
 
+  it("draws a highlight in its colour, without the emoji that gives it", async () => {
+    await press("| a |\n|---|\n| ==🔴red== ==plain== |\n\n¦", "")
+    const marks = [...document.querySelectorAll("td mark")]
+    expect(
+      marks.map((mark) => [
+        mark.textContent,
+        mark.getAttribute("data-highlight"),
+      ]),
+    ).toEqual([
+      ["red", "red"],
+      ["plain", null],
+    ])
+  })
+
   it("takes the note's new text into the cell being written", async () => {
     openTab()
     const user = userEvent.setup()
