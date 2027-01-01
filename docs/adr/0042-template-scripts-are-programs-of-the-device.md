@@ -6,7 +6,11 @@ status: accepted
 
 A template can have a script that works out values for it. Users want to write it in the language they know, so Rocky does not run the code itself: on the desktop it starts the program that the device has set for the script's extension (`node` for `.js` at first), gives it the new note's details as JSON on standard input, and reads JSON from its standard output. To ask the user something or read a note, every language uses the same small HTTP API on `127.0.0.1`. Templates without a script never run code, on any platform.
 
+**Amended by [ADR-0047](0047-javascript-scripts-run-isolated-in-rocky.md):** scripts in `.js` and `.ts` are no longer programs. They run isolated inside Rocky, on every platform. What is here is about all others.
+
 Such a program can do whatever the user can. Rocky does not try to limit it: the power is the user's, and so is the choice of what to run. Rocky only makes sure that it is a choice: the plugin is off by default, that each device sets its own commands, never the vault, and that a script is shown and approved on each device before it first runs and whenever it changes.
+
+**The user's own commands** can run a script of the vault, or a command line for the system's shell. Such a line is kept in the vault's settings with its command, unlike the program for each extension, so a synced vault can bring one. It is still the user's choice on each device: the exact line is shown and approved there before it first runs, and whenever it changes. What is in a note reaches it only as input, never as part of the line.
 
 ## Considered Options
 
