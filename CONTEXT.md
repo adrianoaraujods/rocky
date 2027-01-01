@@ -213,7 +213,7 @@ The tool that lists the headings of the focused note, or a PDF's own table of co
 _Avoid_: Contents, summary, table of contents (as the tool's name)
 
 **Hidden file**:
-A file or folder whose name starts with a dot, or that is inside such a folder. It is in the vault index, but the tree and search leave it out unless the user asks for it, with one choice for the tree (and the folders a file can be moved to) and another for search, quick open and the link picker.
+A file or folder whose name starts with a dot or that the user chose to hide, or that is inside such a folder. The choice is kept in the settings of the folder it is in, and made there or in its own folder settings. It is in the vault index, but the tree and search leave it out unless the user asks for it, with one choice for the tree (and the folders a file can be moved to) and another for search, quick open and the link picker.
 _Avoid_: Ignored file (an ignore pattern takes a file out of the index)
 
 **Writing menu**:
@@ -225,8 +225,12 @@ Any file in the vault's templates folder (`Templates`, unless the workspace sett
 _Avoid_: Profile, Typst template (a Typst file that notes import)
 
 **Template script**:
-A program next to a template, with its name (`Meeting.py` for `Meeting.md`), that works out values for it: it reads the new file's details as JSON and prints a JSON object, whose keys are more names for the template's marks. While it runs, it can ask the user questions and read notes, over a local API with a key of that run ([docs/template-scripts.md](docs/template-scripts.md)); cancelling a question stops it. It runs on the desktop only, once the user has approved its text on that device, and is asked about again whenever that changes. The device's settings say which program runs each extension. A template has one script at most, and one with a script makes nothing where that cannot run. A script is not listed as a template. Template scripts are a built-in plugin, off by default ([ADR-0042](docs/adr/0042-template-scripts-are-programs-of-the-device.md)).
+Code next to a template, with its name (`Meeting.js` for `Meeting.md`), that works out values for it: it gets the new file's details and gives back an object, whose keys are more names for the template's marks, and whose `rocky` key can set the file's name, places, text and properties. While it runs, it can ask the user questions and read notes ([docs/template-scripts.md](docs/template-scripts.md)); cancelling a question stops it. It is an **isolated script** or a **program**, by its extension. An isolated script, in `.js` or `.ts`, runs inside Rocky on every platform, without access to the app or the device ([ADR-0047](docs/adr/0047-javascript-scripts-run-isolated-in-rocky.md)). A program, in any other language, runs on the desktop only, once the user has approved its text on that device, and is asked about again whenever that changes; the device's settings say which program runs each extension. A template has one script at most, and one with a script makes nothing where that cannot run. A script is not listed as a template. Template scripts are a built-in plugin, off by default ([ADR-0042](docs/adr/0042-template-scripts-are-programs-of-the-device.md)).
 _Avoid_: Macro, plugin
+
+**Custom command**:
+A command that the user made in the workspace settings, with a name, an action and, if wanted, a destination and a shortcut. Its action is a template to use, a script of the vault to run, or a command line for the system's shell. It is in the command palette and among the shortcuts as every other command, and is disabled, with the reason, where it cannot run. It is kept in the vault, but each device approves a command line before running it ([ADR-0042](docs/adr/0042-template-scripts-are-programs-of-the-device.md)).
+_Avoid_: Macro (several actions in a row, which Rocky does not have), script
 
 **Spelling language**:
 A language the vault's notes are checked in, chosen in its workspace settings; none at first. A word is misspelled when no chosen language has it, in the prose of a note only. Each device downloads the language's dictionary once and keeps it in its own data, never in the vault ([ADR-0044](docs/adr/0044-spelling-with-hunspell-dictionaries-in-a-worker.md)).
