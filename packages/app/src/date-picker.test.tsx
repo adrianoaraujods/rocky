@@ -1,4 +1,4 @@
-import type { NoteProperties, Property } from "@rocky/client"
+import type { Client, NoteProperties, Property } from "@rocky/client"
 import {
   cleanup,
   fireEvent,
@@ -12,6 +12,7 @@ import { useState } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { PropertiesPanel } from "./properties-panel.tsx"
+import { PropertyTypesProvider } from "./property-types.tsx"
 
 const systemZone = process.env.TZ
 afterEach(() => {
@@ -43,6 +44,7 @@ function Note({
   }
   return (
     <PropertiesPanel
+      onMove={() => {}}
       read={read}
       readOnly={readOnly}
       onTyped={onTyped}
@@ -54,8 +56,26 @@ function Note({
   )
 }
 
+/** A note without properties, in a vault where `due` holds dates. */
+async function openEmpty() {
+  const client: Partial<Client> = {
+    propertyTypes: async () => [{ key: "due", notes: 2, used: "date" }],
+  }
+  render(
+    <PropertyTypesProvider
+      client={client as Client}
+      vault={{ kind: "browser", name: "Vault" }}
+      revision={0}
+    >
+      <Note initial={[]} />
+    </PropertyTypesProvider>,
+  )
+  await userEvent.type(field("New property name"), "due")
+  await waitFor(() => expect(pickerOf("due")).not.toBeNull())
+}
+
 const field = (name: string) =>
-  screen.getByRole<HTMLInputElement>("textbox", { name })
+  screen.getByLabelText<HTMLInputElement>(name, { exact: true })
 const pickerOf = (name: string) =>
   screen.queryByRole("button", { name: `Pick a date for ${name}` })
 
@@ -100,15 +120,15 @@ describe("the calendar of a property", () => {
     expect(pickerOf("due")).toBeNull()
   })
 
-  it("comes and goes as a date is typed", async () => {
+  it("comes once a date is entered", async () => {
     const user = userEvent.setup()
     render(<Note initial={due("2026-02-3")} />)
     await user.type(field("due"), "0")
     expect(pickerOf("due")).toBeNull()
     await user.clear(field("due"))
     await user.type(field("due"), "2026-03-02")
-    expect(pickerOf("due")).not.toBeNull()
     await user.keyboard("{Enter}")
+    expect(pickerOf("due")).not.toBeNull()
     expect(save).toHaveBeenCalledExactlyOnceWith(due("2026-03-02"))
   })
 
@@ -186,6 +206,7 @@ describe("the calendar of a property", () => {
     const user = userEvent.setup()
     const note = (value: string) => (
       <PropertiesPanel
+        onMove={() => {}}
         read={{
           properties: due(value),
           title: null,
@@ -209,8 +230,8 @@ describe("the calendar of a property", () => {
 
   it("asks for the day of a time, and Escape puts a new value back", async () => {
     const user = userEvent.setup()
-    render(<Note initial={[]} />)
-    const calendar = await openPicker("the new property")
+    await openEmpty()
+    const calendar = await openPicker("due")
     const time = within(calendar).getByRole("textbox", { name: "Time" })
     await user.type(time, "09:05{Enter}")
     expect(within(calendar).getByRole("alert").textContent).toContain("day")
@@ -218,7 +239,7 @@ describe("the calendar of a property", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
 
     await user.type(field("New property value"), "2026-12-24")
-    const again = await openPicker("the new property")
+    const again = await openPicker("due")
     await user.type(
       within(again).getByRole("textbox", { name: "Time" }),
       "14:30{Escape}",
@@ -277,8 +298,7 @@ describe("the calendar of a property", () => {
 
   it("fills the value of a new property, with the time typed first", async () => {
     const user = userEvent.setup()
-    render(<Note initial={[]} />)
-    await user.type(field("New property name"), "due")
+    await openEmpty()
     const calendar = await openPicker("due")
     await user.type(
       within(calendar).getByRole("textbox", { name: "Time" }),
@@ -295,13 +315,17 @@ describe("the calendar of a property", () => {
     expect(save).toHaveBeenCalledExactlyOnceWith(due(`${day}T09:05`))
   })
 
-  it("is not offered for a new value that is no date, or a list", async () => {
+  it("is offered for a new value only while the key or the value is a date", async () => {
     const user = userEvent.setup()
-    render(<Note initial={[]} />)
-    expect(pickerOf("the new property")).not.toBeNull()
+    await openEmpty()
     await user.type(field("New property value"), "soon")
-    expect(pickerOf("the new property")).toBeNull()
+    expect(pickerOf("due")).toBeNull()
     await user.clear(field("New property value"))
+    expect(pickerOf("due")).not.toBeNull()
+    await user.clear(field("New property name"))
+    expect(pickerOf("the new property")).toBeNull()
+    await user.type(field("New property value"), "2026-12-24")
+    expect(pickerOf("the new property")).not.toBeNull()
     await user.type(field("New property name"), "tags")
     expect(pickerOf("tags")).toBeNull()
   })

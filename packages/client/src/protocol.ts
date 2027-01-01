@@ -7,12 +7,19 @@ import type {
   ChildNote,
   ClientErrorCode,
   DrawingConversion,
+  FolderChanges,
+  FolderDetails,
   Heading,
   LinkResolution,
-  ParentResolution,
   LinkRewrite,
+  MadeFile,
+  NoteInEditor,
   NoteProperties,
   NoteSummary,
+  PropertyHiding,
+  PropertyType,
+  PropertyTypes,
+  PropertyUse,
   SheetBacklink,
   Unreadable,
   UnreadLinks,
@@ -20,6 +27,7 @@ import type {
   Property,
   SearchResult,
   Snippet,
+  TemplateInsertion,
   Trash,
   VaultDelta,
   VaultRef,
@@ -46,11 +54,29 @@ export type Calls = {
     args: [folder: string, name: string, text: string]
     result: string
   }
+  copyFile: { args: [path: string]; result: string }
+  createFromTemplate: {
+    args: [template: string, folder: string, name: string, now: string]
+    result: MadeFile
+  }
+  insertTemplate: {
+    args: [template: string, note: NoteInEditor, now: string]
+    result: TemplateInsertion
+  }
   createFolder: { args: [folder: string, name: string]; result: string }
   rename: { args: [path: string, name: string]; result: string }
   moveTo: { args: [path: string, folder: string]; result: string }
+  newNoteTemplate: {
+    args: [place: string, documentType?: string]
+    result: string | null
+  }
+  folderSettings: { args: [folder: string]; result: FolderDetails }
+  changeFolderSettings: {
+    args: [folder: string, changes: FolderChanges]
+    result: undefined
+  }
   createChildNote: {
-    args: [parent: string, name: string]
+    args: [parent: string, name: string, template?: string, now?: string]
     result: ChildNote
   }
   drawingConversion: {
@@ -81,6 +107,7 @@ export type Calls = {
     result: string
   }
   trash: { args: [path: string]; result: undefined }
+  addClone: { args: [path: string, place: string]; result: ChildNote }
   removeClone: {
     args: [path: string, parent: string]
     result: undefined
@@ -91,13 +118,22 @@ export type Calls = {
     args: [from: string, target: string]
     result: LinkResolution
   }
-  resolveParent: {
-    args: [from: string, target: string]
-    result: ParentResolution
-  }
   linkTarget: { args: [from: string, path: string]; result: string }
   noteHeadings: { args: [path: string]; result: Heading[] }
   listNotes: { args: []; result: NoteSummary[] }
+  listProperties: { args: []; result: PropertyUse[] }
+  propertyTypes: { args: []; result: PropertyTypes[] }
+  setPropertyHidden: {
+    args: [key: string, hidden: PropertyHiding | null]
+    result: undefined
+  }
+  setPropertyType: {
+    args: [key: string, type: PropertyType | null]
+    result: undefined
+  }
+  readDictionary: { args: []; result: string[] }
+  addWord: { args: [word: string]; result: undefined }
+  removeWord: { args: [word: string]; result: undefined }
   search: { args: [query: string]; result: SearchResult[] }
   pendingText: { args: [documentType: string]; result: string[] }
   contentHash: { args: [path: string]; result: string | null }

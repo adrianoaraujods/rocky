@@ -5,3 +5,4 @@ export {
   vaultFileReader,
 } from "./vault-files.ts"
 export { SignIn, type SignInProps } from "./sign-in.tsx"
+export { type AppWindows, joinMain } from "./windows/messages.ts"

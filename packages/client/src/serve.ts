@@ -43,11 +43,13 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "NotANote",
   "InvalidPath",
   "InvalidProperties",
+  "InvalidWord",
   "Storage",
   "InvalidName",
   "AlreadyExists",
   "DuplicateName",
   "UnknownNoteType",
+  "InvalidTemplate",
   "LinksNotUpdated",
   "PermissionDenied",
 ])
@@ -180,12 +182,24 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().createNote(...request.args)
       case "createFile":
         return open().createFile(...request.args)
+      case "copyFile":
+        return open().copyFile(...request.args)
+      case "createFromTemplate":
+        return open().createFromTemplate(...request.args)
+      case "insertTemplate":
+        return open().insertTemplate(...request.args)
       case "createFolder":
         return open().createFolder(...request.args)
       case "rename":
         return open().rename(...request.args)
       case "moveTo":
         return open().moveTo(...request.args)
+      case "newNoteTemplate":
+        return open().newNoteTemplate(...request.args)
+      case "folderSettings":
+        return open().folderSettings(...request.args)
+      case "changeFolderSettings":
+        return open().changeFolderSettings(...request.args)
       case "createChildNote":
         return open().createChildNote(...request.args)
       case "drawingConversion":
@@ -214,6 +228,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return (await loaded()).writeProperties(...request.args)
       case "trash":
         return open().trash(...request.args)
+      case "addClone":
+        return open().addClone(...request.args)
       case "removeClone":
         return open().removeClone(...request.args)
       case "trashed":
@@ -222,14 +238,26 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().restore(...request.args)
       case "resolveLink":
         return open().resolveLink(...request.args)
-      case "resolveParent":
-        return open().resolveParent(...request.args)
       case "linkTarget":
         return open().linkTarget(...request.args)
       case "noteHeadings":
         return open().noteHeadings(...request.args)
       case "listNotes":
         return open().listNotes()
+      case "listProperties":
+        return open().listProperties()
+      case "propertyTypes":
+        return open().propertyTypes()
+      case "setPropertyType":
+        return open().setPropertyType(...request.args)
+      case "setPropertyHidden":
+        return open().setPropertyHidden(...request.args)
+      case "readDictionary":
+        return open().readDictionary()
+      case "addWord":
+        return open().addWord(...request.args)
+      case "removeWord":
+        return open().removeWord(...request.args)
       case "search":
         return open().search(...request.args)
       case "pendingText":

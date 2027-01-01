@@ -522,6 +522,23 @@ const phone = (
   drawer?: SidebarEdge,
 ) => drop(state, tabId, x, y, undefined, { ...PHONE, drawer })
 
+describe("in a window beside the main one", () => {
+  it("makes no sidebar at its edges", () => {
+    const state = twoPanels()
+    const geometry = { ...geometryOf(state, DESKTOP), mainOnly: true }
+    const at = (x: number, y: number) =>
+      resolveDrop({
+        point: { x, y },
+        geometry,
+        state,
+        tabId: "A.typ",
+        tools: TOOLS,
+      }).target?.label
+    expect(at(1278, 400)).toBe("Split right")
+    expect(at(1000, 718)).toBe("Split down")
+  })
+})
+
 describe("on a phone", () => {
   it("shows an edge drop as the drawer it opens", () => {
     const result = phone(onePanel(), "A.typ", 495, 400)
@@ -549,5 +566,130 @@ describe("on a phone", () => {
     expect(phone(state, "tool:search", 300, 780, "left").target?.label).toBe(
       "Split down",
     )
+  })
+})
+
+const over = (
+  state: LayoutState,
+  x: number,
+  y: number,
+  {
+    path = "New.typ",
+    taken,
+    frame = DESKTOP,
+  }: { path?: string; taken?: string; frame?: WindowFrame } = {},
+) =>
+  resolveDrop({
+    point: { x, y },
+    geometry: geometryOf(state, frame),
+    state,
+    tools: TOOLS,
+    opens: {
+      action: (at) => ({
+        type: "openPluginFile",
+        pluginId: "code",
+        documentType: "code",
+        file: { path, name: path },
+        keep: true,
+        at,
+      }),
+      taken: () => taken,
+    },
+  })
+
+const titles = (state: LayoutState) =>
+  state.main.panels.map(({ tabs }) => tabs.map(({ id }) => id))
+
+const opened = (state: LayoutState, result: DropResult) =>
+  layout(state, result.target!.action)
+
+describe("opening what is dragged from the file tree", () => {
+  it("opens at the place in a strip", () => {
+    const state = twoPanels()
+    const result = over(state, 450, 60)
+    expect(result.target?.label).toBe("Open here")
+    expect(result.target?.line?.x).toBe(475.5)
+    expect(titles(opened(state, result))).toEqual([
+      ["A.typ", "New.typ", "B.typ"],
+      ["C.typ"],
+    ])
+  })
+
+  it.each([
+    [390, 400, "Open to the left", [["New.typ"], ["A.typ"]]],
+    [1270 - 30, 400, "Open to the right", [["A.typ"], ["New.typ"]]],
+    [800, 100, "Open above", [["New.typ"], ["A.typ"]]],
+    [800, 690, "Open below", [["A.typ"], ["New.typ"]]],
+  ])("opens in a new panel at %i, %i: %s", (x, y, label, panels) => {
+    const state = onePanel()
+    const result = over(state, x, y)
+    expect(result.target?.label).toBe(label)
+    expect(titles(opened(state, result))).toEqual(panels)
+    expect(result.target?.preview).toEqual(landed(state, result))
+  })
+
+  it("opens in the middle, unless what is there takes it", () => {
+    const state = onePanel()
+    const opens = over(state, 800, 400)
+    expect(opens.target?.label).toBe("Open here")
+    expect(titles(opened(state, opens))).toEqual([["A.typ", "New.typ"]])
+
+    const taken = over(state, 800, 400, { taken: "Insert link" })
+    expect(taken.target).toBeUndefined()
+    expect(taken.content?.label).toBe("Insert link")
+  })
+
+  it("leaves more of the middle to what takes it", () => {
+    const state = onePanel()
+    expect(over(state, 800, 180).target?.label).toBe("Open above")
+    const taken = { taken: "Insert link" }
+    expect(over(state, 800, 180, taken).content).toBeDefined()
+    expect(over(state, 800, 100, taken).target?.label).toBe("Open above")
+  })
+
+  it("opens as a tab near an edge when there is no room for a panel", () => {
+    const state = after(
+      initialLayout(TOOLS),
+      LEFT,
+      ...open("A"),
+      SPLIT,
+      SPLIT,
+      SPLIT,
+    )
+    expect(state.main.panels).toHaveLength(4)
+    const [first] = windowRects(state, DESKTOP).panels.values()
+    const result = over(state, first.x + 5, first.y + first.height / 2, {
+      taken: "Insert link",
+    })
+    expect(result.target?.label).toBe("Open here")
+    expect(titles(opened(state, result))[0]).toEqual(["A.typ", "New.typ"])
+  })
+
+  it("opens in a sidebar at the window's edge", () => {
+    const state = onePanel()
+    const result = over(state, 1278, 400)
+    expect(result.target?.label).toBe("Open in a new right sidebar")
+    const next = opened(state, result)
+    expect(next.sidebars.right?.panels[0].tabs[0].id).toBe("New.typ")
+    expect(over(next, 1278, 400, { path: "B.typ" }).target?.label).toBe(
+      "Open in the right sidebar",
+    )
+  })
+
+  it("shows a file that is open where it is dropped, and keeps it", () => {
+    const state = twoPanels()
+    const moved = over(state, 1050, 400, { path: "A.typ" })
+    expect(titles(opened(state, moved))).toEqual([
+      ["B.typ"],
+      ["C.typ", "A.typ"],
+    ])
+
+    // On its own panel it only comes to the front.
+    const shown = over(state, 600, 400, { path: "A.typ" })
+    expect(shown.target?.label).toBe("Open here")
+    const next = opened(state, shown)
+    expect(titles(next)).toEqual(titles(state))
+    expect(next.main.panels[0].activeTabId).toBe("A.typ")
+    expect(next.focusedPanelId).toBe(state.main.panels[0].id)
   })
 })

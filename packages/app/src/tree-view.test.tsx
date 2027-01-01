@@ -1,6 +1,7 @@
 import {
   type Client,
   ClientError,
+  type FolderChanges,
   type TreeNode,
   type WorkspaceSettings,
 } from "@rocky/client"
@@ -13,15 +14,30 @@ import {
   waitFor,
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { FileMenuContext } from "./file-menu.tsx"
 import { validatePluginManifest } from "./plugins.ts"
+import { localTime } from "./templates.ts"
+import {
+  type FileToFill,
+  type TemplateScripts,
+  ScriptCancelled,
+  TemplateScriptsContext,
+} from "./template-scripts.tsx"
 import { OPEN_AFTER_MS } from "./use-tree-drag.ts"
-import { VaultSidebar, type VaultSidebarProps } from "./vault-sidebar.tsx"
+import {
+  type SidebarActions,
+  VaultSidebar,
+  type VaultSidebarProps,
+} from "./vault-sidebar.tsx"
 
 afterEach(() => {
-  vi.useRealTimers()
   cleanup()
+  // Base UI has one frame at a time for all its parts: when a faked one never
+  // comes, no menu opens in the tests after it.
+  if (vi.isFakeTimers()) vi.runOnlyPendingTimers()
+  vi.useRealTimers()
 })
 
 const settings: WorkspaceSettings = {
@@ -39,7 +55,7 @@ const parent = (path: string) =>
 const join = (folder: string, name: string) =>
   folder ? `${folder}/${name}` : name
 
-/** A vault in memory: folders end in `/`, and `clones` names extra parents. */
+/** A vault in memory: folders end in `/`, and `clones` names a folder that shows a file too. */
 function memoryVault(
   paths: string[],
   {
@@ -48,7 +64,13 @@ function memoryVault(
   }: { clones?: Record<string, string>; broken?: boolean } = {},
 ) {
   const calls: string[] = []
-  const vault = { paths, broken, calls }
+  const vault = {
+    paths,
+    broken,
+    calls,
+    /** The template of new notes, by the place they are made in. */
+    templates: {} as Record<string, string>,
+  }
   function nodesIn(folder: string): TreeNode[] {
     const own = vault.paths
       .map((path) => path.replace(/\/$/, ""))
@@ -117,6 +139,40 @@ function memoryVault(
       vault.paths = [...vault.paths, path]
       return path
     },
+    async copyFile(path: string) {
+      calls.push(`copy ${path}`)
+      const copy = path.replace(/(?<=[^/])(\.[^./]*)?$/, " 1$1")
+      vault.paths = [...vault.paths, copy]
+      return copy
+    },
+    async checkFromTemplate(template: string, place: string, name: string) {
+      const path = join(place, name + /\.[^.]*$/.exec(template)?.[0])
+      if (vault.paths.includes(path))
+        throw new ClientError("AlreadyExists", `${path} already exists`)
+    },
+    async createFromTemplate(
+      template: string,
+      folder: string,
+      name: string,
+      now: string,
+      values?: string,
+    ) {
+      if (name === "Broken")
+        throw new ClientError("InvalidTemplate", `line 3: "x" is not known`)
+      const path = join(folder, name + /\.[^.]*$/.exec(template)?.[0])
+      if (vault.paths.includes(path))
+        throw new ClientError("AlreadyExists", `${path} already exists`)
+      calls.push(
+        `${template} makes ${path} on ${now}${values ? ` with ${values}` : ""}`,
+      )
+      vault.paths = [...vault.paths, path]
+      return { path }
+    },
+    newNoteTemplate: async (place: string) => vault.templates[place] ?? null,
+    async changeFolderSettings(folder: string, changes: FolderChanges) {
+      calls.push(`set ${folder || "/"} ${JSON.stringify(changes)}`)
+      if (vault.broken) throw new Error("no disk")
+    },
     async createFolder(folder: string, name: string) {
       vault.paths = [...vault.paths, `${join(folder, name)}/`]
       return join(folder, name)
@@ -158,7 +214,13 @@ const files = [
 async function show(
   setup: ReturnType<typeof memoryVault>,
   props: Partial<VaultSidebarProps> = {},
-  { asItStarts = false } = {},
+  {
+    asItStarts = false,
+    valuesFor = async () => ({ now: localTime(new Date()) }),
+  }: {
+    asItStarts?: boolean
+    valuesFor?: TemplateScripts["valuesFor"]
+  } = {},
 ) {
   const opened: (string | undefined)[] = []
   const all: VaultSidebarProps = {
@@ -168,7 +230,18 @@ async function show(
     onRootChange: () => {},
     ...props,
   }
-  const view = render(<VaultSidebar {...all} />)
+  const scripts = {
+    valuesFor,
+    readCommands: () => {},
+    changeCommands: async () => {},
+  }
+  const view = render(<VaultSidebar {...all} />, {
+    wrapper: ({ children }) => (
+      <TemplateScriptsContext value={scripts}>
+        {children}
+      </TemplateScriptsContext>
+    ),
+  })
   await screen.findByRole("tree")
   // Does nothing while it is disabled, for a tree without folders.
   if (!asItStarts)
@@ -263,6 +336,125 @@ describe("A tree of thousands of rows", () => {
     expect(focused()).toBe("Note 0000")
     fireEvent.scroll(document)
     expect(focused()).toBe("Note 0000")
+  })
+})
+
+/** A closed tree, and what asks it from a button that has the focus. */
+async function outside(paths: string[], root = "") {
+  const setup = memoryVault(paths)
+  const actionsRef: { current: SidebarActions | undefined } = {
+    current: undefined,
+  }
+  const shown = await show(
+    setup,
+    { actionsRef, root, onRootChange: (next) => update({ root: next }) },
+    { asItStarts: true },
+  )
+  const update = (next: Partial<VaultSidebarProps>) =>
+    shown.update({ actionsRef, ...next })
+  const button = document.body.appendChild(document.createElement("button"))
+  onTestFinished(() => button.remove())
+  return {
+    ...shown,
+    update,
+    setup,
+    goTo(path: string) {
+      button.focus()
+      act(() => actionsRef.current?.showEntry(path))
+    },
+  }
+}
+
+describe("Going to an entry from outside the tree", () => {
+  it("opens a folder with those around it, and focuses it", async () => {
+    const { goTo } = await outside(files)
+
+    goTo("Work/Clients")
+    expect(names()).toEqual([
+      "Archive",
+      "Work",
+      "Clients",
+      "Acme",
+      "Ideas",
+      "Plain",
+    ])
+    expect(focused()).toBe("Clients")
+    expect(screen.getByTitle("New folder in Clients")).toBeTruthy()
+
+    // Again, after the focus went elsewhere.
+    goTo("Work/Clients")
+    expect(focused()).toBe("Clients")
+  })
+
+  it("focuses a file, and the folder of a folder note", async () => {
+    const { goTo } = await outside([...files, "Work/Work.typ"])
+
+    goTo("Work/Clients/Acme.typ")
+    expect(focused()).toBe("Acme")
+    goTo("Work/Work.typ")
+    expect(focused()).toBe("Work")
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("keeps the tree's root when the entry is in it, and else goes back to the vault's", async () => {
+    const { goTo } = await outside(files, "Work")
+
+    goTo("Work/Clients")
+    expect(names()).toEqual(["Clients", "Acme", "Ideas"])
+    expect(focused()).toBe("Clients")
+
+    // The root itself has no row.
+    goTo("Work")
+    expect(names()).toContain("Archive")
+    expect(focused()).toBe("Work")
+  })
+
+  it("goes to the closest shown folder of what is hidden", async () => {
+    const { goTo, update } = await outside([
+      ...files,
+      "Work/.drafts/",
+      "Work/.drafts/Plan.typ",
+      ".private/",
+      ".private/Diary.typ",
+    ])
+
+    goTo("Work/.drafts/Plan.typ")
+    expect(focused()).toBe("Work")
+    expect(item("Work").getAttribute("aria-expanded")).toBe("true")
+    expect(screen.getByTitle("New folder in Work")).toBeTruthy()
+
+    // The folder the tree is rooted at has no row.
+    update({ root: "Work" })
+    expect(names()).not.toContain("Work")
+    goTo("Work/.drafts")
+    expect(focused()).toBe("Work")
+
+    // None around it: the top of the vault.
+    update({ root: "Work" })
+    goTo(".private/Diary.typ")
+    expect(focused()).toBe("Archive")
+    expect(screen.queryByRole("alert")).toBeNull()
+
+    goTo("Work/.gone")
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Work/.gone is not in the file tree.",
+    )
+
+    update({ showHidden: true })
+    goTo("Work/.drafts/Plan.typ")
+    expect(focused()).toBe("Plan")
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("says that an entry is no longer there", async () => {
+    const { goTo } = await outside(files)
+
+    goTo("Work/Gone")
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Work/Gone is not in the file tree.",
+    )
+    goTo("Work")
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 })
 
@@ -647,6 +839,28 @@ describe("Names typed in the tree", () => {
     expect(screen.queryByRole("alert")).toBeNull()
   })
 
+  it("leaves the field open that was asked for as a rename was under way", async () => {
+    const setup = memoryVault(files)
+    const { tree } = setup.client
+    const { user } = await show(setup)
+    const waiting: (() => void)[] = []
+    setup.client.tree = async () => {
+      await new Promise<void>((resolve) => waiting.push(resolve))
+      return tree.call(setup.client)
+    }
+    await user.click(screen.getByRole("button", { name: "Rename Ideas" }))
+    await user.keyboard("Thoughts{Enter}")
+    await waitFor(() => expect(setup.calls).not.toEqual([]))
+
+    await user.click(screen.getByRole("button", { name: "Rename Work" }))
+    await act(async () => waiting.forEach((answer) => answer()))
+
+    await screen.findByRole("button", { name: "Rename Thoughts" })
+    expect(
+      screen.getByRole("textbox", { name: "New name for Work" }),
+    ).toBeTruthy()
+  })
+
   it("makes a folder in a closed one, which opens, and goes to it", async () => {
     const { user } = await show(memoryVault(files))
     await user.click(screen.getByRole("button", { name: "Close folder Work" }))
@@ -915,6 +1129,189 @@ describe("New file and New folder", () => {
   })
 })
 
+/** Opens a row's menu in an app with `panelRoom`, which opens notes only. */
+async function openItems(name: string, panelRoom?: boolean) {
+  const opened: unknown[] = []
+  const setup = memoryVault([...files, "Work/Work.typ", "Photo.png"])
+  const user = userEvent.setup()
+  render(
+    <FileMenuContext
+      value={{
+        opensInTab: (path) => path.endsWith(".typ"),
+        openInTab: (...asked) => void opened.push(asked),
+        panelRoom,
+        copyVaultPath: () => {},
+        hasIcon: (path) => path.endsWith(".typ"),
+        changeIcon: () => {},
+      }}
+    >
+      <VaultSidebar
+        client={{ ...setup.client, openFile: async () => {} }}
+        initialVault={{ kind: "folder", path: "/home/me/Notes" }}
+        onOpenNote={() => {}}
+      />
+    </FileMenuContext>,
+  )
+  await screen.findByRole("tree")
+  fireEvent.contextMenu(item(name))
+  const items = await menuItems()
+  return {
+    user,
+    opened,
+    items: items.filter((each) => each?.startsWith("Open")),
+  }
+}
+
+const nameField = (name: string) =>
+  screen.findByRole<HTMLInputElement>("textbox", {
+    name: `New name for ${name}`,
+  })
+
+const opensOutside = async () => {}
+
+describe("Make a copy", () => {
+  it("copies the file, goes to the copy and lets its name be typed over", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    await chooseFrom(user, "Ideas", "Make a copy")
+
+    const input = await nameField("Ideas 1")
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    expect(setup.calls).toEqual(["copy Work/Ideas.typ"])
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 7])
+
+    await user.keyboard("Thoughts{Enter}")
+    await waitFor(() => expect(focused()).toBe("Thoughts"))
+    expect(names()).toContain("Ideas")
+  })
+
+  it("keeps the copy's name and goes to it on Escape", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    await chooseFrom(user, "Ideas", "Make a copy")
+    await nameField("Ideas 1")
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(focused()).toBe("Ideas 1"))
+    expect(setup.calls).toEqual(["copy Work/Ideas.typ"])
+  })
+
+  it("works for files Rocky cannot open, and for names with no extension", async () => {
+    const setup = memoryVault(["disk.iso", ".env"])
+    const { user } = await show(
+      { ...setup, client: { ...setup.client, openFile: opensOutside } },
+      { showHidden: true },
+    )
+    await chooseFrom(user, "disk.iso", "Make a copy")
+    expect((await nameField("disk 1.iso")).value).toBe("disk 1")
+    await user.keyboard("{Escape}")
+    act(() => item(".env").focus())
+    await user.keyboard("{F2}")
+    expect((await nameField(".env")).value).toBe(".env")
+  })
+
+  it("shows a clone's copy next to its home, in a closed folder", async () => {
+    const setup = memoryVault(files, {
+      clones: { "Work/Ideas.typ": "Archive" },
+    })
+    const { user } = await show(setup, {}, { asItStarts: true })
+    await user.click(
+      screen.getByRole("button", { name: "Open folder Archive" }),
+    )
+    await chooseFrom(user, "Ideas, clone", "Make a copy")
+    await nameField("Ideas 1")
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(focused()).toBe("Ideas 1"))
+    expect(item("Ideas 1").dataset.path).toBe("Work/Ideas 1.typ")
+  })
+
+  it("copies nothing when the file's edits cannot be saved, and says so", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup, {
+      onBeforeCopy: async () => {
+        throw new Error("no room on the disk")
+      },
+    })
+    await chooseFrom(user, "Ideas", "Make a copy")
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Ideas could not be copied: no room on the disk",
+    )
+    expect(setup.calls).toEqual([])
+    expect(screen.queryByRole("textbox")).toBeNull()
+  })
+
+  it("leaves alone who types elsewhere by the time a copy is made", async () => {
+    const setup = memoryVault(files)
+    let saved: (() => void) | undefined
+    const saving = new Promise<void>((done) => {
+      saved = done
+    })
+    const { user } = await show(setup, { onBeforeCopy: () => saving })
+    const elsewhere = document.body.appendChild(document.createElement("input"))
+    onTestFinished(() => elsewhere.remove())
+    await chooseFrom(user, "Ideas", "Make a copy")
+    await user.click(elsewhere)
+    saved?.()
+    await waitFor(() => expect(names()).toContain("Ideas 1"))
+    expect(document.activeElement).toBe(elsewhere)
+    expect(screen.getAllByRole("textbox")).toEqual([elsewhere])
+  })
+
+  it("is not in a folder's menu", async () => {
+    await show(memoryVault(files))
+    fireEvent.contextMenu(item("Work"))
+    expect(await menuItems()).not.toContain("Make a copy")
+  })
+})
+
+describe("A folder's settings", () => {
+  it("has the note of the row be its folder note, but not at the top", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    await chooseFrom(user, "Ideas", "Use as folder note")
+    await waitFor(() =>
+      expect(setup.calls).toEqual([`set Work {"index":"Ideas.typ"}`]),
+    )
+    fireEvent.contextMenu(item("Plain"))
+    const top = await screen.findByRole("menuitem", {
+      name: "Use as folder note",
+    })
+    expect(top.getAttribute("aria-disabled")).toBe("true")
+    expect(top.getAttribute("aria-description")).toBe(
+      "The top level has no folder note",
+    )
+  })
+
+  it("tells when they cannot be written", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    setup.vault.broken = true
+    await chooseFrom(user, "Ideas", "Use as folder note")
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Ideas could not be made the folder note: no disk",
+    )
+  })
+
+  it("have a new note start from the folder's template, saved first", async () => {
+    const setup = memoryVault(files)
+    setup.vault.templates = { Work: "Plain.typ" }
+    const notes: unknown[] = []
+    const { user } = await show(setup, {
+      onBeforeCopy: async (path) => void setup.calls.push(`save ${path}`),
+      onOpenNote: (note) => void notes.push(note),
+    })
+    await chooseFrom(user, "Work", "Typst note")
+    await user.keyboard("Plan{Enter}")
+    // Without a text: it has the template's, which is read.
+    await waitFor(() =>
+      expect(notes).toEqual([{ path: "Work/Plan.typ", name: "Plan" }]),
+    )
+    expect(setup.calls).toEqual([
+      "save Plain.typ",
+      expect.stringMatching(/^Plain.typ makes Work\/Plan.typ on \d{4}-/),
+    ])
+  })
+})
+
 describe("A row's menu", () => {
   it("makes things in its folder, from a right click", async () => {
     const { user, opened } = await show(memoryVault(files))
@@ -922,10 +1319,15 @@ describe("A row's menu", () => {
     expect(await menuItems()).toEqual([
       "Typst note",
       "Folder",
+      "Rename…F2",
+      "Move folder to…",
+      "Show also in…",
+      "Change icon",
+      "Folder settings…",
+      "Reorder items…",
       "Collapse all",
       "Root file tree here",
-      "RenameF2",
-      "DeleteDelete",
+      "Delete folderDelete",
     ])
     await user.click(screen.getByRole("menuitem", { name: "Typst note" }))
     expect(focused()).toBe("Typst note name")
@@ -969,11 +1371,164 @@ describe("A row's menu", () => {
     expect(screen.getByRole("menu", { name: "Work" })).toBeTruthy()
   })
 
+  it("starts with the ways to open a file", async () => {
+    const { user, opened, items } = await openItems("Plain", true)
+    expect(items).toEqual(["Open in new tab", "Open to the right"])
+    expect((await menuItems())[0]).toBe("Open in new tab")
+    expect(screen.getByRole("menu").firstElementChild?.role).toBe("menuitem")
+    await user.click(screen.getByRole("menuitem", { name: "Open in new tab" }))
+    fireEvent.contextMenu(item("Plain"))
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Open to the right" }),
+    )
+    expect(opened).toEqual([
+      ["Plain.typ", true],
+      ["Plain.typ", "beside"],
+    ])
+  })
+
+  it("opens a folder's note, and offers nothing for a folder without one", async () => {
+    const { user, opened } = await openItems("Work", true)
+    await user.click(screen.getByRole("menuitem", { name: "Open in new tab" }))
+    expect(opened).toEqual([["Work/Work.typ", true]])
+    cleanup()
+    expect((await openItems("Archive", true)).items).toEqual([])
+  })
+
+  it("leaves out what the app cannot do, and says why it cannot now", async () => {
+    expect((await openItems("Photo.png", true)).items).toEqual([])
+    cleanup()
+    // One panel shows at a time.
+    expect((await openItems("Plain")).items).toEqual(["Open in new tab"])
+    cleanup()
+    await openItems("Plain", false)
+    const beside = screen.getByRole("menuitem", { name: "Open to the right" })
+    expect(beside.getAttribute("aria-disabled")).toBe("true")
+    expect(beside.getAttribute("aria-description")).toBe(
+      "There is no room for another panel",
+    )
+  })
+
   it("deletes the row it is on", async () => {
     const setup = memoryVault(files)
     const { user } = await show(setup)
     await chooseFrom(user, "Ideas", /Delete/)
     await waitFor(() => expect(setup.calls).toEqual(["trash Work/Ideas.typ"]))
+  })
+})
+
+/** The folders the dialog lists, each with its path. */
+const offered = () =>
+  screen.queryAllByRole("listitem").map((entry) => entry.textContent)
+const folderFilter = (name: string) =>
+  screen.findByRole("textbox", { name: `Folder for ${name}` })
+
+describe("Move file to…", () => {
+  it("finds folders by name and by path, and moves the file to the one picked", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    await chooseFrom(user, "Plain", "Move file to…")
+    const input = await folderFilter("Plain")
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    expect(offered()).toEqual([
+      "ArchiveArchive",
+      "WorkWork",
+      "ClientsWork/Clients",
+    ])
+
+    await user.keyboard("work/c")
+    expect(offered()).toEqual(["ClientsWork/Clients"])
+    await user.clear(input)
+    await user.keyboard("clients{Enter}")
+    await waitFor(() =>
+      expect(setup.calls).toEqual(["move Plain.typ to Work/Clients"]),
+    )
+    await waitFor(() => expect(focused()).toBe("Plain"))
+    expect(item("Plain").dataset.path).toBe("Work/Clients/Plain.typ")
+  })
+
+  it("offers the top of the vault by the vault's name, and not where the file is", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    await chooseFrom(user, "Ideas", "Move file to…")
+    await folderFilter("Ideas")
+    expect(offered()).toEqual([
+      "NotesTop level",
+      "ArchiveArchive",
+      "ClientsWork/Clients",
+    ])
+    await user.keyboard("notes{Enter}")
+    await waitFor(() =>
+      expect(setup.calls).toEqual(["move Work/Ideas.typ to /"]),
+    )
+  })
+
+  it("leaves out a folder itself and all it holds, and says when none is left", async () => {
+    const setup = memoryVault([...files, "Work/Work.typ"])
+    const { user } = await show(setup)
+    await chooseFrom(user, "Work", "Move folder to…")
+    await folderFilter("Work")
+    expect(offered()).toEqual(["ArchiveArchive"])
+    cleanup()
+
+    const alone = memoryVault(["Work/", "Work/Clients/"])
+    const again = await show(alone)
+    await chooseFrom(again.user, "Work", "Move folder to…")
+    await folderFilter("Work")
+    expect(offered()).toEqual([])
+    screen.getByText("There is no other folder to move it to")
+  })
+
+  it("lists hidden folders only while the tree shows them", async () => {
+    const paths = [".drafts/", "Work/", "Plain.typ"]
+    const { user } = await show(memoryVault(paths))
+    await chooseFrom(user, "Plain", "Move file to…")
+    await folderFilter("Plain")
+    expect(offered()).toEqual(["WorkWork"])
+    cleanup()
+
+    const shown = await show(memoryVault(paths), { showHidden: true })
+    await chooseFrom(shown.user, "Plain", "Move file to…")
+    await folderFilter("Plain")
+    expect(offered()).toEqual([".drafts.drafts", "WorkWork"])
+  })
+
+  it("goes back to the row on Escape, with nothing moved", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    await chooseFrom(user, "Ideas", "Move file to…")
+    await folderFilter("Ideas")
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(focused()).toBe("Ideas"))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(setup.calls).toEqual([])
+  })
+
+  it("cannot move a clone, as dragging cannot", async () => {
+    await show(memoryVault(files, { clones: { "Work/Ideas.typ": "Archive" } }))
+    fireEvent.contextMenu(item("Ideas, clone"))
+    const move = await screen.findByRole("menuitem", { name: "Move file to…" })
+    expect(move.getAttribute("aria-disabled")).toBe("true")
+    expect(move.getAttribute("aria-description")).toBe(
+      "Only the file itself can be moved, not its clone",
+    )
+  })
+
+  it("moves a folder when asked for its folder note, from outside the tree", async () => {
+    const actionsRef: { current: SidebarActions | undefined } = {
+      current: undefined,
+    }
+    const setup = memoryVault([...files, "Work/Work.typ"])
+    const { user } = await show(setup, { actionsRef })
+    act(() => actionsRef.current?.moveEntry("Work/Work.typ"))
+    await folderFilter("Work")
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(setup.calls).toEqual(["move Work to Archive"]))
+
+    act(() => actionsRef.current?.moveEntry("Gone.typ"))
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Gone.typ is not in the file tree.",
+    )
   })
 })
 
@@ -1156,5 +1711,224 @@ describe("A tree with nothing to show", () => {
     await user.click(screen.getByRole("button", { name: "Try again" }))
 
     expect(await screen.findByRole("treeitem", { name: "Work" })).toBeTruthy()
+  })
+})
+
+describe("New from template", () => {
+  const paths = [
+    ...files,
+    "Templates/",
+    "Templates/Meeting.typ",
+    "Templates/Office/",
+    "Templates/Office/Budget.xlsx",
+    "Templates/.draft.typ",
+  ]
+  const on = { ...settings, enabledPlugins: ["templates", "spreadsheet"] }
+  const command = "New from template…"
+  async function choose(user: User, template: RegExp) {
+    await screen.findByRole("dialog", { name: command })
+    await user.click(screen.getByRole("button", { name: template }))
+  }
+
+  it("lists the templates, and makes a file of the same type in the folder", async () => {
+    const setup = memoryVault(paths)
+    const steps = setup.calls
+    const { user, opened } = await show(setup, {
+      settings: on,
+      onBeforeCopy: async (path) => void steps.push(`save ${path}`),
+      onNoteCreated: (path) => void steps.push(`made ${path}`),
+    })
+    await chooseFrom(user, "Work", command)
+    await screen.findByRole("dialog", { name: command })
+    expect(
+      screen.getAllByRole("listitem").map((entry) => entry.textContent),
+    ).toEqual(["MeetingMeeting.typ", "Budget.xlsxOffice/Budget.xlsx"])
+    await choose(user, /^Meeting/)
+
+    const newName = screen.getByRole("textbox", {
+      name: "Name of the new file from Meeting",
+    })
+    expect(document.activeElement).toBe(newName)
+    await user.type(newName, "Monday.typ{Enter}")
+
+    await waitFor(() => expect(opened).toEqual(["Work/Monday.typ"]))
+    expect(steps).toEqual([
+      "save Templates/Meeting.typ",
+      expect.stringMatching(
+        /^Templates\/Meeting\.typ makes Work\/Monday\.typ on \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/,
+      ),
+      "made Work/Monday.typ",
+    ])
+    await waitFor(() => expect(names()).toContain("Monday"))
+  })
+
+  it("makes a file that is not a note, and opens it in its plugin", async () => {
+    const setup = memoryVault([...paths, "Untitled.xlsx"])
+    const shown: string[] = []
+    const { user } = await show(setup, {
+      settings: on,
+      onOpenPluginFile: (file, plugin) =>
+        void shown.push(`${plugin} ${file.path}`),
+    })
+    await newFile(user, command)
+    await choose(user, /^Budget/)
+    await user.keyboard("{Enter}")
+
+    await waitFor(() => expect(shown).toEqual(["spreadsheet Untitled 2.xlsx"]))
+  })
+
+  it("says at the name what is wrong with the template", async () => {
+    const setup = memoryVault(paths)
+    const { user, opened } = await show(setup, { settings: on })
+    await newFile(user, command)
+    await choose(user, /^Meeting/)
+    await user.keyboard("Broken{Enter}")
+
+    expect((await screen.findByRole("alert")).textContent).toContain("line 3")
+    expect(setup.calls).toEqual([])
+    expect(opened).toEqual([])
+  })
+
+  it("fills it in with what its script gives, and makes nothing without", async () => {
+    const setup = memoryVault(paths)
+    const asked: [string, FileToFill][] = []
+    const results = [
+      async () => ({ now: "2026-03-07T14:05:09", values: '{"a":1}' }),
+      async () => Promise.reject(new Error("Meeting.js failed")),
+      async () => Promise.reject(new ScriptCancelled()),
+    ]
+    const { user } = await show(
+      setup,
+      { settings: on },
+      {
+        valuesFor: async (template, file) => {
+          asked.push([template, file])
+          return (await results.shift()?.()) ?? { now: "" }
+        },
+      },
+    )
+    const make = async (name: string) => {
+      await chooseFrom(user, "Work", command)
+      await choose(user, /^Meeting/)
+      await user.keyboard(`${name}{Enter}`)
+    }
+    await make("Monday")
+    const made =
+      'Templates/Meeting.typ makes Work/Monday.typ on 2026-03-07T14:05:09 with {"a":1}'
+    await waitFor(() => expect(setup.calls).toEqual([made]))
+    expect(asked).toEqual([
+      [
+        "Templates/Meeting.typ",
+        { title: "Monday", folder: "Work", path: "Work/Monday.typ" },
+      ],
+    ])
+
+    await make("Friday")
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Meeting.js failed",
+    )
+    await user.keyboard("{Escape}")
+    // Cancelling is no failure: the field goes, and that is all.
+    await make("Sunday")
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull())
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(setup.calls).toEqual([made])
+  })
+
+  it("runs its script once, for a name that is free", async () => {
+    const setup = memoryVault([...paths, "Untitled.typ", "Untitled 2.typ"])
+    const asked: string[] = []
+    const { user } = await show(
+      setup,
+      { settings: on },
+      {
+        valuesFor: async (_, { path }) => {
+          asked.push(path)
+          return { now: "now" }
+        },
+      },
+    )
+    await newFile(user, command)
+    await choose(user, /^Meeting/)
+    await user.keyboard("Plain{Enter}")
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Plain.typ already exists",
+    )
+    expect(asked).toEqual([])
+
+    await user.clear(screen.getByRole("textbox"))
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(asked).toEqual(["Untitled 3.typ"]))
+    await waitFor(() => expect(names()).toContain("Untitled 3"))
+  })
+
+  it("goes in the folder of the open file when asked from outside", async () => {
+    const setup = memoryVault(paths)
+    const actionsRef: { current: SidebarActions | undefined } = {
+      current: undefined,
+    }
+    const roots: string[] = []
+    const { user } = await show(setup, {
+      settings: on,
+      actionsRef,
+      activePath: "Work/Clients/Acme.typ",
+      onRootChange: (root) => void roots.push(root),
+    })
+    // Another folder has the selection.
+    await user.click(item("Archive"))
+    act(() => actionsRef.current?.newFromTemplate())
+    await choose(user, /^Meeting/)
+    await user.keyboard("Call{Enter}")
+
+    await waitFor(() =>
+      expect(setup.calls[0]).toContain("Work/Clients/Call.typ"),
+    )
+    expect(roots).toEqual([])
+  })
+
+  it("shows the whole vault when the tree does not have the folder", async () => {
+    const setup = memoryVault(paths)
+    const actionsRef: { current: SidebarActions | undefined } = {
+      current: undefined,
+    }
+    const { user, update } = await show(setup, {
+      settings: on,
+      actionsRef,
+      root: "Work",
+      activePath: "Plain.typ",
+      onRootChange: (root) => update({ root }),
+    })
+    act(() => actionsRef.current?.newFromTemplate())
+    await choose(user, /^Meeting/)
+    await user.keyboard("Call{Enter}")
+
+    await waitFor(() => expect(setup.calls[0]).toContain("makes Call.typ"))
+    expect(names()).toContain("Archive")
+  })
+
+  it("says how to make a template when there are none", async () => {
+    const { user } = await show(memoryVault(files), {
+      settings: { ...on, "templates.folder": "/Forms/" },
+    })
+    await chooseFrom(user, "Work", command)
+    const dialog = await screen.findByRole("dialog", { name: command })
+
+    expect(dialog.textContent).toContain("There are no templates")
+    expect(dialog.textContent).toContain(
+      "Put a file in a folder called “Forms”",
+    )
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(focused()).toBe("Work"))
+  })
+
+  it("is not offered while its plugin is off", async () => {
+    const { user } = await show(memoryVault(paths), { settings })
+    await user.click(screen.getByRole("button", { name: "New file" }))
+    await screen.findByRole("menuitem", { name: "Typst note" })
+    expect(screen.queryByRole("menuitem", { name: command })).toBeNull()
+    await user.keyboard("{Escape}")
+    fireEvent.contextMenu(item("Work"))
+    await screen.findByRole("menuitem", { name: "Folder" })
+    expect(screen.queryByRole("menuitem", { name: command })).toBeNull()
   })
 })

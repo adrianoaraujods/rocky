@@ -4,13 +4,14 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
+use crate::folder_items::FolderItem;
 use crate::tree::{Overlay, SAME_NAME_SHOWN, TreeChanges};
 
 impl<S: Storage> Vault<S> {
     /// What changed in [`Vault::tree`] since `since`, the revision of an
     /// earlier answer. All of the tree without one, and when this vault does
     /// not know it, such as one from before the vault was opened again.
-    pub fn tree_since(&mut self, since: Option<&str>) -> TreeChanges {
+    pub fn tree_since(&self, since: Option<&str>) -> TreeChanges {
         let revision = self.tree_revision();
         match since.and_then(|since| self.folders_since(since)) {
             Some(folders) => TreeChanges {
@@ -27,22 +28,8 @@ impl<S: Storage> Vault<S> {
     }
 
     /// The revision that [`Vault::tree_since`] would give now.
-    pub fn tree_revision(&mut self) -> String {
-        self.look_at_clones();
+    pub fn tree_revision(&self) -> String {
         format!("{}:{}", self.told.opening, self.index.place_count())
-    }
-
-    /// Notes which folders list other clones than when this was last called. A
-    /// clone comes and goes with what is said in notes elsewhere.
-    fn look_at_clones(&mut self) {
-        let clones = self.clone_edges();
-        if clones == self.told.clones {
-            return;
-        }
-        let before = std::mem::replace(&mut self.told.clones, clones);
-        for folder in clone_folders(&before).chain(clone_folders(&self.told.clones)) {
-            self.index.touch(&folder);
-        }
     }
 
     /// The folders that list something else since `since`, or `None` when that
@@ -55,9 +42,10 @@ impl<S: Storage> Vault<S> {
         let placed = self.index.placed_since(count.parse().ok()?)?;
         let overlay = Overlay {
             entries: self.index.entries(),
+            notes: self.index.notes(),
+            folders: self.index.folders(),
             children: |folder: &VaultPath| self.index.children(folder),
             same_name: |note: &VaultPath| self.notes_named_as(note),
-            clones: &self.told.clones,
             document_types: &self.types,
         };
         let most = self.index.entries().len() / 2;
@@ -87,9 +75,15 @@ impl<S: Storage> Vault<S> {
             let Some(parent) = path.parent() else {
                 continue;
             };
+            // The folder is listed with what its settings say.
+            if path.name() == FOLDER_FILE {
+                folders.extend(parent.parent());
+            }
             if let Some(name) = self.types.note_name(path) {
                 // The folder is listed with its folder note.
-                if name == parent.name() {
+                let settings = self.index.folders().get(&parent);
+                let chosen = settings.and_then(|settings| settings.index.as_deref());
+                if name == parent.name() || chosen == Some(path.name()) {
                     folders.extend(parent.parent());
                 }
                 // Each note says which others have its name, the first few.
@@ -103,16 +97,25 @@ impl<S: Storage> Vault<S> {
             }
             folders.insert(parent);
         }
-        let mut cloned = false;
         for name in &names {
-            for note in self.notes_with_key(name.clone()) {
-                cloned = cloned || self.told.clones.values().any(|notes| notes.contains(note));
-                folders.extend(note.parent());
-            }
+            let notes = self.notes_with_key(name.clone());
+            folders.extend(notes.filter_map(VaultPath::parent));
         }
-        if cloned {
-            folders.extend(clone_folders(&self.told.clones));
-        }
+        // What is listed otherwise at its home is where it is cloned too.
+        let shows_other = |target: &VaultPath| {
+            placed.contains(target) || target.parent().is_some_and(|home| folders.contains(&home))
+        };
+        let showing: Vec<VaultPath> = self
+            .index
+            .folders()
+            .iter()
+            .filter(|(_, settings)| {
+                let mut targets = settings.items.iter().filter_map(FolderItem::clone_of);
+                targets.any(|target| shows_other(&target))
+            })
+            .map(|(folder, _)| folder.clone())
+            .collect();
+        folders.extend(showing);
         folders
     }
 
@@ -134,25 +137,13 @@ impl<S: Storage> Vault<S> {
     }
 }
 
-/// The folders that list clones, at any depth.
-fn clone_folders(
-    clones: &BTreeMap<VaultPath, Vec<VaultPath>>,
-) -> impl Iterator<Item = VaultPath> + '_ {
-    clones
-        .keys()
-        .flat_map(|parent| [Some(parent.clone()), parent.parent()])
-        .flatten()
-}
-
-/// What was told of the tree so far.
+/// Names what was told of the tree so far.
 #[derive(Default)]
 pub(super) struct Told {
     /// Tells this opening of a vault, or its index since that was last built
     /// anew, from any other, by this program or an earlier run of it: a browser
     /// may still have a tree from then.
     opening: String,
-    /// The [`Vault::clone_edges`] when the tree was last asked for.
-    clones: BTreeMap<VaultPath, Vec<VaultPath>>,
 }
 
 impl Told {
@@ -168,7 +159,6 @@ impl Told {
         let started = 0;
         Self {
             opening: format!("{started:x}.{count}"),
-            clones: BTreeMap::new(),
         }
     }
 }

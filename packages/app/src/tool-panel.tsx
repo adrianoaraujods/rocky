@@ -1,4 +1,4 @@
-// The parts the sidebar tools share (search, backlinks, contents, bookmarks),
+// The parts the sidebar tools share (search, backlinks, outline, bookmarks),
 // so they read as one family and fit any panel: header, rows and messages.
 
 import "./tool-panel.css"
@@ -11,6 +11,7 @@ import {
   useRef,
 } from "react"
 
+import { NoteIcon } from "./note-icons.tsx"
 import { noteNameOf } from "./paths.ts"
 
 const ROW = "[data-tool-row]"
@@ -138,14 +139,33 @@ export function ToolRow({
   )
 }
 
-/** A file's name with its folder beside it, which gives way first. */
-export function FileLabel({ name, folder }: { name: string; folder: string }) {
+/**
+ * The name of the file at `path` with its icon before it and its folder, or
+ * another `detail`, beside it, which gives way first.
+ */
+export function FileLabel({
+  path,
+  file,
+  name,
+  detail = folderOf(path),
+}: {
+  path: string
+  /** Whether it is no note. */
+  file?: boolean
+  name: string
+  detail?: string
+}) {
   return (
     <span className="flex min-w-0 items-baseline gap-2">
+      <NoteIcon
+        path={path}
+        file={file}
+        className="text-muted-foreground size-4 shrink-0 self-center"
+      />
       <span className="max-w-full min-w-0 shrink-0 truncate">{name}</span>{" "}
-      {folder && (
+      {detail && (
         <span className="text-muted-foreground min-w-0 truncate text-xs">
-          {folder}
+          {detail}
         </span>
       )}
     </span>

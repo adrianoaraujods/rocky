@@ -2,6 +2,7 @@ import type { NoteProperties, Property } from "@rocky/client"
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -12,6 +13,7 @@ import { useState } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { PropertiesPanel } from "./properties-panel.tsx"
+import { withMoves } from "./property-moves.ts"
 import type { PropertyLinks } from "./property-links.ts"
 
 afterEach(cleanup)
@@ -38,6 +40,9 @@ function Note({
   const [error, setError] = useState<string>()
   return (
     <PropertiesPanel
+      onMove={(key, before) =>
+        setProperties(withMoves(properties, [{ key, before }]))
+      }
       read={noteWith(properties)}
       readOnly={false}
       writeError={error}
@@ -52,9 +57,117 @@ function Note({
 }
 
 const field = (name: string) =>
-  screen.getByRole<HTMLInputElement>("textbox", { name })
+  screen.getByLabelText<HTMLInputElement>(name, { exact: true })
+
+const panelWith = (inText: boolean, writeError?: string) => (
+  <PropertiesPanel
+    onMove={() => {}}
+    read={noteWith([{ key: "status", value: "draft" }])}
+    readOnly={false}
+    inText={inText}
+    writeError={writeError}
+    onChange={() => {}}
+  />
+)
+
+const grips = () => screen.queryAllByRole("button", { name: /^Options for / })
+const still = (props: { read: NoteProperties; readOnly: boolean }) => (
+  <PropertiesPanel {...props} onMove={() => {}} onChange={() => {}} />
+)
 
 describe("the properties panel", () => {
+  it("beside the header's text, only tells of an edit that failed", () => {
+    const { rerender } = render(panelWith(true))
+    expect(screen.queryByRole("region", { name: "Properties" })).toBeNull()
+
+    rerender(panelWith(true, "disk full"))
+    expect(screen.getByRole("alert").textContent).toContain("disk full")
+    expect(screen.queryByRole("combobox")).toBeNull()
+
+    // What is typed and has no name to be added under waits for the panel.
+    rerender(panelWith(false))
+    fireEvent.change(field("New property value"), { target: { value: "5" } })
+    rerender(panelWith(true))
+    rerender(panelWith(false))
+    expect(field("New property value").value).toBe("5")
+  })
+
+  it.each<[string, Property]>([
+    ["Text", { key: "status", value: "draft" }],
+    ["Text", { key: "status", value: null }],
+    ["Text", { key: "status", value: "" }],
+    // Quoted in the YAML, so it is text.
+    ["Text", { key: "code", value: "5" }],
+    ["Text", { key: "done", value: "true" }],
+    ["Text", { key: "due", value: "2026-02-30" }],
+    ["Text", { key: "about", value: "See [[Ideas]] first" }],
+    ["Number", { key: "rating", value: 0 }],
+    ["Checkbox", { key: "done", value: false }],
+    ["Date", { key: "due", value: "2026-12-30" }],
+    ["Date & time", { key: "due", value: "2026-12-30T14:30" }],
+    ["Link", { key: "up", value: "[[Ideas|My ideas]]" }],
+    ["Link", { key: "site", value: "https://example.com/a" }],
+    ["List", { key: "people", value: ["Ana", "[[Bo]]"] }],
+    ["List", { key: "people", value: [] }],
+    ["Nested values", { key: "size", value: { width: 5 } }],
+    ["Nested values", { key: "up", value: [["Ideas"]] }],
+    ["Title", { key: "title", value: 5 }],
+    ["Aliases", { key: "aliases", value: "Tips" }],
+    ["Icon", { key: "icon", value: "book" }],
+    ["CSS classes", { key: "cssclasses", value: null }],
+    ["Tags", { key: "tags", value: ["work"] }],
+  ])("shows the icon “%s” for %j", (name, property) => {
+    render(<Note initial={[property]} />)
+    const icon = screen.getByLabelText(name)
+    expect(icon.closest("[title]")?.getAttribute("title")).toBe(name)
+    expect(icon.closest("dt")?.textContent).toBe(property.key)
+  })
+
+  it("changes the icon once a value of another type is saved", async () => {
+    const user = userEvent.setup()
+    render(<Note initial={[{ key: "due", value: "soon" }]} />)
+    await user.clear(field("due"))
+    await user.type(field("due"), "2026-12-30")
+    expect(screen.getByLabelText("Text")).toBeTruthy()
+    await user.keyboard("{Enter}")
+    expect(screen.getByLabelText("Date")).toBeTruthy()
+  })
+
+  it("moves a property with Alt+Up and Alt+Down on its icon, which keeps the focus", async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <Note
+        initial={["a", "b", "c"].map((key) => ({ key, value: "draft" }))}
+      />,
+    )
+    const order = () =>
+      [...container.querySelectorAll("dt")].map((name) => name.textContent)
+    const grip = screen.getByRole("button", { name: "Options for a" })
+    act(() => grip.focus())
+    await user.keyboard("{Alt>}{ArrowDown}{/Alt}")
+    expect(order()).toEqual(["b", "a", "c"])
+    expect(document.activeElement).toBe(grip)
+    await user.keyboard("{Alt>}{ArrowDown}{ArrowDown}{/Alt}")
+    expect(order()).toEqual(["b", "c", "a"])
+    expect(document.activeElement).toBe(grip)
+    await user.keyboard("{Alt>}{ArrowUp}{/Alt}{ArrowUp}")
+    expect(order()).toEqual(["b", "a", "c"])
+  })
+
+  it("moves nothing in read mode, or when the header could not be read", () => {
+    const read = noteWith([
+      { key: "a", value: 1 },
+      { key: "b", value: 2 },
+    ])
+    const { rerender } = render(still({ read, readOnly: false }))
+    expect(grips()).toHaveLength(2)
+    rerender(still({ read, readOnly: true }))
+    expect(grips()).toHaveLength(0)
+    const error = { message: "bad", from: 0, to: 1 }
+    rerender(still({ read: { ...read, error }, readOnly: false }))
+    expect(grips()).toHaveLength(0)
+  })
+
   it("saves on Enter without taking focus from the field", async () => {
     const user = userEvent.setup()
     const onSave = vi.fn<(properties: Property[]) => undefined>()
@@ -101,8 +214,7 @@ describe("the properties panel", () => {
 
     await user.clear(field("rating"))
     await user.type(field("rating"), "5{Enter}")
-    await user.clear(field("done"))
-    await user.type(field("done"), "true{Enter}")
+    await user.click(screen.getByRole("checkbox", { name: "done" }))
     expect(onSave).toHaveBeenLastCalledWith([
       { key: "rating", value: 5 },
       { key: "done", value: true },
@@ -194,6 +306,7 @@ describe("the properties panel", () => {
   it("cannot be edited while the header has an error", () => {
     render(
       <PropertiesPanel
+        onMove={() => {}}
         read={{
           ...noteWith([{ key: "a", value: "1" }]),
           error: { message: "unclosed bracket", from: 0, to: 1 },
@@ -224,6 +337,7 @@ describe("the properties panel", () => {
     const onChange = vi.fn<(properties: Property[], key: string) => void>()
     render(
       <PropertiesPanel
+        onMove={() => {}}
         read={{
           ...noteWith([{ key: "title", value: 2024 }]),
           error: { message: "`title` must be text", from: 0, to: 1 },
@@ -260,66 +374,51 @@ describe("the properties panel", () => {
   it("puts the picked link where the brackets were typed, and saves it", async () => {
     const user = userEvent.setup()
     const onSave = vi.fn<(properties: Property[]) => undefined>()
-    type Request = Parameters<NonNullable<PropertyLinks["pick"]>>[1]
-    let asked: { property: string; request: Request } | undefined
+    type Request = Parameters<NonNullable<PropertyLinks["pick"]>>[0]
+    let asked: Request | undefined
     const links: PropertyLinks = {
       resolve: async () => "resolved",
       follow: () => {},
       openWeb: () => false,
-      pick: (property, request) => (asked = { property, request }),
+      pick: (request) => (asked = request),
       watch: () => () => {},
     }
     render(
       <Note
-        initial={[{ key: "parents", value: ["Work"] }]}
+        initial={[{ key: "places", value: ["Work"] }]}
         onSave={onSave}
         links={links}
       />,
     )
 
-    const parents = field("parents")
-    await user.type(parents, ", [[[[")
-    expect(asked?.property).toBe("parents")
+    const places = field("places")
+    await user.type(places, ", [[[[")
+    expect(asked).toBeDefined()
     // The picker takes the focus, which saves nothing.
-    act(() => parents.blur())
+    act(() => places.blur())
     expect(onSave).not.toHaveBeenCalled()
 
     act(() => {
-      asked?.request.insert("Rome, Italy")
-      asked?.request.closed()
+      asked?.insert("[[Rome, Italy]]")
+      asked?.closed()
     })
     expect(onSave).toHaveBeenCalledExactlyOnceWith([
-      { key: "parents", value: ["Work", "Rome, Italy"] },
+      { key: "places", value: ["Work", "[[Rome, Italy]]"] },
     ])
-    expect(document.activeElement).toBe(parents)
-    expect(parents.value).toBe("Work, Rome, Italy")
+    expect(document.activeElement).toBe(places)
+    expect(places.value).toBe("Work, [[Rome, Italy]]")
     const shown = screen.getAllByRole("link").map((link) => link.textContent)
-    expect(shown).toEqual(["Work", "Rome, Italy"])
+    expect(shown).toEqual(["Rome, Italy"])
   })
 
-  it("keeps a single parent with a comma in its name whole", async () => {
-    const user = userEvent.setup()
-    const onSave = vi.fn<(properties: Property[]) => undefined>()
-    render(
-      <Note
-        initial={[{ key: "parents", value: "Rome, Italy" }]}
-        onSave={onSave}
-      />,
-    )
-    await user.type(field("parents"), ", Work{Enter}")
-    expect(onSave).toHaveBeenCalledExactlyOnceWith([
-      { key: "parents", value: ["Rome, Italy", "Work"] },
-    ])
-  })
-
-  it("writes a parent picked before the property had its name as a plain name", async () => {
+  it("adds a link picked before the property had its name", async () => {
     const user = userEvent.setup()
     const onSave = vi.fn<(properties: Property[]) => undefined>()
     const links: PropertyLinks = {
       resolve: async () => "resolved",
       follow: () => {},
       openWeb: () => false,
-      pick: (_property, { insert, closed }) =>
+      pick: ({ insert, closed }) =>
         setTimeout(() => {
           act(() => {
             insert("[[Rome, Italy#Map]]")
@@ -333,9 +432,10 @@ describe("the properties panel", () => {
     await waitFor(() =>
       expect(field("New property value").value).toBe("[[Rome, Italy#Map]]"),
     )
+    // `parents` is a name as any other.
     await user.type(field("New property name"), "parents{Enter}")
     expect(onSave).toHaveBeenCalledExactlyOnceWith([
-      { key: "parents", value: ["Rome, Italy"] },
+      { key: "parents", value: "[[Rome, Italy#Map]]" },
     ])
   })
 

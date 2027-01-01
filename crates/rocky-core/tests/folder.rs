@@ -515,3 +515,36 @@ fn renaming_never_replaces_a_link_that_leads_nowhere() {
     assert!(renamed.is_err());
     assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
 }
+
+#[cfg(unix)]
+#[test]
+fn copying_never_writes_over_or_through_a_link_that_leads_nowhere() {
+    let dir = folder(&[("Ideas.typ", "= Ideas")]);
+    let link = dir.path().join("Ideas 1.typ");
+    std::os::unix::fs::symlink("not there now", &link).unwrap();
+    let mut vault = open(dir.path());
+
+    let copy = pollster::block_on(vault.copy_file(&path("Ideas.typ"))).unwrap();
+
+    assert_eq!(copy, path("Ideas 2.typ"));
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert!(!dir.path().join("not there now").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copied_script_can_still_be_run() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = folder(&[("run.sh", "#!/bin/sh")]);
+    fs::set_permissions(dir.path().join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut vault = open(dir.path());
+
+    pollster::block_on(vault.copy_file(&path("run.sh"))).unwrap();
+
+    let copy = fs::metadata(dir.path().join("run 1.sh")).unwrap();
+    assert_eq!(copy.permissions().mode() & 0o777, 0o755);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("run 1.sh")).unwrap(),
+        "#!/bin/sh"
+    );
+}

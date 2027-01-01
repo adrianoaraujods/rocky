@@ -1,15 +1,12 @@
 import { undo } from "@codemirror/commands"
 import { EditorView } from "@codemirror/view"
 import {
-  type Client,
   ClientError,
-  type LinkRewrite,
+  type PagePrinter,
   type SelectedFilesHost,
-  type TreeNode,
-  type VaultDelta,
   type WindowHost,
 } from "@rocky/client"
-import type { Engine } from "@rocky/engine"
+import type { Engine, PdfExporter, PdfResult } from "@rocky/engine"
 import {
   act,
   cleanup,
@@ -20,14 +17,27 @@ import {
   within,
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import {
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest"
 
 import { App } from "./index.ts"
 import { FRAME_FLUSH_TIMEOUT_MS } from "./plugin-frame.tsx"
-import { BUILT_IN_PLUGINS, validatePluginManifest } from "./plugins.ts"
+import {
+  BUILT_IN_PLUGINS,
+  type PluginPlatform,
+  validatePluginManifest,
+} from "./plugins.ts"
 import { dragTab, layOutWindow } from "./test-drag.ts"
 import { framePort } from "./test-frame.ts"
-import { openInNewTab, splitPanel } from "./test-tools.ts"
+import { openInNewTab, ribbon, splitPanel } from "./test-tools.ts"
+import { encode, memoryVault, SETTINGS, showing } from "./test-vault.ts"
 
 // What an open tab may do to the files of a vault that changes under it:
 // links updated by a rename, a folder that moves, a file written by another
@@ -55,339 +65,10 @@ Object.defineProperties(Range.prototype, {
   getClientRects: { configurable: true, value: () => [textRect] },
 })
 
-async function unused(): Promise<never> {
-  throw new Error("not used by these tests")
-}
-
-const isNote = (path: string) => /\.(typ|md|excalidraw)$/.test(path)
-const encode = (text: string) => new TextEncoder().encode(text)
-const LINK = /\[\[([^\]]+)\]\]|#link\("([^"]+)"\)/g
-
-function mapped(path: string, from: string, to: string): string {
-  if (path === from) return to
-  return path.startsWith(`${from}/`) ? to + path.slice(from.length) : path
-}
-
-const PARENTS = /^parents: \[(.*)\]\n/m
-
-/** The folders that the note `text` says it is a clone in. */
-const parentsIn = (text: string) =>
-  PARENTS.exec(text)?.[1].split(", ").filter(Boolean) ?? []
-
-const stem = (path: string) => path.replace(/\.(typ|md)$/, "")
-
-/** A third-party plugin, allowed in a vault with a `Plan.board`. */
-const BOARDS = JSON.stringify({
-  id: "boards",
-  name: "Boards",
-  version: "1.0.0",
-  apiVersion: 1,
-  platforms: ["desktop", "web", "android"],
-  tier: "sandboxed-ui",
-  entry: "index.html",
-  permissions: ["vault:read", "vault:write"],
-  contributes: {
-    documentTypes: [
-      {
-        id: "board",
-        name: "Board",
-        extensions: [".board"],
-        note: false,
-        view: "frame",
-      },
-    ],
-  },
-})
-
-/** The properties at the top of a note, in Typst notes too to keep it short. */
-const HEADER = /^---\n((?:\w+: .*\n)*)---\n/
-
-/** A vault in memory that renames, moves and updates links as the core does. */
-function memoryVault(files: Record<string, string>) {
-  const watchers = new Set<(delta: VaultDelta) => void>()
-  const connections = new Set<(connected: boolean) => void>()
-  // A server that is away answers nothing.
-  let reachable = true
-  const failing = new Set<string>()
-  /** Runs before the call of that name does its work. */
-  const before: Partial<Record<keyof Client, () => void | Promise<void>>> = {}
-  let layout: string | null = null
-  let enabledPlugins = [
-    "image",
-    "code",
-    "markdown",
-    "excalidraw",
-    "boards",
-    "board",
-  ]
-  let allowThirdPartyPlugins = "Plan.board" in files
-
-  const renamedTo = (path: string, name: string) => {
-    const folder = path.slice(0, path.lastIndexOf("/") + 1)
-    const extension = path in files ? path.slice(path.lastIndexOf(".")) : ""
-    return `${folder}${name.endsWith(extension) ? name : name + extension}`
-  }
-  const plan = (from: string, to: string): LinkRewrite[] =>
-    Object.entries(files).flatMap(([path, text]) =>
-      !isNote(path)
-        ? []
-        : [...text.matchAll(LINK)].flatMap((link) => {
-            const target = link[1] ?? link[2]
-            const next = mapped(target, stem(from), stem(to))
-            if (next === target) return []
-            const at = link.index + link[0].indexOf(target)
-            return {
-              note: mapped(path, from, to),
-              from: at,
-              to: at + target.length,
-              oldTarget: target,
-              newTarget: next,
-            }
-          }),
-    )
-  const move = (from: string, to: string) => {
-    for (const path of Object.keys(files)) {
-      const next = mapped(path, from, to)
-      if (next === path) continue
-      files[next] = files[path]
-      delete files[path]
-    }
-    return to
-  }
-  const write = (path: string, text: string) => {
-    if (failing.has(path)) throw new Error("disk full")
-    files[path] = text
-  }
-  const tree = (folder = ""): TreeNode => {
-    const prefix = folder && `${folder}/`
-    const names = new Set(
-      Object.keys(files)
-        .filter((path) => path.startsWith(prefix))
-        .map((path) => path.slice(prefix.length).split("/")[0]),
-    )
-    return {
-      name: folder.slice(folder.lastIndexOf("/") + 1),
-      path: folder,
-      kind: "folder",
-      children: [
-        ...[...names].map((name): TreeNode => {
-          const path = prefix + name
-          return path in files
-            ? {
-                name,
-                path,
-                kind: isNote(path) ? "note" : "file",
-                children: [],
-              }
-            : tree(path)
-        }),
-        ...Object.keys(files)
-          .filter((path) => parentsIn(files[path]).includes(folder))
-          .map(
-            (path): TreeNode => ({
-              name: path.slice(path.lastIndexOf("/") + 1),
-              path,
-              kind: "note",
-              clone: true,
-              cloneParent: folder,
-              children: [],
-            }),
-          ),
-      ],
-    }
-  }
-
-  const client: Client = {
-    openVault: async () => {},
-    tree: async () => {
-      await before.tree?.()
-      return tree()
-    },
-    readNote: async (path) => {
-      await before.readNote?.()
-      if (!(path in files)) throw new Error(`${path} is not there`)
-      return files[path]
-    },
-    async writeNote(path, text) {
-      await before.writeNote?.()
-      // As the core does, it makes a note that is not there.
-      write(path, text)
-    },
-    readFile: async (path) => (path in files ? encode(files[path]) : null),
-    async writeFile(path, text) {
-      await before.writeFile?.()
-      if (!(path in files)) throw new Error(`${path} is not there`)
-      write(path, text)
-    },
-    async writeFileBytes(path, bytes) {
-      if (!(path in files)) throw new Error(`${path} is not there`)
-      write(path, new TextDecoder().decode(bytes))
-    },
-    async rename(path, name) {
-      await before.rename?.()
-      return move(path, renamedTo(path, name))
-    },
-    moveTo: unused,
-    renameRewrites: async (path, name) => plan(path, renamedTo(path, name)),
-    moveRewrites: unused,
-    drawingConversion: unused,
-    convertDrawing: unused,
-    async applyLinkRewrites(rewrites) {
-      await before.applyLinkRewrites?.()
-      for (const {
-        note,
-        from,
-        to,
-        oldTarget,
-        newTarget,
-      } of rewrites.toReversed()) {
-        const text = files[note]
-        if (text.slice(from, to) !== oldTarget)
-          throw new Error(`the link moved in ${note}`)
-        files[note] = text.slice(0, from) + newTarget + text.slice(to)
-      }
-    },
-    readProperties: async (text) => {
-      const header = HEADER.exec(text)
-      const lines = header ? header[1].split("\n").filter(Boolean) : []
-      return {
-        properties: lines.map((line) => {
-          const [key, value] = line.split(": ")
-          return { key, value }
-        }),
-        title: null,
-        header: header && { from: 0, to: header[0].length },
-        error: null,
-      }
-    },
-    async writeProperties(text, properties) {
-      await before.writeProperties?.()
-      const lines = properties.map(({ key, value }) => `${key}: ${value}\n`)
-      return `---\n${lines.join("")}---\n${text.replace(HEADER, "")}`
-    },
-    recentVaults: async () => [],
-    hasSettings: async () => true,
-    readSettings: async () => ({
-      ignore: [],
-      noteNameCollisions: "warn",
-      linkTarget: "shortest",
-      doubleBracket: false,
-      snippets: [],
-      enabledPlugins,
-      allowThirdPartyPlugins,
-    }),
-    writeSettings: async (settings) => {
-      allowThirdPartyPlugins = settings.allowThirdPartyPlugins ?? false
-      enabledPlugins = settings.enabledPlugins ?? enabledPlugins
-    },
-    listSnippets: async () => [],
-    listPlugins: async () =>
-      allowThirdPartyPlugins ? [{ id: "boards", manifest: BOARDS }] : [],
-    readPluginFile: async () => "<p>the drawing page</p>",
-    readLayout: async () => layout,
-    writeLayout: async (text) => {
-      layout = text
-    },
-    trashed: async () => ({ system: false, entries: [] }),
-    restore: unused,
-    createNote: unused,
-    createFile: unused,
-    createFolder: unused,
-    async createChildNote(path, name) {
-      const parent = `${stem(path)}/${path}`
-      const rewrites = plan(path, parent)
-      move(path, parent)
-      const child = `${stem(path)}/${name}.typ`
-      files[child] = ""
-      return { path: child, parent, rewrites }
-    },
-    listNotes: async () =>
-      Object.keys(files)
-        .filter(isNote)
-        .map((path) => ({ path, title: null, aliases: [] })),
-    async trash(path) {
-      for (const at of Object.keys(files))
-        if (mapped(at, path, "") !== at) delete files[at]
-    },
-    async removeClone(path, parent) {
-      await before.removeClone?.()
-      const kept = parentsIn(files[path]).filter((one) => one !== parent)
-      write(
-        path,
-        files[path].replace(PARENTS, `parents: [${kept.join(", ")}]\n`),
-      )
-    },
-    resolveLink: async () => ({ status: "missing", heading: null }),
-    resolveParent: unused,
-    linkTarget: unused,
-    noteHeadings: async () => [],
-    search: unused,
-    pendingText: async () => [],
-    contentHash: async () => "hash",
-    setText: async () => undefined,
-    clearText: async () => undefined,
-    backlinks: async () => [],
-    sheetBacklinks: async () => [],
-    unreadLinks: async () => [],
-    unreadable: async () => [],
-    usedBy: async () => [],
-    dependents: async () => [],
-    watchVault(onDelta) {
-      watchers.add(onDelta)
-      return () => watchers.delete(onDelta)
-    },
-    watchConnection(onChange) {
-      connections.add(onChange)
-      return () => connections.delete(onChange)
-    },
-    dispose() {},
-  }
-  // Calls run in the order they are made, as in every transport.
-  let queue: Promise<unknown> = Promise.resolve()
-  for (const [name, call] of Object.entries(client)) {
-    if (name.startsWith("watch") || name === "dispose") continue
-    const run = call as (...args: unknown[]) => Promise<unknown>
-    Object.assign(client, {
-      [name]: (...args: unknown[]) => {
-        const result = queue.then(() => {
-          if (!reachable) throw new ClientError("Unreachable", "no answer")
-          return run(...args)
-        })
-        queue = result.catch(() => {})
-        return result
-      },
-    })
-  }
-  return {
-    client,
-    files,
-    before,
-    failing,
-    layout: () => layout,
-    watched: () => watchers.size > 0,
-    async connection(connected: boolean) {
-      reachable = connected
-      await act(async () => {
-        for (const watch of connections) watch(connected)
-        if (!connected) return
-        for (const watch of watchers)
-          watch({ added: [], removed: [], changed: [""] })
-      })
-    },
-    /** Another program writes `text` at `path`, and the watcher sees it. */
-    async changedOutside(path: string, text: string) {
-      files[path] = text
-      await act(async () => {
-        for (const watch of watchers)
-          watch({ added: [], removed: [], changed: [path] })
-      })
-    },
-  }
-}
-
 const engine: Engine = {
   compile: async () => ({ frames: [], defs: null, diagnostics: [] }),
   highlight: async () => [],
+  prose: async () => [],
   complete: async () => null,
   hover: async () => null,
   configure: async () => {},
@@ -429,6 +110,9 @@ async function start(
   selectedFiles?: SelectedFilesHost,
   appWindow?: WindowHost,
   toolPlugins = [board],
+  platform?: PluginPlatform,
+  makePdf?: PdfExporter,
+  pagePrinter?: PagePrinter,
 ): Promise<User> {
   const user = userEvent.setup()
   render(
@@ -440,6 +124,9 @@ async function start(
       plugins={[...BUILT_IN_PLUGINS, ...toolPlugins]}
       selectedFiles={selectedFiles}
       appWindow={appWindow}
+      platform={platform}
+      makePdf={makePdf}
+      pagePrinter={pagePrinter}
     />,
   )
   await user.click(screen.getByRole("button", { name: "Open folder…" }))
@@ -450,6 +137,14 @@ async function start(
 }
 
 const tree = () => within(screen.getByRole("navigation", { name: "Vault" }))
+
+const treeRow = (name: string) => tree().getByRole("button", { name })
+
+/** Picks `item` in the menu of a row of the tree. */
+async function choose(user: User, name: string, item: RegExp) {
+  await user.pointer({ keys: "[MouseRight]", target: treeRow(name) })
+  await user.click(await screen.findByRole("menuitem", { name: item }))
+}
 
 async function openFromTree(user: User, name: string) {
   await openInNewTab(user, await tree().findByRole("button", { name }))
@@ -532,54 +227,146 @@ const LINKING = [
   },
 ]
 
-describe.each(LINKING)(
-  "a clone unlinked under an open $kind tab",
-  ({ path, text, open }) => {
-    const cloned = (...parents: string[]) =>
-      `tags: [a]\nparents: [${parents.join(", ")}]\n${text}`
-    const vaultOf = () =>
-      memoryVault({
-        [path]: cloned("Work", "Garden"),
-        "Work/One.typ": "= One\n",
-        "Garden/Two.typ": "= Two\n",
-      })
-    /** Opens the note from its home, the one row it has in a closed tree. */
-    const openHome = async (user: User) => {
-      await user.click(tree().getByRole("button", { name: "Collapse all" }))
-      await open(user)
-      await user.click(tree().getByRole("button", { name: "Expand all" }))
-      return editorWith("See")
-    }
-    it("stays unlinked after the tab's next save", async () => {
-      const vault = vaultOf()
-      const user = await start(vault)
-      const view = await openHome(user)
+/** Opens the settings of the folder Work as text. */
+const openSettings = async (user: User) => {
+  await openFromTree(user, SETTINGS)
+  return editorWith("items")
+}
 
-      await unlink(user, "Home")
-      await waitFor(() =>
-        expect(tree().getAllByText("Clone", { exact: true })).toHaveLength(1),
-      )
-      const left = parentsIn(vault.files[path])
-      expect(left).toHaveLength(1)
-      typeAtEnd(view, "more")
-
-      await waitFor(() => expect(vault.files[path]).toContain("more"))
-      expect(vault.files[path]).toBe(`${cloned(...left)}more`)
+describe("a clone removed while its folder's settings are open", () => {
+  const file = `Work/${SETTINGS}`
+  const vaultOf = () =>
+    memoryVault({
+      "Home.md": "= Home\n",
+      "Ideas.md": "= Ideas\n",
+      [file]: showing("Home.md", "Ideas.md"),
     })
 
-    it("keeps an edit that was not saved yet", async () => {
-      const vault = vaultOf()
-      const user = await start(vault)
-      const view = await openHome(user)
-      vault.before.removeClone = () => typeAtEnd(view, "more")
+  it("stays removed after the tab's next save", async () => {
+    const vault = vaultOf()
+    const user = await start(vault)
+    const view = await openSettings(user)
 
-      await unlink(user, "Home")
+    await unlink(user, "Home")
+    await waitFor(() =>
+      expect(tree().getAllByText("Clone", { exact: true })).toHaveLength(1),
+    )
+    typeAtEnd(view, " ")
 
-      await waitFor(() => expect(vault.files[path]).toContain("more"))
-      expect(parentsIn(vault.files[path])).toHaveLength(1)
+    await waitFor(() =>
+      expect(vault.files[file]).toBe(`${showing("Ideas.md")} `),
+    )
+    expect(vault.files["Home.md"]).toBe("= Home\n")
+  })
+
+  it("keeps an edit that was not saved yet", async () => {
+    const vault = vaultOf()
+    const user = await start(vault)
+    const view = await openSettings(user)
+    vault.before.removeClone = () => typeAtEnd(view, " ")
+
+    await unlink(user, "Home")
+
+    await waitFor(() =>
+      expect(vault.files[file]).toBe(`${showing("Ideas.md")} `),
+    )
+  })
+})
+
+it("a change made in one file tree shows in the others", async () => {
+  const vault = memoryVault({ "Home.md": "", "Work/Ideas.md": "" })
+  const user = await start(vault)
+  await command(user, /^New file tree/)
+  const panel = within(screen.getByRole("region", { name: "Panel 1" }))
+  const other = within(await panel.findByRole("navigation", { name: "Vault" }))
+  await other.findByRole("button", { name: "Home" })
+  const [first] = screen
+    .getAllByRole("navigation", { name: "Vault" })
+    .map((element) => within(element))
+    .filter((one) => one.queryByRole("button", { name: "Delete Home" }))
+
+  await user.click(first.getByRole("button", { name: "Delete Home" }))
+
+  await waitFor(() =>
+    expect(other.queryByRole("button", { name: "Home" })).toBeNull(),
+  )
+  // And the other way round.
+  await user.click(other.getByRole("button", { name: "Delete Work" }))
+  await waitFor(() =>
+    expect(first.queryByRole("button", { name: "Work" })).toBeNull(),
+  )
+})
+
+describe("the settings of a folder, open while Rocky writes them", () => {
+  const file = `Work/${SETTINGS}`
+  const vaultOf = () =>
+    memoryVault({
+      "Home.md": "= Home\n",
+      "Ideas.md": "= Ideas\n",
+      [file]: showing("Home.md"),
     })
-  },
-)
+  const withTitle = `{"items":["/Home.md"],"title":"Mine"}\n`
+
+  it.each<{
+    what: string
+    call: "rename" | "trash" | "addClone" | "changeFolderSettings"
+    made: string
+    run: (user: User) => Promise<void>
+  }>([
+    {
+      what: "a rename",
+      call: "rename",
+      made: showing("House.md"),
+      async run(user) {
+        const [, home] = tree().getAllByRole("button", { name: "Rename Home" })
+        await user.click(home)
+        const field = tree().getByRole("textbox", { name: /New name/ })
+        await user.clear(field)
+        await user.type(field, "House{Enter}")
+      },
+    },
+    {
+      what: "a deletion",
+      call: "trash",
+      made: showing(),
+      run: (user) => user.click(treeRow("Delete Home")),
+    },
+    {
+      what: "Show also in…",
+      call: "addClone",
+      made: showing("Home.md", "Ideas.md"),
+      async run(user) {
+        await choose(user, "Ideas", /^Show also in/)
+        const field = await screen.findByLabelText(/to show Ideas in/)
+        await user.type(field, "Work{Enter}")
+      },
+    },
+    {
+      what: "the settings dialog",
+      call: "changeFolderSettings",
+      made: withTitle,
+      async run(user) {
+        await choose(user, "Work", /^Folder settings/)
+        await user.click(await screen.findByRole("tab", { name: "Settings" }))
+        await user.type(screen.getByLabelText("Title"), "Mine")
+        await user.click(screen.getByRole("button", { name: "Confirm" }))
+      },
+    },
+  ])("take $what, with an edit made meanwhile", async ({ call, made, run }) => {
+    const vault = vaultOf()
+    // The web, whose saves do not say what text they were made on.
+    const { writeFile } = vault.client
+    vault.client.writeFile = (path, text) => writeFile(path, text)
+    const user = await start(vault)
+    const view = await openSettings(user)
+    vault.before[call] = () => typeAtEnd(view, " ")
+
+    await run(user)
+
+    await waitFor(() => expect(view.state.doc.toString()).toBe(`${made} `))
+    await waitFor(() => expect(vault.files[file]).toBe(`${made} `))
+  })
+})
 
 describe.each(LINKING)(
   "links updated under an open $kind tab",
@@ -1060,8 +847,9 @@ describe("a file opened again right after typing", () => {
     )
     act(() =>
       source.dispatch({
-        changes: { from: 9, to: 14, insert: "LAST" },
-        selection: { anchor: 6 },
+        // The note's edit shows here already.
+        changes: { from: 11, to: 16, insert: "LAST" },
+        selection: { anchor: 8 },
         userEvent: "input.type",
       }),
     )
@@ -1137,8 +925,8 @@ describe("a file opened again right after typing", () => {
     )
     await screen.findByText("Saving…")
     act(() => typeAtEnd(source, "source"))
-    // Both saves are now on their way, the source's without the note's edit.
-    await waitFor(() => expect(screen.getAllByText("Saving…")).toHaveLength(2))
+    // Both saves are now on their way, and the source tells of the edits of both.
+    await screen.findByText("Saving…")
     vault.before.writeNote = undefined
     await act(async () => land())
     const both = "NOTE one\ntext\nthree\nsource"
@@ -1240,7 +1028,7 @@ async function page(title = /Excalidraw/, text = "the drawing page") {
   }
   await say({ event: "ready" }, [port.port])
   await ask({ rocky: 1, event: "loaded" })
-  return { frame, say, ask, call, post }
+  return { frame, say, ask, call, post, heard: port.heard }
 }
 
 describe("a drawing open in a tab", () => {
@@ -1449,7 +1237,7 @@ describe("switching vaults", () => {
     expect(await screen.findByText("First")).toBeTruthy()
 
     await user.click(screen.getByRole("tab", { name: "Files" }))
-    await user.click(screen.getByRole("button", { name: "Switch vault" }))
+    await user.click(ribbon().getByRole("button", { name: "Switch vault" }))
     await user.click(
       await screen.findByRole("button", { name: "Open folder…" }),
     )
@@ -1581,6 +1369,30 @@ describe.each(["Plan.typ", "Plan.md", "plan.rs"])(
       await done()
       expect(vault.files[path]).toBe("text\ntyped")
       expect(screen.queryByText(/could not be saved/)).toBeNull()
+    })
+
+    it("is not left out of a copy: none is made until it is saved", async () => {
+      const { vault, user } = await failedEdit()
+      const copy = path.replace(".", " 1.")
+      const makeCopy = async () => {
+        fireEvent.contextMenu(tree().getByRole("treeitem", { name }))
+        await user.click(
+          await screen.findByRole("menuitem", { name: "Make a copy" }),
+        )
+      }
+
+      await makeCopy()
+      expect(
+        await tree().findByText(/lan.* could not be copied: .*disk full/),
+      ).toBeTruthy()
+      expect(vault.files).not.toHaveProperty([copy])
+
+      vault.failing.clear()
+      await makeCopy()
+      await waitFor(() => expect(vault.files[copy]).toBe("text\ntyped"))
+      await waitFor(() =>
+        expect(tree().queryByText(/could not be copied/)).toBeNull(),
+      )
     })
 
     it("stays when its save was still under way", async () => {
@@ -2111,12 +1923,15 @@ function shellWindow() {
   const host = {
     frame: "hidden",
     nextFrame: "hidden",
+    zoom: 1,
+    setZoom: async () => {},
     chooseFrame: async () => {},
     restart: vi.fn<WindowHost["restart"]>(async () => {}),
     minimize: async () => {},
     toggleMaximize: async () => {},
     close: vi.fn<WindowHost["close"]>(async () => {}),
     watchMaximized: () => () => {},
+    watchZoom: () => () => {},
     watchClose(onAsk) {
       asked = onAsk
       return () => {}
@@ -2273,7 +2088,7 @@ describe("leaving the page", () => {
       .mockReturnValue("hidden")
     act(() => void document.dispatchEvent(new Event("visibilitychange")))
     hidden.mockRestore()
-    expect(write).toHaveBeenCalledWith("Plan.md", "text\ntyped")
+    expect(write).toHaveBeenCalledWith("Plan.md", "text\ntyped", "text\n")
   })
 })
 
@@ -2757,7 +2572,7 @@ describe("a temporary tab", () => {
 })
 
 const statusField = () =>
-  main().findByRole<HTMLInputElement>("textbox", { name: "status" })
+  main().findByRole<HTMLInputElement>("combobox", { name: "status" })
 
 describe("a property edited in the panel", () => {
   const NOTE = "---\nstatus: draft\n---\ntext"
@@ -2861,11 +2676,11 @@ describe("a property edited in the panel", () => {
       await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
       vault.before.writeProperties = undefined
       await user.type(
-        main().getByRole("textbox", { name: "New property name" }),
+        main().getByRole("combobox", { name: "New property name" }),
         "owner",
       )
       await user.type(
-        main().getByRole("textbox", { name: "New property value" }),
+        main().getByRole("combobox", { name: "New property value" }),
         "me{Enter}",
       )
       await answer()
@@ -2916,6 +2731,7 @@ describe("a property edited in the panel", () => {
       await waitFor(() =>
         expect(vault.files[path]).toBe("---\nstatus: done\n---\ntext"),
       )
+      await user.click(main().getByRole("button", { name: "Live preview" }))
       await waitFor(async () =>
         expect((await statusField()).value).toBe("done"),
       )
@@ -2937,15 +2753,16 @@ describe("a property edited in the panel", () => {
           userEvent: "delete",
         }),
       )
+      await user.click(main().getByRole("button", { name: "Live preview" }))
       await waitFor(() =>
-        expect(main().queryByRole("textbox", { name: "status" })).toBeNull(),
+        expect(main().queryByRole("combobox", { name: "status" })).toBeNull(),
       )
       await user.type(
-        main().getByRole("textbox", { name: "New property name" }),
+        main().getByRole("combobox", { name: "New property name" }),
         "owner",
       )
       await user.type(
-        main().getByRole("textbox", { name: "New property value" }),
+        main().getByRole("combobox", { name: "New property value" }),
         "me{Enter}",
       )
       await waitFor(() =>
@@ -2967,11 +2784,11 @@ describe("a property edited in the panel", () => {
 
       vault.before.writeProperties = undefined
       await user.type(
-        main().getByRole("textbox", { name: "New property name" }),
+        main().getByRole("combobox", { name: "New property name" }),
         "owner",
       )
       await user.type(
-        main().getByRole("textbox", { name: "New property value" }),
+        main().getByRole("combobox", { name: "New property value" }),
         "me{Enter}",
       )
       await waitFor(() =>
@@ -3057,7 +2874,7 @@ describe("a property typed and not entered yet", () => {
       const { vault, user } = await startTyping(path)
       await command(user, /^Close current tab/)
       await waitFor(() => expect(vault.files[path]).toBe(EDITED))
-      await waitFor(() => expect(main().queryByRole("tab")).toBeNull())
+      await waitFor(() => expect(mainTabs()).toEqual(["New tab"]))
     },
   )
 
@@ -3070,7 +2887,7 @@ describe("a property typed and not entered yet", () => {
           .getByRole("button", { name: /^Close Plan/, hidden: true })
           .click(),
       )
-      await waitFor(() => expect(main().queryByRole("tab")).toBeNull())
+      await waitFor(() => expect(mainTabs()).toEqual(["New tab"]))
       expect(vault.files[path]).toBe(EDITED)
     },
   )
@@ -3096,7 +2913,7 @@ describe("a property typed and not entered yet", () => {
       await within(await dialog()).findByText(/could not be saved: not a value/)
       expect(host.close).not.toHaveBeenCalled()
       expect(
-        main().getByRole<HTMLInputElement>("textbox", {
+        main().getByRole<HTMLInputElement>("combobox", {
           name: "status",
           hidden: true,
         }).value,
@@ -3121,7 +2938,7 @@ describe("a property typed and not entered yet", () => {
       await user.type(await statusField(), "3")
       vault.before.writeProperties = undefined
       await act(async () => answer?.())
-      await waitFor(() => expect(main().queryByRole("tab")).toBeNull())
+      await waitFor(() => expect(mainTabs()).toEqual(["New tab"]))
       expect(vault.files[path]).toBe(EDITED.replace("2", "23"))
     },
   )
@@ -3131,5 +2948,578 @@ describe("a property typed and not entered yet", () => {
     expect(leavePage()).toBe(true)
     await waitFor(() => expect(vault.files["Plan.md"]).toBe(EDITED))
     await waitFor(() => expect(leavePage()).toBe(false))
+  })
+})
+
+const startDesktop = (vault: Vault) =>
+  start(vault, undefined, undefined, undefined, "desktop")
+const press = (user: User) => user.keyboard("{Control>}w{/Control}")
+
+/** The right sidebar's tabs, and whether each is the one that shows. */
+const rightTabs = () =>
+  within(screen.getByRole("region", { name: "Right sidebar panel" }))
+    .getAllByRole("tab")
+    .map((tab) => [tab.textContent, tab.getAttribute("aria-selected")])
+
+describe("Ctrl+W on the desktop", () => {
+  it("saves and closes the tabs one by one, and then does nothing", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n", "Other.md": "other\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Other")
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("text")
+    act(() => plan.focus())
+    act(() => typeAtEnd(plan, "typed"))
+
+    await press(user)
+    await waitFor(() => expect(mainTabs()).toEqual(["Other.md"]))
+    expect(vault.files["Plan.md"]).toBe("text\ntyped")
+    // The keyboard goes on in the panel, not at the top of the page.
+    expect(document.activeElement).toBe(
+      main().getByRole("tab", { name: "Other.md" }),
+    )
+    await press(user)
+    await waitFor(() => expect(mainTabs()).toEqual(["New tab"]))
+    const last = new KeyboardEvent("keydown", {
+      key: "w",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    act(() => void document.body.dispatchEvent(last))
+    // Else the webview could take the key for its own.
+    expect(last.defaultPrevented).toBe(true)
+    expect(mainTabs()).toEqual(["New tab"])
+    expect(main().queryByRole("button", { name: "Close New tab" })).toBeNull()
+    expect(screen.getByRole("heading", { name: "Notes" })).toBeTruthy()
+  })
+
+  it("keeps a tab whose save is refused, with its text", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("text")
+    vault.failing.add("Plan.md")
+    act(() => typeAtEnd(plan, "typed"))
+    await press(user)
+    expect((await screen.findAllByText(/disk full/)).length).toBeGreaterThan(0)
+    expect(mainTabs()).toEqual(["Plan.md"])
+    expect(plan.state.doc.toString()).toBe("text\ntyped")
+  })
+
+  it("closes one tab for a key held down, and none behind a dialog", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n", "Other.md": "other\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Other")
+    await openFromTree(user, "Plan")
+    await user.keyboard("{Control>}p{/Control}")
+    await screen.findByRole("dialog", { name: "Command palette" })
+    await press(user)
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy()
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(mainTabs()).toHaveLength(2)
+
+    await user.keyboard("{Control>}{w>3/}{/Control}")
+    await waitFor(() => expect(mainTabs()).toEqual(["Other.md"]))
+  })
+
+  it("closes a drawing that has the focus, once it is saved", async () => {
+    const vault = memoryVault({ [SKETCH]: "one", "Plan.md": "text\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Plan")
+    const { answer, ask, heard } = await drawingPage(user, SKETCH)
+    expect(heard).toHaveBeenCalledWith({
+      rocky: 1,
+      event: "shortcuts",
+      keys: ["Mod+T", "Mod+W"],
+      link: "Mod+K",
+    })
+    // One the page was not given is not its to press.
+    await ask({ rocky: 1, event: "shortcut", key: "Mod+P" })
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await ask({ rocky: 1, event: "shortcut", key: "Mod+W" })
+    await answer()
+    await waitFor(() => expect(mainTabs()).toEqual(["Plan.md"]))
+  })
+
+  it("leaves a permanent tool where it is", async () => {
+    const user = await startDesktop(memoryVault({ "Plan.md": "text\n" }))
+    await openFromTree(user, "Plan")
+    // Next to a note, a tool can be what the panel in use shows.
+    dragTab(screen.getByRole("tab", { name: "Plan.md" }), { edge: "right" })
+    dragTab(screen.getByRole("tab", { name: "Backlinks" }), {
+      panel: screen.getByRole("region", { name: "Right sidebar panel" }),
+      at: "centre",
+    })
+    const before = rightTabs()
+    expect(before).toContainEqual(["Backlinks", "true"])
+    expect(before).toContainEqual(["Plan.md", "false"])
+    await press(user)
+    expect(rightTabs()).toEqual(before)
+    await user.keyboard("{Control>}p{/Control}")
+    const entry = await screen.findByRole("button", {
+      name: /^Close current tab/,
+    })
+    expect(entry).toHaveProperty("disabled", true)
+  })
+
+  it("does nothing on the web, where the palette shows no shortcut", async () => {
+    const user = await start(memoryVault({ "Plan.md": "text\n" }))
+    await openFromTree(user, "Plan")
+    await press(user)
+    expect(mainTabs()).toEqual(["Plan.md"])
+    await user.keyboard("{Control>}p{/Control}")
+    const entry = await screen.findByRole("button", {
+      name: /^Close current tab/,
+    })
+    expect(entry.textContent).not.toContain("Ctrl")
+  })
+})
+
+const pressNew = (user: User) => user.keyboard("{Control>}t{/Control}")
+const newTabs = () => main().getAllByRole("tab", { name: "New tab" })
+
+describe("Ctrl+T on the desktop", () => {
+  it("opens a New tab each time, with the focus, and saves what it covers", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n", "Other.md": "other\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("text")
+    act(() => plan.focus())
+    act(() => typeAtEnd(plan, "typed"))
+
+    await pressNew(user)
+    await waitFor(() => expect(mainTabs()).toEqual(["Plan.md", "New tab"]))
+    expect(vault.files["Plan.md"]).toBe("text\ntyped")
+    await waitFor(() => expect(document.activeElement).toBe(newTabs()[0]))
+    await pressNew(user)
+    expect(mainTabs()).toEqual(["Plan.md", "New tab", "New tab"])
+    expect(document.activeElement).toBe(newTabs()[1])
+
+    // Held down, it opens one.
+    await user.keyboard("{Control>}{t>3/}{/Control}")
+    expect(newTabs()).toHaveLength(3)
+
+    await openFromTree(user, "Other")
+    await waitFor(() =>
+      expect(mainTabs()).toEqual(["Plan.md", "New tab", "New tab", "Other.md"]),
+    )
+  })
+
+  it("stays in the note when its save is refused", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("text")
+    vault.failing.add("Plan.md")
+    act(() => typeAtEnd(plan, "typed"))
+    await pressNew(user)
+    expect((await screen.findAllByText(/disk full/)).length).toBeGreaterThan(0)
+    expect(mainTabs()).toEqual(["Plan.md"])
+    expect(plan.state.doc.toString()).toBe("text\ntyped")
+  })
+
+  it("opens one from a drawing that has the focus, once it is saved", async () => {
+    const vault = memoryVault({ [SKETCH]: "one" })
+    const user = await startDesktop(vault)
+    const { answer, ask } = await drawingPage(user, SKETCH)
+    await ask({ rocky: 1, event: "shortcut", key: "Mod+T" })
+    await answer()
+    await waitFor(() => expect(newTabs()).toHaveLength(1))
+    await waitFor(() => expect(document.activeElement).toBe(newTabs()[0]))
+  })
+
+  it("does nothing on the web, where the palette and a button open one", async () => {
+    const user = await start(memoryVault({ "Plan.md": "text\n" }))
+    await openFromTree(user, "Plan")
+    await pressNew(user)
+    expect(mainTabs()).toEqual(["Plan.md"])
+
+    await command(user, /^New tab$/)
+    await waitFor(() => expect(document.activeElement).toBe(newTabs()[0]))
+    const button = main().getByRole("button", { name: "New tab" })
+    expect(button.title).toBe("New tab")
+    await user.click(button)
+    expect(document.activeElement).toBe(newTabs()[1])
+  })
+
+  it("opens beside the welcome note when no vault is open", async () => {
+    const user = userEvent.setup()
+    render(<App platform="desktop" />)
+    await pressNew(user)
+    expect(mainTabs()).toEqual(["Welcome to Rocky", "New tab"])
+    await user.click(main().getByRole("tab", { name: "Welcome to Rocky" }))
+    await user.click(newTabs()[0])
+    expect(newTabs()[0].getAttribute("aria-selected")).toBe("true")
+  })
+})
+
+/** With the keyboard: a pointer's way into a submenu needs a layout. */
+const openSubmenu = async (user: User, name: string) => {
+  fireEvent.contextMenu(tree().getByRole("treeitem", { name }))
+  const item = await screen.findByRole("menuitem", { name: "Copy path" })
+  act(() => item.focus())
+  await user.keyboard("{ArrowRight}")
+  return within(await screen.findByRole("menu", { name: "Copy path" }))
+}
+const pickPath = async (user: User, name: string, from: string) => {
+  const menu = await openSubmenu(user, name)
+  act(() => menu.getByRole("menuitem", { name: from }).focus())
+  await user.keyboard("{Enter}")
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+}
+const copied = () => navigator.clipboard.readText()
+const ideas = () => ({ "Work/My ideas.typ": "ideas", "Plan.typ": "plan" })
+
+describe("Copy path", () => {
+  it("puts exactly the path of a file or folder on the clipboard", async () => {
+    const user = await startDesktop(memoryVault(ideas()))
+    await pickPath(user, "My ideas", "From vault folder")
+    expect(await copied()).toBe("Work/My ideas.typ")
+    await pickPath(user, "My ideas", "From system root")
+    expect(await copied()).toBe("/home/me/Notes/Work/My ideas.typ")
+    await pickPath(user, "Work", "From vault folder")
+    expect(await copied()).toBe("Work")
+    await pickPath(user, "Work", "From system root")
+    expect(await copied()).toBe("/home/me/Notes/Work")
+  })
+
+  it("copies the open file's with commands", async () => {
+    const user = await startDesktop(memoryVault(ideas()))
+    await openFromTree(user, "My ideas")
+    await command(user, /^Copy the open file's path from the vault folder/)
+    expect(await copied()).toBe("Work/My ideas.typ")
+    await command(user, /^Copy the open file's path from the system root/)
+    expect(await copied()).toBe("/home/me/Notes/Work/My ideas.typ")
+  })
+
+  it("offers only the path in the vault where the system's is not known", async () => {
+    const user = await start(memoryVault(ideas()))
+    const menu = await openSubmenu(user, "Plan")
+    expect(
+      menu.getAllByRole("menuitem").map((each) => each.textContent),
+    ).toEqual(["From vault folder"])
+    await user.keyboard("{Escape}{Escape}{Control>}p{/Control}")
+    expect(
+      await screen.findByRole("button", { name: /path from the vault folder/ }),
+    ).toBeTruthy()
+    expect(
+      screen.queryByRole("button", { name: /path from the system root/ }),
+    ).toBeNull()
+  })
+
+  it("says when nothing was copied, until a copy works", async () => {
+    const user = await start(memoryVault(ideas()))
+    const write = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValueOnce(new Error("not allowed"))
+    await pickPath(user, "Plan", "From vault folder")
+    const failed = "The path of Plan.typ could not be copied: not allowed"
+    expect(await screen.findByText(failed)).toBeTruthy()
+    write.mockRestore()
+    await pickPath(user, "Work", "From vault folder")
+    await waitFor(() => expect(screen.queryByText(failed)).toBeNull())
+  })
+
+  it("says so in a page that has no clipboard", async () => {
+    const user = await start(memoryVault(ideas()))
+    vi.spyOn(navigator, "clipboard", "get").mockReturnValue(
+      undefined as unknown as Clipboard,
+    )
+    onTestFinished(() => void vi.restoreAllMocks())
+    await pickPath(user, "Plan", "From vault folder")
+    expect(
+      await screen.findByText(
+        /^The path of Plan\.typ could not be copied: .*HTTPS/,
+      ),
+    ).toBeTruthy()
+  })
+})
+
+const menuOf = async (name: string) => {
+  fireEvent.contextMenu(tree().getByRole("treeitem", { name }))
+  return within(await screen.findByRole("menu"))
+}
+
+const pick = async (user: User, name: string, item: string) =>
+  user.click((await menuOf(name)).getByRole("menuitem", { name: item }))
+
+/** A vault on a shell that can do both, and what it was asked to do. */
+const outside = (files: Record<string, string>) => {
+  const vault = memoryVault(files)
+  const asked: string[] = []
+  const failing: { why?: string } = {}
+  const ask = (what: string) => async (path: string) => {
+    asked.push(`${what} ${path}: ${files[path] ?? "folder"}`)
+    if (failing.why) throw new Error(failing.why)
+  }
+  vault.client.openFile = ask("open")
+  vault.client.showInExplorer = ask("show")
+  return { ...vault, asked, noApp: failing }
+}
+
+describe("Open in default app, and Show in system explorer", () => {
+  const APP = "Open in default app"
+  const EXPLORER = "Show in system explorer"
+
+  it("opens a note in its app, and shows files and folders", async () => {
+    const vault = outside(ideas())
+    const user = await startDesktop(vault)
+    await pick(user, "My ideas", APP)
+    await pick(user, "My ideas", EXPLORER)
+    await pick(user, "Work", EXPLORER)
+    await waitFor(() =>
+      expect(vault.asked).toEqual([
+        "open Work/My ideas.typ: ideas",
+        "show Work/My ideas.typ: ideas",
+        "show Work: folder",
+      ]),
+    )
+    expect((await menuOf("Work")).queryByText(APP)).toBeNull()
+  })
+
+  it("does both to the open file with commands", async () => {
+    const vault = outside(ideas())
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Plan")
+    await command(user, /^Open the open file in its default app/)
+    await command(user, /^Show the open file in the system explorer/)
+    await waitFor(() =>
+      expect(vault.asked).toEqual([
+        "open Plan.typ: plan",
+        "show Plan.typ: plan",
+      ]),
+    )
+  })
+
+  it("saves what was typed before the app reads the file", async () => {
+    const vault = outside({ "Plan.md": "text\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("text")
+    act(() => typeAtEnd(plan, "typed"))
+    await pick(user, "Plan", APP)
+    await waitFor(() =>
+      expect(vault.asked).toEqual(["open Plan.md: text\ntyped"]),
+    )
+  })
+
+  it("opens nothing when the edits cannot be saved, and says so", async () => {
+    const vault = outside({ "Plan.md": "text\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("text")
+    vault.failing.add("Plan.md")
+    act(() => typeAtEnd(plan, "typed"))
+    await pick(user, "Plan", APP)
+    expect(
+      await screen.findByText(
+        /^Plan\.md could not be opened in its default app: .*disk full/s,
+      ),
+    ).toBeTruthy()
+    expect(vault.asked).toEqual([])
+  })
+
+  it.each([
+    [APP, "Plan.typ could not be opened in its default app: no app"],
+    [EXPLORER, "Plan.typ could not be shown in the system explorer: no app"],
+  ])("says why %s failed, until it works", async (item, message) => {
+    const vault = outside(ideas())
+    const user = await startDesktop(vault)
+    vault.noApp.why = "no app"
+    await pick(user, "Plan", item)
+    expect(await screen.findByText(message)).toBeTruthy()
+    // Another file's success does not make this one's failure go away.
+    vault.noApp.why = undefined
+    await pick(user, "My ideas", item)
+    await waitFor(() => expect(vault.asked).toHaveLength(2))
+    expect(screen.getByText(message)).toBeTruthy()
+    await pick(user, "Plan", item)
+    await waitFor(() => expect(screen.queryByText(message)).toBeNull())
+  })
+
+  it.each([
+    ["a browser", undefined, memoryVault],
+    ["Android, which opens files too", "android", outside],
+    ["a shell that can do neither", "desktop", memoryVault],
+  ] as const)("is not there in %s", async (_, platform, make) => {
+    const vault = make(ideas())
+    const user = await start(vault, undefined, undefined, undefined, platform)
+    const menu = await menuOf("Plan")
+    expect(menu.getByText("Copy path")).toBeTruthy()
+    expect(menu.queryByText(APP)).toBeNull()
+    expect(menu.queryByText(EXPLORER)).toBeNull()
+    await user.keyboard("{Escape}{Control>}p{/Control}")
+    await screen.findByRole("button", { name: /path from the vault folder/ })
+    expect(
+      screen.queryByRole("button", { name: /default app|system explorer/ }),
+    ).toBeNull()
+  })
+})
+
+const tabMenu = async (name: string) => {
+  fireEvent.contextMenu(screen.getByRole("tab", { name }))
+  return within(await screen.findByRole("menu"))
+}
+
+describe("Export to PDF…", () => {
+  const PDF = new Uint8Array([1, 2, 3])
+  const EXPORT = { name: "Export to PDF…" }
+  type SaveAs = NonNullable<SelectedFilesHost["saveAs"]>
+
+  async function startExporting({
+    vault = memoryVault({ "Work/Plan.typ": "plan", "Ideas.md": "ideas" }),
+    makePdf = vi.fn<PdfExporter>(async () => ({ pdf: PDF })),
+    saveAs = vi.fn<SaveAs>(async () => true),
+    platform = "desktop" as PluginPlatform,
+    disk = { text: "outside", full: false },
+    pagePrinter = undefined as PagePrinter | undefined,
+  } = {}) {
+    const user = await start(
+      vault,
+      platform === "desktop"
+        ? { ...outsideHost("Loose.typ", disk), saveAs }
+        : undefined,
+      undefined,
+      undefined,
+      platform,
+      makePdf,
+      pagePrinter,
+    )
+    return { user, vault, makePdf, saveAs }
+  }
+  const exportFrom = async (user: User, name: string) =>
+    user.click((await tabMenu(name)).getByRole("menuitem", EXPORT))
+
+  it("saves what is typed, saved or not, under the note's name", async () => {
+    const { user, vault, makePdf, saveAs } = await startExporting()
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("plan")
+    vault.failing.add("Work/Plan.typ")
+    act(() => typeAtEnd(plan, " typed"))
+    await exportFrom(user, "Plan")
+    await waitFor(() => expect(saveAs.mock.calls).toEqual([["Plan.pdf", PDF]]))
+    expect(makePdf.mock.calls).toEqual([
+      [{ path: "Work/Plan.typ", text: "plan typed" }],
+    ])
+    await waitFor(() => expect(screen.queryByText(/^Exporting/)).toBeNull())
+  })
+
+  it("is a command, for the open note while a tool has the focus too", async () => {
+    const { user, saveAs } = await startExporting()
+    await openFromTree(user, "Plan")
+    await editorWith("plan")
+    await user.click(tree().getByRole("treeitem", { name: "Work" }))
+    await command(user, /^Export to PDF/)
+    await waitFor(() => expect(saveAs).toHaveBeenCalledOnce())
+  })
+
+  it("exports a tab that is behind another, and a file from outside", async () => {
+    const { user, makePdf } = await startExporting()
+    await openFromTree(user, "Plan")
+    await editorWith("plan")
+    await command(user, /^Open file…/)
+    await editorWith("outside")
+    await exportFrom(user, "Plan")
+    await waitFor(() => expect(makePdf).toHaveBeenCalledTimes(1))
+    await exportFrom(user, "Loose.typ (outside vault)")
+    await waitFor(() => expect(makePdf).toHaveBeenCalledTimes(2))
+    expect(makePdf.mock.calls.map(([{ text }]) => text)).toEqual([
+      "plan",
+      "outside",
+    ])
+  })
+
+  it("saves nothing of a note with errors, and shows them until it works", async () => {
+    const results: PdfResult[] = [
+      {
+        errors: [
+          { message: "unclosed delimiter", line: 3 },
+          { message: "unknown variable: x", file: "/parts.typ", line: 2 },
+          { message: "third" },
+          { message: "fourth" },
+        ],
+      },
+      { pdf: PDF },
+    ]
+    const { user, saveAs } = await startExporting({
+      makePdf: vi.fn<PdfExporter>(async () => results.shift()!),
+    })
+    await openFromTree(user, "Plan")
+    await editorWith("plan")
+    await exportFrom(user, "Plan")
+    const shown =
+      "Plan could not be exported to PDF: unclosed delimiter (line 3); unknown variable: x (line 2 of parts.typ); third; and 1 more"
+    expect(await screen.findByText(shown)).toBeTruthy()
+    expect(saveAs).not.toHaveBeenCalled()
+    await exportFrom(user, "Plan")
+    await waitFor(() => expect(saveAs).toHaveBeenCalledOnce())
+    await waitFor(() => expect(screen.queryByText(shown)).toBeNull())
+  })
+
+  it("says that it is under way, while the note can be edited", async () => {
+    let finish!: (result: PdfResult) => void
+    const pdf = new Promise<PdfResult>((resolve) => {
+      finish = resolve
+    })
+    const { user, makePdf, saveAs } = await startExporting({
+      makePdf: vi.fn<PdfExporter>(() => pdf),
+      saveAs: vi.fn<SaveAs>(async () => {
+        throw new Error("disk full")
+      }),
+    })
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("plan")
+    await exportFrom(user, "Plan")
+    expect(await screen.findByText("Exporting Plan to PDF…")).toBeTruthy()
+    // Once is enough.
+    await exportFrom(user, "Plan")
+    act(() => typeAtEnd(plan, " typed"))
+    expect(plan.state.doc.toString()).toBe("plan typed")
+    finish({ pdf: PDF })
+    expect(
+      await screen.findByText("Plan could not be exported to PDF: disk full"),
+    ).toBeTruthy()
+    expect(makePdf).toHaveBeenCalledOnce()
+    expect(saveAs).toHaveBeenCalledOnce()
+  })
+
+  it("prints a Markdown note with what is typed, and saves that", async () => {
+    const pagePrinter = vi.fn<(page: Document) => Promise<Uint8Array>>(
+      async () => PDF,
+    )
+    const { user, vault, makePdf, saveAs } = await startExporting({
+      pagePrinter,
+    })
+    await openFromTree(user, "Ideas")
+    const editor = await editorWith("ideas")
+    vault.failing.add("Ideas.md")
+    act(() => typeAtEnd(editor, " **typed**"))
+    await exportFrom(user, "Ideas.md")
+    await waitFor(() => expect(saveAs.mock.calls).toEqual([["Ideas.pdf", PDF]]))
+    const [printed] = pagePrinter.mock.calls[0] ?? []
+    expect(printed?.title).toBe("Ideas")
+    expect(printed?.body.textContent).toBe("ideas typed")
+    expect(printed?.querySelector("strong")?.textContent).toBe("typed")
+    expect(makePdf).not.toHaveBeenCalled()
+  })
+
+  it("is not there for what this app cannot make a PDF of", async () => {
+    const { user } = await startExporting()
+    await openFromTree(user, "Ideas")
+    await editorWith("ideas")
+    expect(
+      (await tabMenu("Ideas.md")).queryByRole("menuitem", EXPORT),
+    ).toBeNull()
+    await user.keyboard("{Escape}{Control>}p{/Control}")
+    const item = await screen.findByRole("button", { name: /^Export to PDF/ })
+    expect((item as HTMLButtonElement).disabled).toBe(true)
+
+    cleanup()
+    const android = await startExporting({ platform: "android" })
+    await openFromTree(android.user, "Plan")
+    await editorWith("plan")
+    expect((await tabMenu("Plan")).queryByRole("menuitem", EXPORT)).toBeNull()
   })
 })

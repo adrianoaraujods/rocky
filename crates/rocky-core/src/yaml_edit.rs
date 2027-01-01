@@ -6,39 +6,46 @@
 //! read back before it is used, so YAML this cannot cut safely (an anchor
 //! another entry uses, say) is refused rather than damaged.
 
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use serde_saphyr::FlowSeq;
-use serde_saphyr::granit_parser::{Event, Parser, StructureStyle};
+use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle, StructureStyle};
 
 use crate::properties::{Properties, Value};
 
-/// `yaml`, which reads as `old`, edited to read as `new`. Kept properties
-/// stay where they are and new ones go last. `eol` ends the lines it adds.
-/// `None` when no edit keeps everything the text holds.
+/// `yaml`, which reads as `old`, edited to read as `new`, in its order too: a
+/// property that is elsewhere in it moves with its text and its comments.
+/// `eol` ends the lines it adds. `None` when no edit keeps everything the text
+/// holds.
 pub(crate) fn edit(yaml: &str, old: &Properties, new: &Properties, eol: &str) -> Option<String> {
     let layout = Layout::read(yaml)?;
     let reads_as_new = |text: &str| -> Option<bool> {
-        let read = match serde_saphyr::from_str::<Value>(text).ok()? {
-            Value::Null => Vec::new(),
-            Value::Map(entries) => entries,
-            _ => return None,
-        };
+        let read = entries_of(text)?;
         let same_values = read.len() == new.entries().count()
             && read
                 .iter()
-                .all(|(key, value)| new.get(key).is_some_and(|wanted| same(value, wanted)));
+                .zip(new.entries())
+                .all(|((key, value), (name, wanted))| key == name && same(value, wanted));
         Some(same_values && comments(text)? == comments(yaml)?)
     };
     for by_item in [true, false] {
         if let Some(edited) = layout.edit(yaml, old, new, eol, by_item)
+            && let Some(edited) = arrange(edited, new)
             && reads_as_new(&edited) == Some(true)
         {
             return Some(edited);
         }
     }
-    // Written from scratch, plain YAML loses only its layout.
-    if !layout.comments.is_empty() || layout.has_references {
+    let kept = old.entries().filter(|(key, _)| new.get(key).is_some());
+    let added = new.entries().filter(|(key, _)| old.get(key).is_none());
+    let moved = !kept
+        .chain(added)
+        .map(|(key, _)| key)
+        .eq(new.entries().map(|(key, _)| key));
+    // Written from scratch, plain YAML loses only its layout. A move is of the
+    // text, so it is no reason to lose that.
+    if moved || !layout.comments.is_empty() || layout.has_references {
         return None;
     }
     let mut fresh = String::new();
@@ -46,6 +53,92 @@ pub(crate) fn edit(yaml: &str, old: &Properties, new: &Properties, eol: &str) ->
         fresh += &entry(key, value, "", eol)?;
     }
     Some(fresh)
+}
+
+/// The keys and values in `yaml`, in order.
+fn entries_of(yaml: &str) -> Option<Vec<(String, Value)>> {
+    match serde_saphyr::from_str::<Value>(yaml).ok()? {
+        Value::Null => Some(Vec::new()),
+        Value::Map(entries) => Some(entries),
+        _ => None,
+    }
+}
+
+/// `yaml`, which has the keys of `new`, with its entries in the order of
+/// `new`. As few as possible move, each with the comments right above it.
+/// Comments and blank lines that stand alone stay between the others.
+fn arrange(yaml: String, new: &Properties) -> Option<String> {
+    let read = entries_of(&yaml)?;
+    if read
+        .iter()
+        .map(|(key, _)| key.as_str())
+        .eq(new.entries().map(|(key, _)| key))
+    {
+        return Some(yaml);
+    }
+    let layout = Layout::read(&yaml)?;
+    if !layout.editable || layout.entries.len() != read.len() {
+        return None;
+    }
+    let places: HashMap<&str, usize> = read.iter().map(|(key, _)| key.as_str()).zip(0..).collect();
+    // Where the entries that `new` lists are now.
+    let order = new
+        .entries()
+        .map(|(key, _)| places.get(key).copied())
+        .collect::<Option<Vec<_>>>()?;
+    let blocks = layout.blocks(&yaml)?;
+    let stays = in_order(&order);
+
+    // Each entry that stays is followed by those that move behind it, and the
+    // text up to the next one. Those before the first go in front of it.
+    let mut inserts: HashMap<usize, String> = HashMap::new();
+    let mut waiting = String::new();
+    let mut last = None;
+    for &at in &order {
+        if stays[at] {
+            inserts.insert(blocks[at].start, std::mem::take(&mut waiting));
+            last = Some(at);
+        } else {
+            waiting += &yaml[blocks[at].clone()];
+        }
+    }
+    let mut cuts: Vec<Cut> = inserts
+        .into_iter()
+        .map(|(place, text)| (place..place, text))
+        .collect();
+    let end = blocks[last?].end;
+    cuts.push((end..end, waiting));
+    cuts.extend(
+        blocks
+            .into_iter()
+            .zip(stays)
+            .filter(|(_, stays)| !stays)
+            .map(|(block, _)| (block, String::new())),
+    );
+    apply(&yaml, cuts)
+}
+
+/// Which of the numbers in `order` (0 and up, each once) can stay for the
+/// fewest others to move: the longest run of them that already goes up.
+fn in_order(order: &[usize]) -> Vec<bool> {
+    // The last place of the best run of each length, and what comes before it.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut before = vec![None; order.len()];
+    for (place, number) in order.iter().enumerate() {
+        let length = ends.partition_point(|&end| order[end] < *number);
+        before[place] = length.checked_sub(1).map(|shorter| ends[shorter]);
+        match ends.get_mut(length) {
+            Some(end) => *end = place,
+            None => ends.push(place),
+        }
+    }
+    let mut stays = vec![false; order.len()];
+    let mut place = ends.last().copied();
+    while let Some(at) = place {
+        stays[order[at]] = true;
+        place = before[at];
+    }
+    stays
 }
 
 /// Whether two values are one to the panel, which holds numbers as
@@ -116,6 +209,8 @@ struct Layout {
     indent: String,
     entries: Vec<Entry>,
     comments: Vec<Range<usize>>,
+    /// Where texts end that keep the blank lines after them (`|+`).
+    kept_blanks: Vec<usize>,
     /// Anchors, aliases or tags, which reading and writing would drop.
     has_references: bool,
     /// One block mapping, or nothing: what can be cut entry by entry.
@@ -130,6 +225,7 @@ impl Layout {
             indent: String::new(),
             entries: Vec::new(),
             comments: Vec::new(),
+            kept_blanks: Vec::new(),
             has_references: false,
             editable: true,
         };
@@ -137,6 +233,11 @@ impl Layout {
         for next in Parser::new_from_str(yaml) {
             let (event, span) = next.ok()?;
             let range = span.byte_range()?;
+            if let Event::Scalar(text, ScalarStyle::Literal | ScalarStyle::Folded, ..) = &event
+                && (text.ends_with("\n\n") || text == "\n")
+            {
+                layout.kept_blanks.push(range.end);
+            }
             match &event {
                 Event::Comment(..) => {
                     layout.comments.push(range);
@@ -233,6 +334,54 @@ impl Layout {
             }
         }
         apply(yaml, cuts)
+    }
+
+    /// The lines of each entry: its own, the comments right above it and those
+    /// right below that are indented as what it holds is.
+    fn blocks(&self, yaml: &str) -> Option<Vec<Range<usize>>> {
+        // The lines that hold a comment and nothing else.
+        let comment_lines: HashSet<usize> = self
+            .comments
+            .iter()
+            .map(|comment| line_start(yaml, comment.start)..comment.start)
+            .filter(|before| yaml[before.clone()].trim().is_empty())
+            .map(|before| before.start)
+            .collect();
+        let mut blocks: Vec<Range<usize>> = Vec::new();
+        let mut above = 0;
+        for (index, entry) in self.entries.iter().enumerate() {
+            let mut start = entry.line;
+            while start > above {
+                let line = line_start(yaml, start - 1);
+                if line < above || !comment_lines.contains(&line) {
+                    break;
+                }
+                start = line;
+            }
+            let next = self.entries.get(index + 1).map(|next| next.line);
+            let mut end = next_line(yaml, entry.value.range.end);
+            if let Some(&blanks) = self
+                .kept_blanks
+                .iter()
+                .rfind(|&&at| at > entry.line && next.is_none_or(|next| at <= next))
+            {
+                end = end.max(blanks);
+            }
+            while comment_lines.contains(&end) {
+                let line = &yaml[end..];
+                if line.len() - line.trim_start().len() <= self.indent.len() {
+                    break;
+                }
+                end = next_line(yaml, end);
+            }
+            // Only whole lines can move, of one entry each.
+            if start < above || !yaml[..end].ends_with('\n') {
+                return None;
+            }
+            blocks.push(start..end);
+            above = end;
+        }
+        Some(blocks)
     }
 
     /// The comments inside `range`, each on a line of its own.
@@ -444,9 +593,9 @@ fn steps<'a>(old: &[Value], new: &'a [Value]) -> Vec<Step<'a>> {
 }
 
 /// A piece of the text and what takes its place.
-type Cut = (Range<usize>, String);
+pub(crate) type Cut = (Range<usize>, String);
 
-fn apply(text: &str, mut cuts: Vec<Cut>) -> Option<String> {
+pub(crate) fn apply(text: &str, mut cuts: Vec<Cut>) -> Option<String> {
     cuts.sort_by_key(|(range, _)| (range.start, range.end));
     let mut edited = String::new();
     let mut from = 0;
@@ -512,7 +661,7 @@ fn next_line(text: &str, at: usize) -> usize {
 
 /// Whether `text` has the form of an ISO date (`2026-12-24`) or of a local date
 /// and time (`2026-12-24T14:30`, with or without seconds).
-fn is_date(text: &str) -> bool {
+pub(crate) fn is_date(text: &str) -> bool {
     const FORM: &[u8] = b"0000-00-00T00:00:00";
     matches!(text.len(), 10 | 16 | 19)
         && text.bytes().zip(FORM).all(|(byte, form)| match form {
@@ -550,7 +699,7 @@ fn value_text(value: &Value, indent: &str, eol: &str) -> Option<String> {
 }
 
 /// `value` as a list item, on one line and safe between `[` and `]`.
-fn item_text(value: &Value) -> Option<String> {
+pub(crate) fn item_text(value: &Value) -> Option<String> {
     let list = serde_saphyr::to_string(&FlowSeq(vec![value])).ok()?;
     let item = list.trim().strip_prefix('[')?.strip_suffix(']')?.trim();
     (!item.contains('\n')).then(|| item.to_owned())

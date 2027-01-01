@@ -234,8 +234,8 @@ const READS = 20
 /**
  * What the file holds. A write, in another tab or by another program, replaces
  * the file, and what `getFile` gave before it can't be read any more: Chromium
- * then says that it can't be read, or even that it is not there. It is, with
- * its new content.
+ * then says that it can't be read, or even that it is not there, and Firefox
+ * that the reading was aborted. It is there, with its new content.
  */
 async function contentOf(handle: FileSystemFileHandle): Promise<Uint8Array> {
   for (let read = 1; ; read++) {
@@ -246,7 +246,7 @@ async function contentOf(handle: FileSystemFileHandle): Promise<Uint8Array> {
     } catch (error) {
       const replaced =
         error instanceof DOMException &&
-        (error.name === "NotFoundError" || error.name === "NotReadableError")
+        ["NotFoundError", "NotReadableError", "AbortError"].includes(error.name)
       if (!replaced) throw error
       if (read === READS)
         throw new DOMException("The file could not be read", "NotReadableError")

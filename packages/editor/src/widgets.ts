@@ -37,6 +37,7 @@ import {
 } from "./frames.ts"
 import { external } from "./external.ts"
 import { guardHiddenHeader } from "./hidden-header.ts"
+import { heldOpenEffect } from "./held-open.ts"
 import { propertiesHeaderEnd, propertiesHeaderField } from "./properties.ts"
 
 /** What the live preview knows about the note's last compile. */
@@ -45,6 +46,8 @@ type Preview = {
   frames: RenderedFrame[]
   /** Whether the editor has focus. An unfocused editor shows every frame. */
   focused: boolean
+  /** Whether a menu holds the blocks open while it has the focus. */
+  held: boolean
   /** Measured source line heights of the open blocks, by line start. */
   lineHeights: ReadonlyMap<number, number>
 }
@@ -90,9 +93,14 @@ const modeField = StateField.define<PreviewMode>({
 })
 
 const previewField = StateField.define<Preview>({
-  create: () => ({ frames: [], focused: false, lineHeights: new Map() }),
+  create: () => ({
+    frames: [],
+    focused: false,
+    held: false,
+    lineHeights: new Map(),
+  }),
   update(preview, transaction) {
-    let { frames, focused, lineHeights } = preview
+    let { frames, focused, held, lineHeights } = preview
 
     if (transaction.docChanged) {
       const { changes } = transaction
@@ -112,15 +120,17 @@ const previewField = StateField.define<Preview>({
 
     for (const effect of transaction.effects) {
       if (effect.is(setFrames)) frames = effect.value
-      else if (effect.is(setFocused)) focused = effect.value
+      else if (effect.is(setFocused)) focused = held || effect.value
+      else if (effect.is(heldOpenEffect)) ({ held, focused } = effect.value)
       else if (effect.is(setLineHeights)) lineHeights = effect.value
     }
 
     return frames === preview.frames &&
       focused === preview.focused &&
+      held === preview.held &&
       lineHeights === preview.lineHeights
       ? preview
-      : { frames, focused, lineHeights }
+      : { frames, focused, held, lineHeights }
   },
 })
 

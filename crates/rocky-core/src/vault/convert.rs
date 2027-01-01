@@ -93,12 +93,12 @@ impl<S: Storage> Vault<S> {
         let mut parts: Vec<PartLink> = links
             .chain(cells)
             .filter(|(source, link)| {
-                !matches!(link.syntax, LinkSyntax::Parent(_) | LinkSyntax::TypstPath)
+                link.syntax != LinkSyntax::TypstPath
                     && Target::parse(&link.target)
                         .heading
                         .is_some_and(|part| !part.is_empty())
                     && self
-                        .follow(source, link)
+                        .leads_to(source, &link.target)
                         .is_some_and(|found| found == *path || found == *to)
             })
             .map(|(source, link)| PartLink {
@@ -231,6 +231,9 @@ impl<S: Storage> Vault<S> {
         self.index_file(to, bytes);
 
         self.rewrite_undoably(&links, undo).await?;
+
+        undo.files
+            .extend(self.follow_in_folders(path, Some(to)).await?);
 
         self.check_written(to, bytes).await?;
         self.check_unchanged(path, hash).await?;

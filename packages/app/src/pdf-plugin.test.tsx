@@ -1,6 +1,12 @@
 import type { Client, TreeNode, WorkspaceSettings } from "@rocky/client"
 import type { Engine } from "@rocky/engine"
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -104,6 +110,20 @@ function fakeClient(
         ? { status: "resolved", path: "report.pdf", heading: null }
         : { status: "missing", heading: null }
     },
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: async () => [],
     async readProperties() {
       return { properties: [], title: null, header: null, error: null }
@@ -118,10 +138,10 @@ function fakeClient(
     createChildNote: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
-    resolveParent: unused,
     linkTarget: unused,
-    noteHeadings: unused,
+    noteHeadings: async () => [{ text: "Welcome", offset: 0, label: null }],
     search: unused,
     pendingText: async () => [],
     contentHash: async () => "hash",
@@ -137,6 +157,9 @@ function fakeClient(
       return path === "report.pdf" ? new Uint8Array([37, 80, 68, 70]) : null
     },
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFile: unused,
     writeFileBytes: unused,
     listPlugins: async () => [],
@@ -172,6 +195,7 @@ function fakeEngine(): Engine {
       }
     },
     highlight: async () => [],
+    prose: async () => [],
     complete: async () => null,
     hover: async () => null,
     configure: async () => {},
@@ -189,14 +213,19 @@ function fakeLoader() {
         return {
           size: { width: 600, height: 800 },
           getText: async () => "",
-          render(target) {
-            const span = target.textLayer.ownerDocument.createElement("span")
+          render: () => ({ done: Promise.resolve(), cancel() {} }),
+          renderText(layer) {
+            const span = layer.ownerDocument.createElement("span")
             span.textContent = `PDF of ${bytes.length} bytes`
-            target.textLayer.replaceChildren(span)
+            layer.replaceChildren(span)
             return { done: Promise.resolve(), cancel() {} }
           },
+          release() {},
         }
       },
+      getOutline: async () => [
+        { title: "Abstract", depth: 0, target: { page: 1, part: 0 } },
+      ],
       destroy: async () => {},
     }
     return document
@@ -210,6 +239,39 @@ async function openHome(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("the PDF plugin in the app (issue #93)", () => {
+  it("shows a PDF's outline in the Outline tool, and never a note's with it", async () => {
+    const user = userEvent.setup()
+    render(
+      <App
+        initialTheme="light"
+        client={fakeClient([])}
+        engine={fakeEngine()}
+        pdfLoader={fakeLoader()}
+        pickVault={async () => ({ kind: "folder", path: "/home/me/Notes" })}
+      />,
+    )
+    await openHome(user)
+    const tool = async (name: string) => {
+      const rail = screen.getByRole("tablist", { name: "Tools" })
+      await user.click(within(rail).getByRole("tab", { name }))
+    }
+    await tool("Outline")
+    const outline = screen.getByRole("region", { name: "Outline" })
+    expect(await within(outline).findByText("Welcome")).toBeTruthy()
+
+    await tool("Files")
+    await user.click(screen.getByRole("button", { name: "report.pdf" }))
+    await tool("Outline")
+    expect(await screen.findByRole("button", { name: "Abstract" })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Welcome" })).toBeNull()
+
+    await tool("Files")
+    await user.click(screen.getByRole("button", { name: "Home" }))
+    await tool("Outline")
+    expect(await screen.findByRole("button", { name: "Welcome" })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Abstract" })).toBeNull()
+  })
+
   it("opens a PDF from the file tree in a PDF tab", async () => {
     const opened: string[] = []
     const load = fakeLoader()

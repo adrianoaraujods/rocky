@@ -8,6 +8,7 @@ import {
   type RefObject,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -23,6 +24,8 @@ export type CommandDialogEntry = {
   /** Extra text the filter matches, such as an alias or command category. */
   keywords?: string[]
   detail?: string
+  /** Shown before the label. */
+  icon?: ReactNode
   shortcut?: string
   disabled?: boolean
   /** Stays on the list whatever is typed, after the entries that match. */
@@ -69,6 +72,18 @@ export type CommandDialogProps = Omit<
 /** Rows drawn at once: a big vault must not make opening slow. */
 const SHOWN = 200
 const PAGE = 8
+
+/** The row each key leads to from row `at`, of rows 0 to `last`. */
+const MOVES = {
+  ArrowDown: (at: number, last: number) => (at === last ? 0 : at + 1),
+  ArrowUp: (at: number, last: number) => (at === 0 ? last : at - 1),
+  PageDown: (at: number, last: number) => Math.min(at + PAGE, last),
+  PageUp: (at: number) => Math.max(at - PAGE, 0),
+}
+type MoveKey = keyof typeof MOVES
+
+/** Moves, and the Enter after them. */
+type EarlyKeys = { moves: MoveKey[]; enter?: { newTab: boolean } }
 
 /**
  * A filtered, keyboard-first list in a modal dialog, such as the command
@@ -132,7 +147,7 @@ export function CommandDialogFrame({
  * A filter and its results. The filter keeps focus: arrows move through the
  * enabled entries, wrapping at the ends, and Enter picks the highlighted one,
  * which is the best match until the user moves. Pressed while there is nothing
- * to pick yet, Enter waits for it, unless the user goes on typing.
+ * to pick yet, these keys wait for it, unless the user goes on typing.
  */
 export function CommandList({
   inputLabel,
@@ -156,8 +171,8 @@ export function CommandList({
   const [held, setHeld] = useState<Held>()
   const listId = useId()
   const list = useRef<HTMLUListElement>(null)
-  // An Enter that came before there was anything to pick.
-  const early = useRef<{ newTab: boolean }>(undefined)
+  // The keys that came before there was anything to pick.
+  const early = useRef<EarlyKeys>(undefined)
 
   const matches = useMemo(() => {
     const found = hold(rank(listed ?? [], query), held)
@@ -185,40 +200,47 @@ export function CommandList({
     // jsdom has no layout, and no scrollIntoView.
     list.current?.children[activeIndex]?.scrollIntoView?.({ block: "nearest" })
   }, [activeIndex])
-  useEffect(() => {
-    const enter = early.current
-    if (!enter || (!active && loading)) return
+  // Before the next key, which goes on from where these lead.
+  useLayoutEffect(() => {
+    const keys = early.current
+    if (!keys || (!active && loading)) return
     early.current = undefined
-    if (active) onPick(active, enter.newTab)
-  })
+    const last = enabled.length - 1
+    const to = keys.moves.reduce((at, key) => MOVES[key](at, last), current)
+    const entry = enabled[to]?.entry
+    if (!entry) return
+    if (keys.moves.length > 0) setChosen(entry.id)
+    if (keys.enter) onPick(entry, keys.enter.newTab)
+  }, [active, current, early, enabled, loading, onPick])
 
-  function move(to: number) {
+  function move(key: MoveKey) {
+    if (!active && loading) {
+      // An Enter before it is taken back.
+      early.current = { moves: [...(early.current?.moves ?? []), key] }
+      return
+    }
     early.current = undefined
-    setChosen(enabled[to]?.entry.id)
+    setChosen(enabled[MOVES[key](current, enabled.length - 1)]?.entry.id)
   }
 
   function onKeyDown(event: KeyboardEvent) {
     // Enter and the arrows belong to an input method while it composes.
     if (event.nativeEvent.isComposing) return
-    const last = enabled.length - 1
     switch (event.key) {
       case "ArrowDown":
-        move(current === last ? 0 : current + 1)
-        break
       case "ArrowUp":
-        move(current === 0 ? last : current - 1)
-        break
       case "PageDown":
-        move(Math.min(current + PAGE, last))
-        break
       case "PageUp":
-        move(Math.max(current - PAGE, 0))
+        move(event.key)
         break
       case "Enter":
         if (active) onPick(active, asksNewTab(event))
         // Not the Enter that opened the dialog, still held down.
         else if (loading && !event.repeat)
-          early.current = { newTab: asksNewTab(event) }
+          early.current = {
+            moves: early.current?.moves ?? [],
+            enter: { newTab: asksNewTab(event) },
+          }
         break
       default:
         return
@@ -296,7 +318,12 @@ export function CommandList({
                       "bg-accent text-accent-foreground ring-border ring-1 ring-inset",
                   )}
                 >
-                  <span className="min-w-0">
+                  {entry.icon && (
+                    <span className="mt-0.5 flex shrink-0 self-start">
+                      {entry.icon}
+                    </span>
+                  )}
+                  <span className="min-w-0 flex-1">
                     <span className="block truncate" title={entry.label}>
                       <Marked text={entry.label} ranges={match.label} />
                       {match.keyword && (

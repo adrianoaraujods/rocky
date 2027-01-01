@@ -417,6 +417,8 @@ function linkCells(
       return child
     let at = (child.position.start.offset ?? 0) + offset
     const end = (child.position.end.offset ?? 0) + offset
+    // Over several lines of a quote or a list, it is not as in the text.
+    if (text.slice(at, end) !== child.value) return child
     const parts: Construct["node"][] = []
     const source = (to: number) => {
       if (to > at) parts.push({ type: "html", value: text.slice(at, to) })
@@ -597,6 +599,27 @@ function parseConstructs(text: string, sizes: PieceSizes): Construct[] {
   const all = resolveReferences(constructs)
   numberFootnotes(text, all)
   return all
+}
+
+export type NoteTree = ReturnType<typeof processor.parse>
+
+/**
+ * The whole of a note's body as one tree, without its `%%comments%%` of several
+ * lines, and with the links in its HTML; and the text its places are in.
+ */
+export function markdownTree(text: string): { tree: NoteTree; body: string } {
+  const offset = frontmatterLength(text)
+  const { constructs, source } = readBlocks(text, offset)
+  const body = source.slice(offset)
+  const tree = parse(body)
+  linkCells(source, offset, tree, htmlReader(source, constructs))
+  if (source === text) return { tree, body }
+  const showText = (node: Construct["node"]) => {
+    if (node.type === "text") node.value = node.value.replaceAll(HIDDEN, "")
+    if ("children" in node) node.children?.forEach(showText)
+  }
+  showText(tree)
+  return { tree, body }
 }
 
 /** Parses a note, a long one in pieces of about the `sizes` given. */

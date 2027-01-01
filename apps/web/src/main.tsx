@@ -3,8 +3,13 @@ import "@rocky/ui/globals.css"
 import { App, vaultFileReader } from "@rocky/app"
 import { servedByServer } from "@rocky/client/http"
 import { createWebClient, webFolderPicker } from "@rocky/client/web"
-import { createPackageReader } from "@rocky/engine"
-import { browserPackageCache, createWebEngine } from "@rocky/engine/web"
+import { createPackageReader, type EngineOptions } from "@rocky/engine"
+import {
+  browserPackageCache,
+  createWebEngine,
+  createWebPdfExporter,
+} from "@rocky/engine/web"
+import { createWebSpelling } from "@rocky/spelling/web"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 
@@ -21,7 +26,7 @@ if (!root) throw new Error("#root element is missing from index.html")
 // client as it changes.
 const readPackage = createPackageReader({ cache: browserPackageCache() })
 const vaultFiles = vaultFileReader()
-const engine = createWebEngine({
+const engineOptions: EngineOptions = {
   readFile: async (request) => {
     switch (request.kind) {
       case "package":
@@ -33,7 +38,10 @@ const engine = createWebEngine({
         return null
     }
   },
-})
+}
+const engine = createWebEngine(engineOptions)
+const makePdf = createWebPdfExporter(engineOptions)
+const spelling = createWebSpelling()
 
 // Served by a Rocky server (apps/server), the vault core runs natively there
 // and the app reaches it over HTTP after signing in. Otherwise rocky-core
@@ -44,10 +52,17 @@ const engine = createWebEngine({
 createRoot(root).render(
   <StrictMode>
     {servedByServer() ? (
-      <ServerApp engine={engine} vaultFiles={vaultFiles} />
+      <ServerApp
+        engine={engine}
+        makePdf={makePdf}
+        spelling={spelling}
+        vaultFiles={vaultFiles}
+      />
     ) : (
       <App
         engine={engine}
+        makePdf={makePdf}
+        spelling={spelling}
         client={createWebClient()}
         pickVault={webFolderPicker()}
         offerBrowserVault

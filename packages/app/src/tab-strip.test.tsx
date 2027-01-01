@@ -39,6 +39,7 @@ function Harness({ tabs, edge }: { tabs: Tab[]; edge?: SidebarEdge }) {
     <section data-focused="true" tabIndex={-1} aria-label="Panel">
       <TabStrip
         panel={shown}
+        mainPanels={state.main.panels}
         edge={edge}
         label="Tabs"
         tools={tools}
@@ -150,27 +151,15 @@ describe("a tab strip from the keyboard", () => {
     expect(names()).toEqual(["Plan", "Work"])
     expect(document.activeElement?.textContent).toBe(selected())
     await user.keyboard("{Delete}{Delete}")
-    expect(document.activeElement).toBe(
-      screen.getByRole("region", { name: "Panel" }),
-    )
+    expect(names()).toEqual(["New tab"])
+    expect(document.activeElement).toBe(tab("New tab"))
+    // It is all that is left, so it stays.
+    await user.keyboard("{Delete}")
+    expect(document.activeElement).toBe(tab("New tab"))
   })
 })
 
 describe("a tab's menu", () => {
-  it("moves the tab, and cannot move it past the ends", async () => {
-    const user = userEvent.setup()
-    render(<Harness tabs={three} />)
-    await openMenu("Ideas")
-    expect(
-      screen
-        .getByRole("menuitem", { name: "Move left" })
-        .getAttribute("aria-disabled"),
-    ).toBe("true")
-    await user.click(screen.getByRole("menuitem", { name: "Move right" }))
-    expect(names()).toEqual(["Plan", "Ideas", "Work"])
-    expect(screen.queryByRole("menu")).toBeNull()
-  })
-
   it("opens with Shift+F10 and gives the focus back", async () => {
     const user = userEvent.setup()
     render(<Harness tabs={three} />)
@@ -193,19 +182,15 @@ describe("a tab's menu", () => {
       .toBe(selected())
   })
 
-  it("moves up and down in the ribbon, and never closes a permanent tool", async () => {
+  it("is not there for a permanent tool, which has nothing in it", async () => {
     render(
       <Harness
         tabs={[permanentToolTab("files"), permanentToolTab("search")]}
         edge="left"
       />,
     )
-    await openMenu("Files")
-    expect(
-      screen
-        .getAllByRole("menuitem")
-        .map((item) => item.firstChild?.textContent),
-    ).toEqual(["Move up", "Move down"])
+    fireEvent.contextMenu(tab("Files"), { clientX: 5, clientY: 5 })
+    expect(screen.queryByRole("menu")).toBeNull()
   })
 })
 

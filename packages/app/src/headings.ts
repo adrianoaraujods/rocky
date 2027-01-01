@@ -1,4 +1,4 @@
-// The shape of a note's headings, for the contents tool.
+// The shape of a note's headings, for the Outline tool.
 
 import type { Heading } from "@rocky/client"
 
@@ -28,7 +28,7 @@ export function headingDepths(levels: readonly number[]): number[] {
 
 /** The index of the heading `caret` is under, -1 above the first one. */
 export function currentHeading(
-  headings: readonly Heading[],
+  headings: readonly Pick<Heading, "offset">[],
   caret: number | undefined,
 ): number {
   if (caret === undefined) return -1

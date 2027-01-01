@@ -59,6 +59,25 @@ it("keeps the same text first when heights change, now and as they settle", () =
   expect(scroller.scrollTop).toBe(480)
 })
 
+it("keeps where the text starts under a panel that goes, and follows an edit above it", () => {
+  const { scroller, view } = layout(50)
+  let panel = 300
+  Object.defineProperty(view, "documentTop", {
+    get: () => panel - scroller.scrollTop,
+  })
+  // At the top of the page there is nothing to keep.
+  expect(readScrollAnchor(view, scroller, 99)).toBeUndefined()
+
+  // The header is the first block; the text after it starts 150 down.
+  scroller.scrollTop = 200
+  const anchor = readScrollAnchor(view, scroller, 99)!
+  panel = 0
+  // The header gets four blocks longer meanwhile.
+  Object.assign(view.state, { doc: { length: 1399 } })
+  holdScrollAnchor(view, scroller, anchor)()
+  expect(scroller.scrollTop).toBe(5 * 50 - 150)
+})
+
 it("lets go as soon as the user scrolls, and after a moment", () => {
   vi.useFakeTimers()
   for (const letGo of [

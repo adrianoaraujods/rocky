@@ -72,18 +72,35 @@ function fakeClient(options: { enabled?: string[]; layout?: string } = {}) {
     readPluginFile: unused,
     createNote: unused,
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -284,8 +301,8 @@ describe("the web page plugin in the app (issue #101)", () => {
       "disabled",
       true,
     )
-    // The terminal plugin is desktop only too: one reason per plugin.
-    expect(screen.getAllByText(/runs on desktop, not on web/).length).toBe(2)
+    // Terminals and template scripts are desktop only too: one reason per plugin.
+    expect(screen.getAllByText(/runs on desktop, not on web/).length).toBe(3)
   })
 
   it("is not offered when the shell has no web page host", async () => {

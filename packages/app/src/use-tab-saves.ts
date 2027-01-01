@@ -7,10 +7,16 @@ import {
   layoutPanels,
   type LayoutState,
   noteNameOf,
+  openTabOf,
   type Tab,
   tabTitle,
 } from "./layout.ts"
-import { isDrawingPath, isSpreadsheetPath, mapRenamedPath } from "./paths.ts"
+import {
+  isDrawingPath,
+  isFolderSettings,
+  isSpreadsheetPath,
+  mapRenamedPath,
+} from "./paths.ts"
 import type { FrameSaves } from "./plugin-frame.tsx"
 import type { RegisteredTool } from "./registry.ts"
 import {
@@ -107,7 +113,8 @@ export function useTabSaves({
   /**
    * The editors and pages that renaming, moving or deleting `path` ("" for the
    * whole vault) may change something for: those with a file there, and every
-   * open note, drawing and spreadsheet, since the links in it may be updated.
+   * open note, drawing and spreadsheet, since the links in it may be updated, as
+   * may what the settings of a folder name.
    * `linked` are the pages with one of those that is elsewhere. No other file of
    * the vault is touched.
    */
@@ -119,7 +126,10 @@ export function useTabSaves({
       const { content } = tab
       if (content.type === "plugin-file" && content.file.outside) return []
       const at = editor.path()
-      return /\.(typ|md)$/.test(at) || isSpreadsheetPath(at) || there(at)
+      return /\.(typ|md)$/.test(at) ||
+        isSpreadsheetPath(at) ||
+        isFolderSettings(at) ||
+        there(at)
         ? [editor]
         : []
     })
@@ -188,6 +198,109 @@ export function useTabSaves({
       setNotice(
         `${unsaved.map((tab) => keptText(tab)).join("\n")}\nLinks just made there are not updated.`,
       )
+  }
+
+  /**
+   * Has what is at `path` saved before the file is copied. Fails when an edit is
+   * still only here: unlike a move, a copy does not take that along.
+   */
+  async function flushToCopy(path: string) {
+    await flushFor(path)
+    const leaving = await Promise.all(
+      [...lastSaves.current].map((last) =>
+        last.path === path ? last.saved : undefined,
+      ),
+    )
+    const open = openEditors().map((editor) =>
+      editor.path() === path ? editor.saveError() : undefined,
+    )
+    const covered = layoutPanels(layoutRef.current).flatMap((panel) =>
+      panel.tabs.map(({ id, content }) =>
+        content.type === "note" &&
+        content.note.path === path &&
+        id !== panel.activeTabId
+          ? content.unsaved?.error
+          : undefined,
+      ),
+    )
+    const error = [...leaving, ...open, ...covered].find(
+      (each) => each !== undefined,
+    )
+    if (error !== undefined) throw new Error(notSaved(noteNameOf(path), error))
+  }
+
+  /**
+   * The tabs on screen that show the file of the tab `tabId`, that one included:
+   * what is typed in one of them may be another's to save.
+   */
+  function withSameFile(tabId: string): string[] {
+    const fileOf = (id: string) =>
+      shownTabs().get(id)?.editor?.path() ?? openFrames.current.get(id)?.path()
+    const file = fileOf(tabId)
+    return file === undefined
+      ? [tabId]
+      : [...shownTabs().keys()].filter((id) => fileOf(id) === file)
+  }
+
+  /**
+   * Saves all that the tab `tabId` has, before it goes to another window or is
+   * split. Fails when an edit is still only here.
+   */
+  async function settleTab(tabId: string) {
+    while (moving.current) await moving.current.done
+    const same = withSameFile(tabId)
+    const editors = editorsOf(same)
+    for (const editor of editors) editor.enterField()
+    for (const id of same) frameSaves.current.get(id)?.enterField?.()
+    await Promise.all(editors.map(flushLeaving))
+    const stuck = [...stuckEditors(same), ...(await flushFrames(same))].map(
+      (tab) => keptText(tab),
+    )
+    const find = () =>
+      layoutPanels(layoutRef.current)
+        .flatMap((panel) => panel.tabs)
+        .find(({ id }) => id === tabId)?.content
+    const content = find()
+    if (content?.type === "note") {
+      const { path, name } = content.note
+      await Promise.all(
+        [...lastSaves.current].map((last) =>
+          last.path === path ? last.saved : undefined,
+        ),
+      )
+      // Left behind another tab with an edit that did not save.
+      const now = shownTabs().has(tabId) ? undefined : find()
+      if (now?.type === "note" && now.unsaved?.error !== undefined)
+        stuck.push(notSaved(name, now.unsaved.error))
+    }
+    if (stuck.length > 0) throw new Error(stuck.join("\n"))
+  }
+
+  /**
+   * The text in the tab of a text file, with the edits that are not saved: from
+   * its editor, from what that left behind, or as `read` from the file.
+   */
+  async function textOf(
+    tab: Tab,
+    read: (path: string, name: string) => Promise<string>,
+  ): Promise<string> {
+    const editing = () => shownTabs().get(tab.id)?.editor?.text()
+    const typed = editing()
+    if (typed !== undefined) return typed
+    const { content } = tab
+    if (content.type !== "note" && content.type !== "plugin-file")
+      throw new Error("it has no text")
+    const { path, name } = content.type === "note" ? content.note : content.file
+    await Promise.all(
+      [...lastSaves.current].map((last) =>
+        last.path === path ? last.saved : undefined,
+      ),
+    )
+    const now = layoutPanels(layoutRef.current)
+      .flatMap((panel) => panel.tabs)
+      .find(({ id }) => id === tab.id)?.content
+    const left = now?.type === "note" ? now.unsaved?.text : undefined
+    return editing() ?? left ?? read(path, name)
   }
 
   /**
@@ -315,17 +428,18 @@ export function useTabSaves({
           content.unsaved?.error !== undefined &&
           id !== panel.activeTabId
         )
-          covered.set(id, {
+          covered.set(content.note.path, {
             reason: notSaved(content.note.name, content.unsaved.error),
             next: never,
           })
     const editors = stuckEditors(shownTabs().keys())
-    for (const { tabId } of editors) covered.delete(tabId)
+    for (const { tabId } of editors)
+      covered.delete(shownTabs().get(tabId)?.editor?.path() ?? tabId)
     return [
       ...editors,
       ...frames,
-      ...[...covered].map(([tabId, problem]) => ({
-        tabId,
+      ...[...covered].map(([path, problem]) => ({
+        tabId: openTabOf(layoutRef.current, path)?.id ?? path,
         problem,
         covered: true,
       })),
@@ -519,12 +633,14 @@ export function useTabSaves({
   }
 
   return {
+    textOf,
     affectedBy,
     anyUnsaved,
     editorsOf,
     enterFields,
     flushPages,
     flushFor,
+    flushToCopy,
     flushLeaving,
     keep,
     layoutDispatch,
@@ -535,5 +651,6 @@ export function useTabSaves({
     saveAll,
     saveSlot,
     settleSaves,
+    settleTab,
   }
 }

@@ -7,7 +7,10 @@
  */
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core"
 
-/** A rectangle in CSS pixels, from the top left of the app window. */
+/**
+ * A rectangle in the window's own pixels, from its top left: the app's CSS
+ * pixels times its zoom.
+ */
 export type WebPageBounds = {
   x: number
   y: number

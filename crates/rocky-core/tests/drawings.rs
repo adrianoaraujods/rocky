@@ -137,31 +137,35 @@ async_test! {
     }
 
     async fn a_drawing_is_a_parent_a_clone_and_a_folder_note() {
-        let child = "---\nparents: [Plan]\n---\n";
-        let clone = drawing(r#"{ "parents": ["Work"] }"#, &[]);
+        let shown = r#"{"items":["/Deep/Map.excalidraw"]}"#;
+        let empty = drawing("", &[]);
         let mut vault = vault(&[
-            ("Plan.excalidraw", &drawing("", &[])),
-            ("Child.md", child),
-            ("Work/Work.excalidraw", &clone.replace("Work", "Plan")),
-            ("Deep/Map.excalidraw", &clone),
+            ("Plan.excalidraw", &empty),
+            ("Child.md", ""),
+            ("Work/.rocky.json", shown),
+            ("Work/Work.excalidraw", &empty),
+            ("Deep/Map.excalidraw", &empty),
         ])
         .await;
+        let clones = |tree: &TreeNode, at: &str| -> Vec<String> {
+            let children = node(tree, at).children.iter().filter(|child| child.clone);
+            children.map(|child| child.path.to_string()).collect()
+        };
         let tree = vault.tree();
         assert_eq!(node(&tree, "Work").folder_note, Some(path("Work/Work.excalidraw")));
-        let under = |at: &str| -> Vec<String> {
-            node(&tree, at).children.iter().map(|child| child.path.to_string()).collect()
-        };
-        assert_eq!(under("Plan.excalidraw"), ["Child.md", "Work/Work.excalidraw"]);
-        assert_eq!(under("Work"), ["Deep/Map.excalidraw"]);
-
-        // Taking the clone away leaves no empty entry.
+        assert_eq!(clones(&tree, "Work"), ["Deep/Map.excalidraw"]);
         vault.remove_clone(&path("Deep/Map.excalidraw"), &path("Work")).await.unwrap();
-        assert_eq!(text(&vault, "Deep/Map.excalidraw").await, drawing("", &[]));
+        assert_eq!(clones(&vault.tree(), "Work"), [""; 0]);
+        assert_eq!(text(&vault, "Deep/Map.excalidraw").await, empty);
 
-        // A child makes it a folder note, its parents and links following.
+        // A child makes it a folder note, and so does a clone.
         let child = vault.create_child_note(&path("Plan.excalidraw"), "New").await.unwrap();
         assert_eq!(child.parent, path("Plan/Plan.excalidraw"));
         assert_eq!(node(&vault.tree(), "Plan").folder_note, Some(child.parent));
+        let map = path("Deep/Map.excalidraw");
+        let shown = vault.add_clone(&path("Child.md"), &map).await.unwrap();
+        assert_eq!(shown.parent, path("Deep/Map/Map.excalidraw"));
+        assert_eq!(clones(&vault.tree(), "Deep/Map"), ["Child.md"]);
     }
 
     async fn links_on_elements_and_in_properties_are_backlinks() {
@@ -200,7 +204,7 @@ async_test! {
 
     async fn a_rename_changes_only_the_links_in_a_drawing() {
         let plan = drawing(
-            r#"{ "up": "see [[Ideas]]", "parents": ["Ideas"], "size": 1.50 }"#,
+            r#"{ "up": "see [[Ideas]]", "parents": ["Ideas", "[[Ideas]]"], "size": 1.50 }"#,
             &[
                 r#""[[Ideas#Next|say \"hi\"]]""#,
                 r#""\u00e9 Ideas""#,
@@ -221,7 +225,7 @@ async_test! {
 
         let expected = plan
             .replace("see [[Ideas]]", "see [[Big (new) thoughts]]")
-            .replace(r#"["Ideas"]"#, r#"["Big (new) thoughts"]"#)
+            .replace(r#"["Ideas", "[[Ideas]]"]"#, r#"["Ideas", "[[Big (new) thoughts]]"]"#)
             .replace("[[Ideas#Next", "[[Big (new) thoughts#Next")
             .replace(r#"[Ideas]]""#, r#"[Big (new) thoughts]]""#)
             .replace(r#""Ideas.md""#, r#""Big%20%28new%29%20thoughts.md""#);
@@ -375,6 +379,20 @@ async_test! {
         assert_eq!(edited(&two, "tags", None), one);
         assert_eq!(edited(&one, "title", None), plain);
         assert_eq!(edited(&plain, "title", None), plain);
+    }
+
+    async fn a_property_can_be_moved() {
+        let before = drawing("{\n    \"b\": 1.50,\n    \"a\": [1e3]\n  }", &["null"]);
+        let mut entries: Vec<_> = NoteHeader::parse_as(&before, HeaderFormat::Drawing)
+            .properties()
+            .entries()
+            .map(|(key, value)| (key.to_owned(), value.clone()))
+            .collect();
+        entries.reverse();
+        assert_eq!(
+            Properties::from_entries(entries).write_as(&before, HeaderFormat::Drawing).unwrap(),
+            drawing("{\n    \"a\": [1e3],\n    \"b\": 1.50\n  }", &["null"])
+        );
     }
 
     async fn an_edit_keeps_the_properties_around_it_as_they_are_written() {

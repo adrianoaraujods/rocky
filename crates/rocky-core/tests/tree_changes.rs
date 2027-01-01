@@ -50,19 +50,25 @@ impl Page {
             let known = at(&mut self.tree, &folder.path);
             let mut inside: BTreeMap<_, _> = std::mem::take(&mut known.children)
                 .into_iter()
-                .filter(|child| child.kind == NodeKind::Folder)
-                .map(|child| (child.path, child.children))
+                .filter(is_home)
+                .map(|child| (child.path, (child.children, child.extras)))
                 .collect();
             known.children = folder.children;
+            known.extras = folder.extras;
             for child in &mut known.children {
-                if child.kind == NodeKind::Folder {
+                if is_home(child) {
                     assert!(child.children.is_empty());
-                    child.children = inside.remove(&child.path).unwrap_or_default();
+                    (child.children, child.extras) = inside.remove(&child.path).unwrap_or_default();
                 }
             }
         }
         (!whole).then_some(sent)
     }
+}
+
+/// Whether `node` is a folder with what is in it: a clone comes without.
+fn is_home(node: &TreeNode) -> bool {
+    node.kind == NodeKind::Folder && !node.clone
 }
 
 fn at<'a>(node: &'a mut TreeNode, path: &VaultPath) -> &'a mut TreeNode {
@@ -72,7 +78,7 @@ fn at<'a>(node: &'a mut TreeNode, path: &VaultPath) -> &'a mut TreeNode {
     let child = node
         .children
         .iter_mut()
-        .find(|child| child.kind == NodeKind::Folder && path.starts_with(&child.path))
+        .find(|child| is_home(child) && path.starts_with(&child.path))
         .expect("outer folders come first");
     at(child, path)
 }
@@ -188,9 +194,10 @@ async_test! {
     }
 
     async fn what_the_page_can_tell_by_itself_is_not_sent() {
-        let mut vault = Vault::open(storage(&[
+        let vault = Vault::open(storage(&[
             ("A/x.js", ""),
-            ("A/Ideas.typ", "/*---\nparents: [/]\n---*/\n"),
+            ("A/Ideas.typ", ""),
+            ("B/.rocky.json", r#"{"items":["/A/Ideas.typ"]}"#),
         ]))
         .await
         .unwrap();
@@ -205,14 +212,75 @@ async_test! {
                         { "name": "Ideas.typ", "kind": "note" },
                         { "name": "x.js" },
                     ] },
-                    // It is not where its name says.
-                    {
-                        "name": "Ideas.typ", "path": "A/Ideas.typ", "kind": "note",
-                        "clone": true, "cloneParent": "",
-                    },
+                    { "name": "B", "kind": "folder", "children": [
+                        // It is not where its name says.
+                        {
+                            "name": "Ideas.typ", "path": "A/Ideas.typ", "kind": "note",
+                            "clone": true, "cloneParent": "B",
+                        },
+                        { "name": ".rocky.json" },
+                    ] },
                 ],
             })
         );
+    }
+
+    async fn a_note_is_listed_with_its_icon() {
+        let vault = Vault::open(storage(&[
+            (".rocky/settings.json", r#"{ "enabledPlugins": ["markdown", "excalidraw"] }"#),
+            ("Book.typ", "/*---\nicon: ' book-open '\n---*/\n"),
+            ("Flag.md", "---\nicon: \u{1f1e7}\u{1f1f7}\n---\n"),
+            (
+                "Plan.excalidraw",
+                r#"{ "properties": { "icon": "map" }, "type": "excalidraw", "elements": [] }"#,
+            ),
+            ("A/A.typ", "/*---\nicon: Hello World\n---*/\n"),
+            ("Empty.md", "---\nicon: ' '\n---\n"),
+            ("List.md", "---\nicon: [a]\n---\n"),
+            ("None.md", ""),
+            ("Number.md", "---\nicon: 5\n---\n"),
+        ]))
+        .await
+        .unwrap();
+
+        let sent = serde_json::to_value(vault.tree_since(None).whole).unwrap();
+
+        assert_eq!(
+            sent["children"],
+            serde_json::json!([
+                {
+                    "name": "A", "kind": "folder",
+                    "folderNote": "A/A.typ", "folderNoteIcon": "Hello World",
+                },
+                { "name": "Book.typ", "kind": "note", "icon": "book-open" },
+                { "name": "Empty.md", "kind": "note" },
+                { "name": "Flag.md", "kind": "note", "icon": "\u{1f1e7}\u{1f1f7}" },
+                { "name": "List.md", "kind": "note" },
+                { "name": "None.md", "kind": "note" },
+                { "name": "Number.md", "kind": "note" },
+                { "name": "Plan.excalidraw", "kind": "note", "icon": "map" },
+            ])
+        );
+    }
+
+    async fn a_changed_icon_sends_the_folders_that_list_the_note() {
+        let files: Vec<_> = (0..200).map(|n| format!("Area {}/{n}.js", n / 10)).collect();
+        let mut files: Vec<_> = files.iter().map(|file| (file.as_str(), "")).collect();
+        files.push(("Area 3/Ideas.typ", ""));
+        files.push(("Area 5/.rocky.json", r#"{"items":["/Area 3/Ideas.typ"]}"#));
+        let mut vault = Vault::open(storage(&files)).await.unwrap();
+        let mut page = Page::new(&mut vault);
+        let ideas = path("Area 3/Ideas.typ");
+
+        let with_icon = "/*---\nicon: map\n---*/\n";
+        vault.write_note(&ideas, with_icon).await.unwrap();
+        let sent = page.update(&mut vault).unwrap();
+        assert!(["Area 3", "Area 5"].iter().all(|folder| sent.iter().any(|s| s == folder)));
+        assert!(sent.len() < 5, "{sent:?}");
+        assert_eq!(page.tree, vault.tree());
+
+        vault.write_note(&ideas, &format!("{with_icon}more")).await.unwrap();
+        assert_eq!(page.update(&mut vault), Some(vec![]));
     }
 
     async fn the_changes_always_make_the_same_tree() {
@@ -224,11 +292,17 @@ async_test! {
         ];
         const TEXTS: &[&str] = &[
             "", "", "",
-            "/*---\nparents: [A]\n---*/\n",
-            "/*---\nparents: [/B, Ideas]\n---*/\n",
-            "/*---\nparents: [C, /]\naliases: [other]\n---*/\n",
-            "/*---\nparents: [other, ./B]\n---*/\n",
-            "/*---\nparents: [Deep]\naliases: [A]\n---*/\n",
+            "/*---\naliases: [other]\n---*/\n",
+            "/*---\ntitle: Mine\naliases: [A]\n---*/\n",
+            "/*---\nicon: map\n---*/\n",
+            "/*---\ntitle: Mine\nicon: hi\n---*/\n",
+        ];
+        const SETTINGS: &[&str] = &[
+            r#"{"items":["/A","/B/B.typ","/Ideas.typ"]}"#,
+            r#"{"items":["/A/B","A.typ","/Ideas/Deep","/x.js"]}"#,
+            r#"{"items":[{"path":"/A/A.typ","showAs":"Mine"},"/B/C/ideas.typ"]}"#,
+            r#"{"items":["/Ideas",{"separator":"More"}],"index":"C.typ"}"#,
+            r#"{"title":"Depths","icon":"map"}"#,
         ];
         let mut parts = 0;
         for seed in 1..=30 {
@@ -244,13 +318,18 @@ async_test! {
                     let file = path(&format!("{folder}/{}", random.of(NAMES)).replace("//", "/"));
                     let text = random.of(TEXTS);
                     // Those that cannot be done change nothing.
-                    match random.below(9) {
+                    match random.below(11) {
                         0..3 => drop(storage.write(&file, text.as_bytes()).await),
                         3 => drop(storage.delete(&file).await),
                         4 if !folder.is_empty() => drop(storage.delete(&path(folder)).await),
                         5 => drop(vault.move_to(&file, &path(random.of(FOLDERS))).await),
                         6 => drop(vault.rename(&path(folder), random.of(&["A", "C", "Ideas"])).await),
                         7 => drop(vault.trash(&file).await),
+                        8 | 9 => {
+                            let settings = path(&format!("{folder}/.rocky.json"));
+                            let text = random.of(SETTINGS);
+                            drop(storage.write(&settings, text.as_bytes()).await);
+                        }
                         _ => drop(vault.write_note(&file, text).await),
                     }
                 }

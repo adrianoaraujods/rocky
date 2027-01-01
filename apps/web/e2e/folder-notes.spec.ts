@@ -197,7 +197,7 @@ test("a name is underlined for as long as the folder has a folder note", async (
   await expect(work).toHaveCSS("text-decoration-line", "none")
 
   // A note renamed to its folder's name becomes the folder note.
-  await rowAction(page, "Draft", "Rename")
+  await rowAction(page, "Draft", "Rename…")
   await enterName(page, "New name for Draft", "Work")
   await expect(work).toHaveCSS("text-decoration-line", UNDERLINED)
 

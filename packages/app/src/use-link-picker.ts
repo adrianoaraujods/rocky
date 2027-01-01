@@ -10,6 +10,7 @@ import type {
   PickedLink,
   PickLinkOptions,
 } from "./frame-api.ts"
+import { offeredTree } from "./hidden-files.ts"
 import { imageMimeType } from "./image-tab.tsx"
 import { flattenFiles, type LinkFile } from "./link-picker-dialog.tsx"
 import { noteName, relativePath } from "./paths.ts"
@@ -19,8 +20,8 @@ import { pressKey } from "./press-key.ts"
 export type PickerRequest = {
   /** False when a heading cannot be linked to. */
   headings?: boolean
-  /** Only images are offered. */
-  images?: boolean
+  /** Whether the file at a path is offered; all are when absent. */
+  offers?(path: string): boolean
   /** What the picker is for, when that is not a link. */
   title?: string
   /**
@@ -76,14 +77,14 @@ export function useLinkPicker(
           setPicker((prev) => (prev?.request === request ? { ...prev } : prev)),
         ),
       )
-      void current.tree().then(
+      void offeredTree(current).then(
         (tree) =>
           setPicker((prev) =>
             prev?.request === request
               ? {
                   request,
                   files: flattenFiles(tree).filter(
-                    ({ path }) => !request.images || imageMimeType(path),
+                    ({ path }) => request.offers?.(path) ?? true,
                   ),
                 }
               : prev,
@@ -159,7 +160,7 @@ export function useLinkPicker(
       let picked: string | null = null
       openPicker({
         headings: false,
-        images: true,
+        offers: (path) => imageMimeType(path) !== undefined,
         title: "Insert image from vault",
         pick: async (path) => () => {
           picked = path

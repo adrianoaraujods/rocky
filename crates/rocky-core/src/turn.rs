@@ -23,15 +23,19 @@ impl Turn {
     /// known waits, and keeps the others waiting: that is never wrong.
     pub fn of(call: &str) -> Self {
         match call {
-            "tree" | "readNote" | "readFile" | "openFile" | "writeNote" | "writeFile"
-            | "writeFileBytes" | "createNote" | "createFile" | "createFolder" | "readSettings"
-            | "hasSettings" | "listSnippets" | "listPlugins" | "readPluginFile" | "readLayout"
-            | "writeLayout" | "readProperties" | "writeProperties" | "exportVault"
-            | "recentVaults" | "removeRecentVault" | "lastVault" => Self::Files,
+            "tree" | "readNote" | "readFile" | "openFile" | "showInExplorer" | "writeNote"
+            | "writeFile" | "writeFileBytes" | "createNote" | "createFile" | "copyFile"
+            | "createFromTemplate" | "checkFromTemplate" | "insertTemplate" | "newNoteTemplate"
+            | "runTemplateScript" | "folderSettings" | "createFolder" | "readDictionary"
+            | "addWord" | "removeWord" | "readSettings" | "hasSettings" | "listSnippets"
+            | "listPlugins" | "readPluginFile" | "readLayout" | "writeLayout"
+            | "readProperties" | "writeProperties" | "exportVault" | "recentVaults"
+            | "removeRecentVault" | "lastVault" => Self::Files,
             "resolveLink" | "resolveParent" | "linkTarget" | "noteHeadings" | "listNotes"
-            | "search" | "pendingText" | "contentHash" | "setText" | "clearText" | "backlinks"
-            | "sheetBacklinks" | "unreadLinks" | "unreadable" | "usedBy" | "dependents"
-            | "trashed" | "renameRewrites" | "moveRewrites" | "drawingConversion" => Self::Notes,
+            | "listProperties" | "propertyTypes" | "search" | "pendingText" | "contentHash"
+            | "setText" | "clearText" | "backlinks" | "sheetBacklinks" | "unreadLinks"
+            | "unreadable" | "usedBy" | "dependents" | "trashed" | "renameRewrites"
+            | "moveRewrites" | "drawingConversion" => Self::Notes,
             _ => Self::Changes,
         }
     }
@@ -43,17 +47,35 @@ mod tests {
 
     #[test]
     fn a_call_that_the_notes_answer_waits_for_them() {
-        for call in ["backlinks", "listNotes", "resolveLink", "search", "trashed"] {
+        for call in [
+            "backlinks",
+            "listNotes",
+            "listProperties",
+            "propertyTypes",
+            "resolveLink",
+            "search",
+            "trashed",
+        ] {
             assert_eq!(Turn::of(call), Turn::Notes, "{call}");
         }
-        for call in ["tree", "readNote", "writeNote", "readLayout"] {
+        for call in ["tree", "readNote", "writeNote", "readLayout", "addWord"] {
             assert_eq!(Turn::of(call), Turn::Files, "{call}");
         }
     }
 
     #[test]
     fn one_that_rewrites_links_or_is_not_known_goes_before_the_later_ones() {
-        for call in ["rename", "moveTo", "trash", "writeSettings", "newCall"] {
+        for call in [
+            "rename",
+            "moveTo",
+            "trash",
+            "writeSettings",
+            "setPropertyType",
+            "setPropertyHidden",
+            "changeFolderSettings",
+            "addClone",
+            "newCall",
+        ] {
             assert_eq!(Turn::of(call), Turn::Changes, "{call}");
         }
     }

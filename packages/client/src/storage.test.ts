@@ -111,9 +111,11 @@ function replacedFile(times: number, error: string) {
   return directoryStorage(root as unknown as FileSystemDirectoryHandle)
 }
 
-// What Chromium says when a write ends between `getFile` and reading what it
-// gave. The first of them would pass for a file that is not there.
-test.each(["NotFoundError", "NotReadableError"])(
+// What Chromium, and with the last Firefox, says when a write ends between
+// `getFile` and reading what it gave. The first would pass for a file that is
+// not there.
+const REPLACED = ["NotFoundError", "NotReadableError", "AbortError"]
+test.each(REPLACED)(
   "a file that is replaced as it is read is read whole, after a %s",
   async (error) => {
     const bytes = await replacedFile(2, error).read("a.md")
@@ -122,7 +124,7 @@ test.each(["NotFoundError", "NotReadableError"])(
 )
 
 test("a file that never can be read is no missing file", async () => {
-  for (const error of ["NotFoundError", "NotReadableError"])
+  for (const error of REPLACED)
     await expect(
       replacedFile(Infinity, error).read("a.md"),
     ).rejects.toMatchObject({ name: "NotReadableError" })

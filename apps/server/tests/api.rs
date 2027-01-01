@@ -268,47 +268,56 @@ async fn the_tree_shows_the_vault_folder() {
 }
 
 #[tokio::test]
-async fn removing_a_clone_over_http_edits_parents_without_trashing_the_note() {
+async fn removing_a_clone_over_http_leaves_the_note() {
+    let note = "/*---\ntitle: Shared\n---*/\nBody";
     let mut server = Server::signed_in(&[
-        (
-            "Shared.typ",
-            "/*---\ntitle: Shared\nparents: [Plain]\n---*/\nBody",
-        ),
-        ("Plain.typ", "Plain"),
+        ("Shared.typ", note),
+        ("Plain/.rocky.json", r#"{"items":["/Shared.typ"]}"#),
+        ("Plain/Plain.typ", "Plain"),
     ])
     .await;
 
     let before = server.call("tree", json!({})).await.json()["whole"].take();
-    let plain = before["children"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|node| node["name"] == "Plain.typ")
-        .unwrap();
+    let plain = &before["children"][0];
+    assert_eq!(plain["name"], "Plain");
     assert_eq!(plain["children"][0]["path"], "Shared.typ");
     assert_eq!(plain["children"][0]["clone"], true);
-    assert_eq!(plain["children"][0]["cloneParent"], "Plain.typ");
+    assert_eq!(plain["children"][0]["cloneParent"], "Plain");
 
     let removed = server
         .call(
             "removeClone",
-            json!({ "path": "Shared.typ", "parent": "Plain.typ" }),
+            json!({ "path": "Shared.typ", "parent": "Plain" }),
         )
         .await;
 
     assert_eq!(removed.status, StatusCode::OK);
     let text = std::fs::read_to_string(server.vault.path().join("Shared.typ")).unwrap();
-    assert!(text.contains("title: Shared"));
-    assert!(!text.contains("parents:"));
-    assert!(text.ends_with("Body"));
+    assert_eq!(text, note);
     let after = server.call("tree", json!({})).await.json()["whole"].take();
-    let plain = after["children"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|node| node["name"] == "Plain.typ")
-        .unwrap();
-    assert_eq!(plain["children"], Value::Null);
+    assert_eq!(after["children"][0]["children"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_file_is_shown_in_another_folder_over_http() {
+    let mut server = Server::signed_in(&[("Shared.typ", "Body"), ("Plain.typ", "Plain")]).await;
+
+    let added = server
+        .call(
+            "addClone",
+            json!({ "path": "Shared.typ", "place": "Plain.typ" }),
+        )
+        .await;
+
+    assert_eq!(added.status, StatusCode::OK);
+    assert_eq!(added.json()["parent"], "Plain/Plain.typ");
+    let settings = std::fs::read_to_string(server.vault.path().join("Plain/.rocky.json")).unwrap();
+    assert!(settings.contains("\"/Shared.typ\""));
+    // A folder in itself is refused.
+    let refused = server
+        .call("addClone", json!({ "path": "Plain", "place": "Plain" }))
+        .await;
+    assert_ne!(refused.status, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -548,6 +557,78 @@ async fn a_plugin_file_is_created_in_the_vault_folder_and_never_over_another() {
         "{}"
     );
     assert_eq!(taken.json()["code"], "AlreadyExists");
+}
+
+#[tokio::test]
+async fn a_file_is_copied_next_to_it() {
+    let mut server = Server::signed_in(&[("Work/Data.bin", "\0\r\n")]).await;
+
+    let copied = server
+        .call("copyFile", json!({ "path": "Work/Data.bin" }))
+        .await;
+    let missing = server
+        .call("copyFile", json!({ "path": "Missing.bin" }))
+        .await;
+
+    assert_eq!(copied.json(), "Work/Data 1.bin");
+    assert_eq!(
+        std::fs::read(server.vault.path().join("Work/Data 1.bin")).unwrap(),
+        b"\0\r\n"
+    );
+    assert_eq!(missing.json()["code"], "NotFound");
+}
+
+#[tokio::test]
+async fn a_file_is_made_from_a_template() {
+    let mut server = Server::signed_in(&[
+        ("Templates/Day.typ", "= {{ title }}, {{ now }}"),
+        ("Templates/Bad.typ", "\n{{ author }}"),
+    ])
+    .await;
+    let args = |template: &str| {
+        let now = "2026-03-07T14:05:09";
+        json!({ "template": template, "folder": "Templates", "name": "Mon", "now": now })
+    };
+
+    let bad = server
+        .call("createFromTemplate", args("Templates/Bad.typ"))
+        .await;
+    let made = server
+        .call("createFromTemplate", args("Templates/Day.typ"))
+        .await;
+
+    assert_eq!(bad.json()["code"], "InvalidTemplate");
+    assert!(bad.json()["message"].as_str().unwrap().contains("line 2"));
+    assert_eq!(made.json(), json!({ "path": "Templates/Mon.typ" }));
+    assert_eq!(
+        std::fs::read_to_string(server.vault.path().join("Templates/Mon.typ")).unwrap(),
+        "= Mon, 2026-03-07T14:05:09"
+    );
+}
+
+#[tokio::test]
+async fn a_template_is_put_in_a_note_that_is_being_edited() {
+    let mut server = Server::signed_in(&[(
+        "Templates/Day.md",
+        "---\na: 1\n---\n{{ title }}{{ cursor }}!",
+    )])
+    .await;
+    let note = json!({ "name": "Mon", "text": "é b", "from": 2, "to": 3 });
+    let args =
+        json!({ "template": "Templates/Day.md", "note": note, "now": "2026-03-07T14:05:09" });
+
+    let insertion = server.call("insertTemplate", args).await;
+
+    assert_eq!(
+        insertion.json(),
+        json!({
+            "changes": [
+                { "from": 0, "to": 0, "insert": "---\na: 1\n---\n" },
+                { "from": 2, "to": 3, "insert": "Mon!" },
+            ],
+            "cursor": 18,
+        })
+    );
 }
 
 #[tokio::test]
@@ -950,6 +1031,101 @@ async fn read_file_answers_raw_bytes_and_a_404_for_a_missing_path() {
         .await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
     assert_eq!(missing.json()["code"], json!("NotFound"));
+}
+
+#[tokio::test]
+async fn a_property_has_the_type_chosen_for_it_until_it_is_automatic_again() {
+    let mut server = Server::signed_in(&[("A.typ", "/*---\ndue: 2026-12-30\n---*/\n")]).await;
+    for (chosen, expected) in [
+        (
+            json!("text"),
+            json!([{ "key": "due", "notes": 1, "chosen": "text", "used": "date" }]),
+        ),
+        (
+            Value::Null,
+            json!([{ "key": "due", "notes": 1, "used": "date" }]),
+        ),
+    ] {
+        let args = json!({ "key": "due", "type": chosen });
+        let set = server.call("setPropertyType", args).await;
+        assert_eq!(set.status, StatusCode::OK);
+        let types = server.call("propertyTypes", json!({})).await;
+        assert_eq!(types.json(), expected);
+    }
+}
+
+#[tokio::test]
+async fn a_property_is_hidden_until_it_is_shown_again() {
+    let mut server = Server::signed_in(&[]).await;
+    for (hidden, expected) in [
+        (
+            json!("empty"),
+            json!([{ "key": "tags", "notes": 0, "hidden": "empty" }]),
+        ),
+        (Value::Null, json!([])),
+    ] {
+        let args = json!({ "key": "tags", "hidden": hidden });
+        let set = server.call("setPropertyHidden", args).await;
+        assert_eq!(set.status, StatusCode::OK);
+        let types = server.call("propertyTypes", json!({})).await;
+        assert_eq!(types.json(), expected);
+    }
+}
+
+#[tokio::test]
+async fn words_are_added_to_the_vaults_spelling_and_removed() {
+    let mut server = Server::signed_in(&[(".rocky/dictionary.txt", "one\n")]).await;
+    for (method, word, expected) in [
+        ("addWord", "Rocky", json!(["Rocky", "one"])),
+        ("removeWord", "one", json!(["Rocky"])),
+    ] {
+        let done = server.call(method, json!({ "word": word })).await;
+        assert_eq!(done.status, StatusCode::OK);
+        let words = server.call("readDictionary", json!({})).await;
+        assert_eq!(words.json(), expected);
+    }
+    let refused = server.call("addWord", json!({ "word": "two words" })).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_folder_is_given_settings_and_new_notes_start_from_its_template() {
+    let mut server = Server::signed_in(&[
+        ("Work/Sub/A.typ", ""),
+        ("Templates/T.typ", "= {{ title }}\n"),
+    ])
+    .await;
+    let changes = json!({ "title": "Mine", "open": true, "templates": { "typst": "/Templates/T.typ", "markdown": false } });
+    let args = json!({ "folder": "Work", "changes": changes });
+    let set = server.call("changeFolderSettings", args).await;
+    assert_eq!(set.status, StatusCode::OK);
+
+    let own = server
+        .call("folderSettings", json!({ "folder": "Work" }))
+        .await;
+    assert_eq!(
+        own.json(),
+        json!({ "settings": changes, "inherited": {}, "items": [{ "path": "Sub" }] })
+    );
+    let inside = server
+        .call("folderSettings", json!({ "folder": "Work/Sub" }))
+        .await;
+    assert_eq!(
+        inside.json()["inherited"],
+        json!({
+            "typst": { "template": "/Templates/T.typ", "folder": "Work" },
+            "markdown": { "template": false, "folder": "Work" },
+        })
+    );
+    let args = json!({ "place": "Work/Sub/A.typ", "documentType": "typst" });
+    let template = server.call("newNoteTemplate", args).await;
+    assert_eq!(template.json(), json!("Templates/T.typ"));
+
+    let args = json!({ "parent": "Work/Sub/A.typ", "name": "Kid", "template": "Templates/T.typ", "now": "2026-12-24T14:30:05" });
+    let child = server.call("createChildNote", args).await;
+    assert_eq!(child.json()["path"], "Work/Sub/A/Kid.typ");
+    let text = std::fs::read_to_string(server.vault.path().join("Work/Sub/A/Kid.typ")).unwrap();
+    assert_eq!(text, "= Kid\n");
 }
 
 #[tokio::test]

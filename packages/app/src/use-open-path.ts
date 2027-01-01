@@ -3,7 +3,7 @@ import { useState } from "react"
 import { layoutPanels, type LayoutState, type Tab } from "./layout.ts"
 
 /** The vault path of a file's tab; undefined for tools, web pages, etc. */
-function filePathOf({ content }: Tab): string | undefined {
+export function filePathOf({ content }: Tab): string | undefined {
   if (content.type === "note") return content.note.path || undefined
   if (content.type === "plugin-file" && !content.file.outside)
     return content.file.path

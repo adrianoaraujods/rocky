@@ -74,7 +74,6 @@ const PIECES: &[&str] = &[
     "===",
     "/*---\n",
     "---*/\n",
-    "parents: ",
     "aliases: [",
     "title: ",
     "links: [[",

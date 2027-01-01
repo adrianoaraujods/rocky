@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
+import { ribbon } from "./test-tools.ts"
 
 afterEach(() => {
   cleanup()
@@ -69,6 +70,9 @@ function fakeClient(
     // The picker never creates, renames, or reads properties or settings.
     createNote: unused,
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
@@ -81,14 +85,28 @@ function fakeClient(
     readLayout: unused,
     writeLayout: unused,
     readProperties: unused,
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     trashed: unused,
     restore: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -252,7 +270,7 @@ describe("Opening a vault", () => {
     const client = fakeClient({ "/home/me/Notes": { "Ideas.typ": "" } })
     const slow = answering(client)
     render(<App client={client} pickVault={picks("/home/me/Notes")} />)
-    const ribbon = screen.getByRole("region", { name: "Ribbon" })
+    const bar = screen.getByRole("region", { name: "Ribbon" })
     const tree = sidebar()
 
     fireEvent.click(screen.getByRole("button", { name: "Open folder…" }))
@@ -261,8 +279,8 @@ describe("Opening a vault", () => {
 
     await act(() => vi.advanceTimersByTimeAsync(200))
     expect(toasts().getByText("Opening Notes…").closest("[inert]")).toBeNull()
-    expect(ribbon.isConnected && tree.isConnected).toBe(true)
-    expect(ribbon.closest("[inert]")?.contains(tree)).toBe(true)
+    expect(bar.isConnected && tree.isConnected).toBe(true)
+    expect(bar.closest("[inert]")?.contains(tree)).toBe(true)
     await user.keyboard("{Control>}p{/Control}")
     expect(screen.queryByRole("dialog")).toBeNull()
 
@@ -271,8 +289,8 @@ describe("Opening a vault", () => {
     await waitFor(() =>
       expect(toasts().queryByText("Opening Notes…")).toBeNull(),
     )
-    expect(ribbon.isConnected).toBe(true)
-    expect(ribbon.closest("[inert]")).toBeNull()
+    expect(bar.isConnected).toBe(true)
+    expect(bar.closest("[inert]")).toBeNull()
   })
 
   it("puts the reason a vault does not open in the toast's place, until the user dismisses it", async () => {
@@ -345,7 +363,7 @@ describe("Opening a vault", () => {
     await user.click(screen.getByRole("button", { name: "Open folder…" }))
     await screen.findByRole("button", { name: "First" })
 
-    await user.click(screen.getByRole("button", { name: "Switch vault" }))
+    await user.click(ribbon().getByRole("button", { name: "Switch vault" }))
     await user.click(await screen.findByRole("button", { name: /^Two/ }))
 
     expect(await screen.findByRole("button", { name: "Second" })).toBeTruthy()
@@ -444,7 +462,7 @@ describe("Starting Rocky", () => {
     const remembering = device({ "/home/me/Notes": { "Ideas.typ": "" } }, notes)
     const first = start(remembering.start())
     await user.click(
-      await screen.findByRole("button", { name: "Switch vault" }),
+      await ribbon().findByRole("button", { name: "Switch vault" }),
     )
     await screen.findByRole("button", { name: "Open folder…" })
     first.unmount()
@@ -696,7 +714,7 @@ describe("When the device cannot save which vault is open", () => {
     render(<App client={client} pickVault={picks("/home/me/Notes")} />)
     await user.click(screen.getByRole("button", { name: "Open folder…" }))
     await user.click(
-      await screen.findByRole("button", { name: "Switch vault" }),
+      await ribbon().findByRole("button", { name: "Switch vault" }),
     )
     expect(await screen.findByText(/Notes .*disk full/)).toBeTruthy()
 

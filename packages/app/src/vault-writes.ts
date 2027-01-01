@@ -1,5 +1,7 @@
 import type { Client, VaultDelta } from "@rocky/client"
 
+import { parentFolder } from "./tree-rows.ts"
+
 /**
  * What Rocky itself did to the vault's files. `watchVault` only reports what
  * other programs did, so what shows files listens to both. A folder in a delta
@@ -16,12 +18,16 @@ export type VaultWrites = {
   through(client: Client): Client
 }
 
-/** What moves as `path` does: a folder's note takes its folder along. */
-function movedWith(path: string): string {
+/** The folder of `path`, a note with the name of that folder. */
+function folderNamedAs(path: string): string | undefined {
   const [folder, name] = path.split("/").slice(-2)
-  const isFolderNote = name?.replace(/\.[^.]*$/, "") === folder
-  return isFolderNote ? path.slice(0, path.lastIndexOf("/")) : path
+  const isNamedAs = name?.replace(/\.[^.]*$/, "") === folder
+  return isNamedAs ? path.slice(0, path.lastIndexOf("/")) : undefined
 }
+
+/** The file with the settings of `folder`. */
+export const settingsOf = (folder: string) =>
+  folder ? `${folder}/.rocky.json` : ".rocky.json"
 
 /** The write itself landed, whatever `listener` makes of it. */
 function notify(listener: (delta: VaultDelta) => void, delta: VaultDelta) {
@@ -45,7 +51,14 @@ export function vaultWrites(): VaultWrites {
 
   function moved(from: string, to: string) {
     if (from === to) return
-    tell({ removed: [movedWith(from)], added: [movedWith(to)] })
+    // A folder's note takes its folder along, and has its name after it too.
+    const [folder, after] = [folderNamedAs(from), folderNamedAs(to)]
+    const pair = folder !== undefined && after !== undefined && folder !== after
+    tell(
+      pair
+        ? { removed: [folder], added: [after] }
+        : { removed: [from], added: [to] },
+    )
   }
 
   return {
@@ -82,16 +95,16 @@ export function vaultWrites(): VaultWrites {
           // Which files are notes, and so what a name leads to, follows them.
           tell({ added: [""] })
         },
-        async writeNote(path, text) {
-          await client.writeNote(path, text)
+        async writeNote(path, text, base) {
+          await client.writeNote(path, text, base)
           tell({ changed: [path] })
         },
-        async writeFile(path, text) {
-          await client.writeFile(path, text)
+        async writeFile(path, text, base) {
+          await client.writeFile(path, text, base)
           tell({ changed: [path] })
         },
-        async writeFileBytes(path, bytes) {
-          await client.writeFileBytes(path, bytes)
+        async writeFileBytes(path, bytes, base) {
+          await client.writeFileBytes(path, bytes, base)
           tell({ changed: [path] })
         },
         async createNote(...args) {
@@ -104,8 +117,22 @@ export function vaultWrites(): VaultWrites {
           tell({ added: [path] })
           return path
         },
-        async createChildNote(parent, name) {
-          const child = await client.createChildNote(parent, name)
+        async copyFile(from) {
+          const path = await client.copyFile(from)
+          tell({ added: [path] })
+          return path
+        },
+        async createFromTemplate(...args) {
+          const made = await client.createFromTemplate(...args)
+          tell({ added: [made.path] })
+          return made
+        },
+        async changeFolderSettings(folder, changes) {
+          await client.changeFolderSettings(folder, changes)
+          tell({ changed: [settingsOf(folder)] })
+        },
+        async createChildNote(parent, ...args) {
+          const child = await client.createChildNote(parent, ...args)
           moved(parent, child.parent)
           tell({ added: [child.path] })
           return child
@@ -120,9 +147,17 @@ export function vaultWrites(): VaultWrites {
           moved(path, to)
           return to
         },
+        async addClone(path, place) {
+          const child = await client.addClone(path, place)
+          moved(place, child.parent)
+          // The place is a folder, or the folder note of one.
+          const folders = [child.parent, parentFolder(child.parent)]
+          tell({ changed: folders.map(settingsOf) })
+          return child
+        },
         async removeClone(path, parent) {
           await client.removeClone(path, parent)
-          tell({ changed: [path] })
+          tell({ changed: [settingsOf(parent)] })
         },
         async convertDrawing(path, hash, drawing) {
           try {

@@ -6,7 +6,8 @@ impl<S: Storage> Vault<S> {
     /// Searches every indexed note's content for `query`, case-insensitively
     /// (issue #71). Results are sorted by path and carry each matching line,
     /// with its one-based line number and original casing, as context. Other
-    /// files are not searched. An empty or whitespace-only query matches
+    /// files are not searched, nor are hidden ones unless the workspace settings
+    /// include them. An empty or whitespace-only query matches
     /// nothing. It goes through the text the index keeps, and reads only the
     /// notes that did not fit in it ([`Vault::set_text_budget`]).
     pub async fn search(&self, query: &str) -> Result<Vec<SearchResult>> {
@@ -24,6 +25,9 @@ impl<S: Storage> Vault<S> {
         let mut kept = Vec::new();
         let mut unkept = Vec::new();
         for (path, note) in self.index.notes() {
+            if !self.offers(path) {
+                continue;
+            }
             match &note.text {
                 Some(text) => kept.push((path, text)),
                 None if self.unreadable.contains_key(path) || note.is_too_large() => {}
@@ -56,6 +60,9 @@ impl<S: Storage> Vault<S> {
             let Some(document_type) = document_type else {
                 continue;
             };
+            if !self.offers(path) {
+                continue;
+            }
             let Some(pages) = self
                 .index
                 .hash(path)
@@ -73,6 +80,12 @@ impl<S: Storage> Vault<S> {
         }
         results.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(results)
+    }
+
+    /// Whether what finds files by name or text offers the one at `path`: a
+    /// hidden file only when the workspace settings say so.
+    pub(super) fn offers(&self, path: &VaultPath) -> bool {
+        self.settings.include_hidden_in_search || !path.is_hidden()
     }
 
     /// Keeps at most `bytes` of note text in memory for search, dropping what

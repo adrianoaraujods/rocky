@@ -50,7 +50,6 @@ async function openNote() {
           files.has(`${target}.md`)
             ? { status: "resolved", path: `${target}.md`, heading: null }
             : { status: "missing", heading: null },
-        resolveParent: async () => ({ status: "missing" }),
         watchVault: (listener) => {
           changed = listener
           return () => {}

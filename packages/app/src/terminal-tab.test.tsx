@@ -35,6 +35,9 @@ it("fits the terminal once per frame while its panel is resized, and not to a pa
     focus() {},
     setTheme() {},
     dispose() {},
+    handOver: async () => undefined,
+    takeBack: async () => {},
+    arrived: Promise.resolve(),
   }
   render(<TerminalTab controller={controller} active={false} />)
 

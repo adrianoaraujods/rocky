@@ -149,7 +149,7 @@ async_test! {
     async fn paths_follow_a_note_that_gets_its_first_child() {
         let mut vault = vault(&[
             ("Home.typ", "#include \"Trip.typ\""),
-            ("Trip.typ", "/*---\nparents: [./Home]\n---*/\n#image(\"a.png\")\n#include \"/b.typ\""),
+            ("Trip.typ", "/*---\nup: \"[[./Home]]\"\n---*/\n#image(\"a.png\")\n#include \"/b.typ\""),
             ("a.png", ""),
             ("b.typ", ""),
         ])

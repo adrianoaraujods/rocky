@@ -8,8 +8,10 @@ import { Button } from "@rocky/ui/components/button"
 import { Input } from "@rocky/ui/components/input"
 import { Switch } from "@rocky/ui/components/switch"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@rocky/ui/components/tabs"
-import { type ReactNode, useEffect, useId, useState } from "react"
+import { useEffect, useId, useState } from "react"
 
+import { ZoomSetting } from "./app-zoom.tsx"
+import { OwnWordsSetting } from "./own-words.tsx"
 import {
   BUILT_IN_PLUGINS,
   CORE_PLUGIN_ID,
@@ -17,15 +19,14 @@ import {
   type PluginManifest,
   type PluginPlatform,
   type PluginTier,
-  isPluginShortcut,
   pluginAvailability,
 } from "./plugins.ts"
-import {
-  buildRegistry,
-  type RegisteredSetting,
-  shortcutLabel,
-  sidebarCommandEdges,
-} from "./registry.ts"
+import { buildRegistry, type RegisteredSetting } from "./registry.ts"
+import { ScriptCommandsSetting } from "./script-commands.tsx"
+import { TEMPLATE_SCRIPTS_PLUGIN_ID } from "./script-files.ts"
+import { Section } from "./settings-section.tsx"
+import { Shortcuts } from "./shortcut-settings.tsx"
+import { SpellingSetting } from "./spelling.tsx"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
 import type { AppWindow } from "./window-frame.tsx"
 
@@ -45,8 +46,10 @@ export type WorkspaceSettingsPanelProps = {
   installedPlugins?: readonly InstalledPlugin[]
   /** Where Rocky runs, which decides what a plugin can be turned on for. */
   platform?: PluginPlatform
-  /** The app's window, where the user can choose its frame (ADR-0033). */
+  /** The app's window, whose frame and zoom are the user's (ADR-0033). */
   appWindow?: AppWindow
+  /** Whether this app has what a command runs; by default it has all. */
+  offersCommand?: (runs: string) => boolean
 }
 
 /**
@@ -62,6 +65,7 @@ export function WorkspaceSettingsPanel({
   installedPlugins = [],
   platform = "web",
   appWindow,
+  offersCommand,
 }: WorkspaceSettingsPanelProps) {
   const [settings, setSettings] = useState<WorkspaceSettings>()
   const [snippets, setSnippets] = useState<Snippet[]>([])
@@ -96,12 +100,13 @@ export function WorkspaceSettingsPanel({
       setError(undefined)
       // Which files are notes follows the enabled plugins and the ignore
       // patterns, so the vault reindexes on the write: the app reads its tree
-      // again now that it has.
+      // again now that it has, and searches again.
       if (
         previous &&
         (JSON.stringify(previous.enabledPlugins) !==
           JSON.stringify(changed.enabledPlugins) ||
-          JSON.stringify(previous.ignore) !== JSON.stringify(changed.ignore))
+          JSON.stringify(previous.ignore) !== JSON.stringify(changed.ignore) ||
+          previous.includeHiddenInSearch !== changed.includeHiddenInSearch)
       ) {
         onSaved?.(changed)
       }
@@ -142,6 +147,11 @@ export function WorkspaceSettingsPanel({
                 />
               ),
             )}
+            {settings.enabledPlugins?.includes(TEMPLATE_SCRIPTS_PLUGIN_ID) && (
+              <ScriptCommandsSetting />
+            )}
+            <SpellingSetting settings={settings} onChange={change} />
+            <OwnWordsSetting />
             <SnippetToggles
               settings={settings}
               snippets={snippets}
@@ -149,13 +159,17 @@ export function WorkspaceSettingsPanel({
             />
           </TabsPanel>
           {appWindow && (
-            <TabsPanel value="Appearance">
+            <TabsPanel value="Appearance" className="flex flex-col gap-5">
+              <ZoomSetting />
               <WindowFrameSetting {...appWindow} />
             </TabsPanel>
           )}
           <TabsPanel value="Shortcuts">
-            <SidebarShortcuts
-              plugins={plugins}
+            <Shortcuts
+              plugins={plugins.filter(
+                (plugin) => pluginAvailability(plugin, platform).ok,
+              )}
+              offers={offersCommand}
               settings={settings}
               onChange={change}
             />
@@ -188,125 +202,12 @@ const SETTING_HELP: Record<string, string> = {
     "How Rocky writes a link it inserts. Shortest is the note's name, or a longer path when notes share it.",
   doubleBracket:
     "When off, the brackets are ordinary text. In properties they always open it.",
+  includeHiddenInSearch:
+    "Search, quick open and the link picker also find files and folders whose name starts with a dot. The file tree has its own button for them.",
+  "templates.folder":
+    "New from template offers the files in this folder. In a new file, {{ title }}, {{ today }} and {{ now }} are filled in.",
   "pdf.indexText":
     "Search also finds words inside this vault's PDFs. Reading them takes a while the first time.",
-}
-
-/** A titled group of controls, with a line of help under its title. */
-function Section({
-  title,
-  help,
-  children,
-}: {
-  title: string
-  help?: string
-  children: ReactNode
-}) {
-  const helpId = useId()
-  return (
-    <fieldset
-      className="flex min-w-0 flex-col gap-1"
-      aria-describedby={help && helpId}
-    >
-      <legend className="font-medium">{title}</legend>
-      {help && (
-        <p id={helpId} className="text-muted-foreground pb-1 text-xs">
-          {help}
-        </p>
-      )}
-      {children}
-    </fieldset>
-  )
-}
-
-function SidebarShortcuts({
-  plugins,
-  settings,
-  onChange,
-}: {
-  plugins: readonly PluginManifest[]
-  settings: WorkspaceSettings
-  onChange: (settings: WorkspaceSettings) => void
-}) {
-  const [error, setError] = useState<string>()
-  const defaults = buildRegistry(plugins, settings.enabledPlugins).keybindings
-  const { keybindings: active, commands } = buildRegistry(
-    plugins,
-    settings.enabledPlugins,
-    settings.sidebarShortcuts,
-  )
-
-  function changeShortcut(command: string, key?: string) {
-    const taken =
-      key &&
-      [...active, ...defaults].find(
-        (binding) =>
-          binding.command !== command &&
-          binding.key.toLowerCase() === key.toLowerCase(),
-      )
-    if (taken) {
-      const title = commands.find(({ id }) => id === taken.command)?.title
-      setError(
-        `${shortcutLabel(key)} is already assigned${title ? ` to ${title}` : ""}.`,
-      )
-      return
-    }
-    setError(undefined)
-    const sidebarShortcuts = { ...settings.sidebarShortcuts }
-    if (key) sidebarShortcuts[command] = key
-    else delete sidebarShortcuts[command]
-    onChange({ ...settings, sidebarShortcuts })
-  }
-
-  return (
-    <Section
-      title="Sidebar shortcuts"
-      help="Focus a shortcut and press Ctrl or Command plus a key. You can also hold Shift or Alt."
-    >
-      {defaults
-        .filter((binding) => sidebarCommandEdges.has(binding.command))
-        .map((binding) => {
-          const edge = sidebarCommandEdges.get(binding.command) ?? ""
-          const current = active.find(
-            (candidate) => candidate.command === binding.command,
-          )
-          return (
-            <div key={binding.command} className="flex items-center gap-2">
-              <label className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2">
-                {`${edge.charAt(0).toUpperCase()}${edge.slice(1)} sidebar`}
-                <Input
-                  readOnly
-                  value={shortcutLabel(current?.key ?? binding.key)}
-                  className="w-44"
-                  onKeyDown={(event) => {
-                    if (!(event.ctrlKey || event.metaKey)) return
-                    const key = `Mod+${event.shiftKey ? "Shift+" : ""}${event.altKey ? "Alt+" : ""}${event.key.toUpperCase()}`
-                    if (!isPluginShortcut(key)) return
-                    event.stopPropagation()
-                    event.preventDefault()
-                    if (!event.repeat) changeShortcut(binding.command, key)
-                  }}
-                />
-              </label>
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={`Reset ${edge} sidebar shortcut`}
-                disabled={!settings.sidebarShortcuts?.[binding.command]}
-                onClick={() => changeShortcut(binding.command)}
-              >
-                Reset
-              </Button>
-            </div>
-          )
-        })}
-      {error && (
-        <p role="alert" className="text-destructive text-xs">
-          {error}
-        </p>
-      )}
-    </Section>
-  )
 }
 
 /**
@@ -435,7 +336,7 @@ function PluginRow({
         {!availability.ok && <span>{availability.reason}</span>}
         {adds && <span className="text-muted-foreground">{adds}</span>}
         <span>
-          {accessOf(plugin.permissions)}
+          {PLUGIN_ACCESS[plugin.id] ?? accessOf(plugin.permissions)}
           {!builtIn && ` ${TIER_TEXT[plugin.tier]}`}
         </span>
         <span className="text-muted-foreground break-words">
@@ -455,6 +356,12 @@ function PluginRow({
       </label>
     </li>
   )
+}
+
+/** What a built-in plugin lets happen that no permission says. */
+const PLUGIN_ACCESS: Record<string, string> = {
+  [TEMPLATE_SCRIPTS_PLUGIN_ID]:
+    "Runs a script next to a template, with its name, to work out values for it. Each one is shown to you before it first runs on this device, and when it changes. It can do anything you can.",
 }
 
 const TIER_TEXT: Record<PluginTier, string> = {
@@ -606,6 +513,20 @@ function SettingField({
       </div>
     )
   }
+  if (setting.type === "text") {
+    return (
+      <TextSetting
+        title={setting.title}
+        help={help}
+        saved={
+          typeof stored === "string" && stored.trim() ? stored : setting.default
+        }
+        onSave={(text) =>
+          onChange({ ...settings, [setting.key]: text || setting.default })
+        }
+      />
+    )
+  }
   return (
     <Choice
       legend={setting.title}
@@ -614,6 +535,50 @@ function SettingField({
       options={setting.options}
       onChange={(value) => onChange({ ...settings, [setting.key]: value })}
     />
+  )
+}
+
+/** A line of text, saved as the user leaves the field or presses Enter. */
+function TextSetting({
+  title,
+  help,
+  saved,
+  onSave,
+}: {
+  title: string
+  help?: string
+  saved: string
+  onSave: (text: string) => void
+}) {
+  const id = useId()
+  const [typed, setTyped] = useState<string>()
+  function save() {
+    if (typed === undefined) return
+    setTyped(undefined)
+    if (typed.trim() !== saved) onSave(typed.trim())
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="font-medium">
+        {title}
+      </label>
+      <Input
+        id={id}
+        aria-describedby={help && `${id}-help`}
+        className="max-w-xs"
+        value={typed ?? saved}
+        onChange={(event) => setTyped(event.target.value)}
+        onBlur={save}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") save()
+        }}
+      />
+      {help && (
+        <p id={`${id}-help`} className="text-muted-foreground text-xs">
+          {help}
+        </p>
+      )}
+    </div>
   )
 }
 

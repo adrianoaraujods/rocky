@@ -1,12 +1,14 @@
-import type {
-  Client,
-  NoteProperties,
-  Property,
-  PropertyValue,
+import {
+  type Client,
+  ClientError,
+  type NoteProperties,
+  type Property,
+  type PropertyValue,
 } from "@rocky/client"
 
 import { sameDrawing, withPropertiesOf } from "./drawing-text.ts"
 import { unanswered } from "./missed-changes.ts"
+import { type PropertyMove, withMoves } from "./property-moves.ts"
 
 type Files = Pick<
   Client,
@@ -67,12 +69,13 @@ export type FrameFile = OpenFrameFile & {
     client: Pick<Client, "readFile"> & PropertiesHost,
   ): Promise<NoteProperties>
   /**
-   * Makes the changes to the properties in the file. The page keeps what it
+   * Makes the changes to the properties in the file, then the moves. The page keeps what it
    * holds, and its next save keeps them.
    */
   changeProperties(
     client: Pick<Client, "readFile" | "writeFile"> & PropertiesHost,
     changes: PropertyChanges,
+    moves?: readonly PropertyMove[],
   ): Promise<void>
 }
 
@@ -83,6 +86,19 @@ const CHANGED = "The file was changed outside this tab"
 const encode = (text: string) => new TextEncoder().encode(text)
 const decode = (bytes: Uint8Array | undefined) =>
   new TextDecoder().decode(bytes)
+
+/**
+ * Runs `run`, which reads a file and writes in it, again for as long as the
+ * file changes between the two.
+ */
+async function untilUnchanged(run: () => Promise<void>): Promise<void> {
+  try {
+    await run()
+  } catch (cause) {
+    if (!(cause instanceof ClientError && cause.code === "Changed")) throw cause
+    await untilUnchanged(run)
+  }
+}
 
 /**
  * The file a plugin's page has open at `opened`, wherever it goes. Rocky writes
@@ -179,21 +195,30 @@ export function frameFile(
             : client.readFile(path),
         async writeFile(path, text) {
           if (path === named)
-            return nextSave(async () => {
-              const there = await replaced(client)
-              const whole =
-                drawing && there ? withPropertiesOf(decode(there), text) : text
-              await save(encode(whole), () => client.writeFile(at, whole))
-            })
+            return nextSave(() =>
+              untilUnchanged(async () => {
+                const there = await replaced(client)
+                const base = there && decode(there)
+                const whole =
+                  drawing && base !== undefined
+                    ? withPropertiesOf(base, text)
+                    : text
+                await save(encode(whole), () =>
+                  client.writeFile(at, whole, base),
+                )
+              }),
+            )
           await client.writeFile(path, text)
           onWrite?.(path)
         },
         async writeFileBytes(path, bytes) {
           if (path === named)
-            return nextSave(async () => {
-              await replaced(client)
-              await save(bytes, () => client.writeFileBytes(at, bytes))
-            })
+            return nextSave(() =>
+              untilUnchanged(async () => {
+                const base = await replaced(client)
+                await save(bytes, () => client.writeFileBytes(at, bytes, base))
+              }),
+            )
           await client.writeFileBytes(path, bytes)
           onWrite?.(path)
         },
@@ -225,27 +250,29 @@ export function frameFile(
           "drawing",
         ),
       ),
-    changeProperties: (client, changes) =>
-      next(async () => {
-        const bytes = await client.readFile(at)
-        if (!bytes) throw new Error("The file is no longer there")
-        const text = decode(bytes)
-        const { properties } = await client.readProperties(text, "drawing")
-        const written = await client.writeProperties(
-          text,
-          withChanges(properties, changes),
-          "drawing",
-        )
-        if (written === text) return
-        try {
-          await client.writeFile(at, written)
-        } catch (cause) {
-          if (unanswered(cause)) tried.push(encode(written))
-          throw cause
-        }
-        // A drawing that changed as well is still for the page to be told of.
-        if (known && sameDrawing(decode(known), text)) known = encode(written)
-      }),
+    changeProperties: (client, changes, moves = []) =>
+      next(() =>
+        untilUnchanged(async () => {
+          const bytes = await client.readFile(at)
+          if (!bytes) throw new Error("The file is no longer there")
+          const text = decode(bytes)
+          const { properties } = await client.readProperties(text, "drawing")
+          const written = await client.writeProperties(
+            text,
+            withMoves(withChanges(properties, changes), moves),
+            "drawing",
+          )
+          if (written === text) return
+          try {
+            await client.writeFile(at, written, text)
+          } catch (cause) {
+            if (unanswered(cause)) tried.push(encode(written))
+            throw cause
+          }
+          // A drawing that changed as well is still for the page to be told of.
+          if (known && sameDrawing(decode(known), text)) known = encode(written)
+        }),
+      ),
   }
 }
 

@@ -124,6 +124,31 @@ describe("CommandDialog", () => {
       expect(onPick).toHaveBeenCalledTimes(1)
     })
 
+    it.each([
+      ["{ArrowDown}{Enter}", 1],
+      ["{ArrowUp}{Enter}", 2],
+      ["{ArrowDown}{ArrowDown}{ArrowUp}{Enter}", 1],
+      ["{PageDown}{Enter}", 2],
+      ["{Enter}{ArrowDown}{Enter}", 1],
+      ["{ArrowDown}a{Enter}", 0],
+    ])("picks what %s leads to once it comes", async (keys, index) => {
+      const three = [...entries, { id: "gamma", label: "Gamma" }]
+      const { user, onPick, update } = open([], true)
+      await user.keyboard(keys)
+      update(three)
+      expect(onPick).toHaveBeenCalledExactlyOnceWith(three[index], false)
+    })
+
+    it("highlights what an arrow leads to once it comes", async () => {
+      const { user, active, onPick, update } = open([], true)
+      await user.keyboard("{ArrowDown}")
+      update(entries)
+      expect(active()).toContain("Beta")
+      expect(onPick).not.toHaveBeenCalled()
+      await user.keyboard("{ArrowDown}")
+      expect(active()).toContain("Alpha")
+    })
+
     it("keeps to a new tab when that was asked for", async () => {
       const { user, onPick, update } = open([], true)
       await user.keyboard("{Control>}{Enter}{/Control}")

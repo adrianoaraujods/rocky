@@ -6,21 +6,36 @@
 mod commands;
 pub mod fonts;
 mod launch_test;
+#[cfg(target_os = "macos")]
+mod menu;
 mod open_vault;
+#[cfg(target_os = "linux")]
+mod page_layer;
+#[cfg(target_os = "linux")]
+mod pdf_links;
+#[cfg(target_os = "linux")]
+mod print_page;
 mod properties;
 mod recent;
 #[cfg(desktop)]
 mod selected_file;
+#[cfg(desktop)]
+mod system_apps;
+#[cfg(desktop)]
+mod tab_drag;
+#[cfg(desktop)]
+mod template_scripts;
 #[cfg(desktop)]
 mod terminal;
 mod vault;
 #[cfg(desktop)]
 mod web_page;
 #[cfg(desktop)]
-mod window_frame;
+mod window_settings;
+#[cfg(desktop)]
+mod windows;
 
 use tauri::Manager as _;
-use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -55,6 +70,14 @@ pub fn run() {
     {
         builder = builder.manage(web_page::WebPages::default());
         builder = builder.manage(selected_file::SelectedFiles::default());
+        builder = builder
+            .manage(windows::Listening::default())
+            .on_window_event(windows::on_event);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.menu(menu::app_menu);
     }
 
     #[allow(unused_mut)]
@@ -78,12 +101,22 @@ pub fn run() {
             vault::write_file_bytes,
             vault::create_note,
             vault::create_file,
+            vault::copy_file,
+            vault::create_from_template,
+            vault::check_from_template,
+            vault::insert_template,
             vault::create_folder,
             vault::resolve_link,
-            vault::resolve_parent,
             vault::link_target,
             vault::note_headings,
             vault::list_notes,
+            vault::list_properties,
+            vault::property_types,
+            vault::set_property_type,
+            vault::set_property_hidden,
+            vault::read_dictionary,
+            vault::add_word,
+            vault::remove_word,
             vault::search,
             vault::pending_text,
             vault::content_hash,
@@ -98,7 +131,11 @@ pub fn run() {
             vault::read_file,
             vault::open_file,
             #[cfg(desktop)]
+            vault::show_in_explorer,
+            #[cfg(desktop)]
             selected_file::pick_file,
+            #[cfg(desktop)]
+            selected_file::save_file_as,
             #[cfg(desktop)]
             selected_file::read_selected_file,
             #[cfg(desktop)]
@@ -111,10 +148,14 @@ pub fn run() {
             vault::rename,
             vault::move_to,
             vault::trash,
+            vault::add_clone,
             vault::remove_clone,
             vault::trashed,
             vault::restore,
             vault::create_child_note,
+            vault::new_note_template,
+            vault::folder_settings,
+            vault::change_folder_settings,
             vault::drawing_conversion,
             vault::convert_drawing,
             vault::read_settings,
@@ -134,6 +175,22 @@ pub fn run() {
             #[cfg(desktop)]
             terminal::terminal_close,
             #[cfg(desktop)]
+            terminal::terminal_release,
+            #[cfg(desktop)]
+            terminal::terminal_take,
+            #[cfg(desktop)]
+            template_scripts::script_commands,
+            #[cfg(desktop)]
+            template_scripts::set_script_commands,
+            #[cfg(desktop)]
+            template_scripts::run_template_script,
+            #[cfg(desktop)]
+            template_scripts::cancel_template_script,
+            #[cfg(desktop)]
+            template_scripts::answer_template_script,
+            #[cfg(desktop)]
+            template_scripts::approve_template_script,
+            #[cfg(desktop)]
             web_page::web_page_open,
             #[cfg(desktop)]
             web_page::web_page_set_bounds,
@@ -149,6 +206,8 @@ pub fn run() {
             web_page::web_page_reload,
             #[cfg(desktop)]
             web_page::web_page_close,
+            #[cfg(target_os = "linux")]
+            print_page::print_page,
             properties::read_properties,
             properties::write_properties,
             vault::recent_vaults,
@@ -156,9 +215,29 @@ pub fn run() {
             vault::last_vault,
             vault::pick_vault_folder,
             #[cfg(desktop)]
-            window_frame::window_frame,
+            window_settings::window_state,
             #[cfg(desktop)]
-            window_frame::choose_window_frame,
+            window_settings::choose_window_frame,
+            #[cfg(desktop)]
+            window_settings::set_zoom,
+            #[cfg(desktop)]
+            windows::open_window,
+            #[cfg(desktop)]
+            windows::close_window,
+            #[cfg(desktop)]
+            windows::window_listens,
+            #[cfg(desktop)]
+            windows::other_windows,
+            #[cfg(desktop)]
+            windows::show_window,
+            #[cfg(desktop)]
+            windows::window_place,
+            #[cfg(desktop)]
+            windows::pointed_at,
+            #[cfg(desktop)]
+            tab_drag::drags_by_desktop,
+            #[cfg(desktop)]
+            tab_drag::drag_tab,
         ])
         .setup(move |app| {
             // A launch test leaves the user's recent vaults and window alone.
@@ -175,23 +254,28 @@ pub fn run() {
             }
             app.manage(recent);
 
-            let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
+            let init_script = launch_test.enabled().then(|| launch_test.init_script());
             #[cfg(desktop)]
             {
-                let frame = window_frame::WindowFrameSetting::new(
+                app.manage(template_scripts::TemplateScripts::new(
+                    data_dir
+                        .as_ref()
+                        .map(|dir| dir.join("template-scripts.json")),
+                ));
+                app.manage(window_settings::WindowSettings::new(
                     data_dir.map(|dir| dir.join("window.json")),
-                );
-                window = window
-                    .title("Rocky")
-                    .decorations(frame.decorated())
-                    .inner_size(1000.0, 760.0)
-                    .min_inner_size(360.0, 480.0);
-                app.manage(frame);
+                ));
+                windows::make(app, windows::MAIN, None, init_script)?;
             }
-            if launch_test.enabled() {
-                window = window.initialization_script(launch_test.init_script());
+            #[cfg(not(desktop))]
+            {
+                let mut window =
+                    tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default());
+                if let Some(script) = init_script {
+                    window = window.initialization_script(script);
+                }
+                window.build()?;
             }
-            window.build()?;
 
             // AppImages and dev builds are not installed, so `rocky:` links
             // are registered with the desktop at startup. A launch test
@@ -208,14 +292,15 @@ pub fn run() {
         .runtime(tauri_runtime_wry::Wry::default())
         .build(tauri::generate_context!())
         .expect("error while building the Rocky shell");
-    app.run(move |_app, event| {
+    app.run(move |app, event| {
         // Quitting ends every shell, rather than leaving them to notice
-        // their terminal went away.
+        // their terminal went away, and every script of a template.
         #[cfg(desktop)]
         if matches!(event, tauri::RunEvent::Exit) {
             terminals.close_all();
+            app.state::<template_scripts::TemplateScripts>().stop_all();
         }
         #[cfg(not(desktop))]
-        let _ = event;
+        let _ = (app, event);
     });
 }

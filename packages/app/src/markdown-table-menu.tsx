@@ -4,9 +4,10 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
 } from "@rocky/ui/components/context-menu"
-import { Fragment, type RefObject } from "react"
+import { Fragment, type RefObject, use } from "react"
 
 import { type TableMenuRequest, writingEditor } from "./markdown-table.ts"
+import { WritingContext, WritingItems } from "./writing/writing-menu.tsx"
 
 /** The menu of a table's row or column, opened by the table in the note. */
 export function TableMenu({
@@ -18,6 +19,7 @@ export function TableMenu({
   view: RefObject<EditorView | null>
   onClose: () => void
 }) {
+  const writing = use(WritingContext)
   return (
     <ContextMenu
       open={request !== undefined}
@@ -47,6 +49,12 @@ export function TableMenu({
           ))}
         </Fragment>
       ))}
+      {request?.writing && writing && view.current && (
+        <>
+          <ContextMenuSeparator />
+          <WritingItems writing={writing} view={view.current} />
+        </>
+      )}
     </ContextMenu>
   )
 }

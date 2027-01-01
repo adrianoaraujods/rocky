@@ -1,4 +1,5 @@
 import type { Construct } from "codemirror-obsidian-md/editor"
+import { HIGHLIGHT_COLORS } from "remark-obsidian-md/syntax"
 
 // `==highlights==` over several lines, which `remark-obsidian-md` 3.2.0 leaves
 // as text. This reads only those: the library still reads the ones on a line.
@@ -79,6 +80,14 @@ function tokenize(effects: Effects, ok: State, nok: State): State {
 /** Highlights over several lines, for micromark. Goes after the library's own. */
 export const longHighlights = {
   text: { [EQUALS]: { name: "rockyHighlight", tokenize } },
+}
+
+/** The text of a `==highlight==`, and the colour that an emoji first gives it. */
+export function readHighlight(value: string): { color?: string; text: string } {
+  const text = value.slice(2, -2)
+  const emoji = String.fromCodePoint(text.codePointAt(0) ?? 0)
+  const color = (HIGHLIGHT_COLORS as Record<string, string>)[emoji]
+  return color ? { color, text: text.slice(emoji.length) } : { text }
 }
 
 /**

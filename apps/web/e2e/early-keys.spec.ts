@@ -112,7 +112,7 @@ test("the keys right after [[ in a property go to the picker", async ({
   await openNote(page, "/*---\nup: a\n---*/\nText\n")
   const properties = page.getByRole("region", { name: "Properties" })
   for (const name of ["up", "New property value"]) {
-    const field = properties.getByRole("textbox", { name, exact: true })
+    const field = properties.getByLabel(name, { exact: true })
     await field.focus()
     await page.keyboard.press("End")
     await beforeNextFrame(page, async () => {

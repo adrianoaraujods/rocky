@@ -1,4 +1,9 @@
-import type { Client, NoteSummary, TreeNode } from "@rocky/client"
+import type {
+  Client,
+  NoteSummary,
+  TreeNode,
+  WorkspaceSettings,
+} from "@rocky/client"
 import { cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -44,6 +49,15 @@ const summaries: NoteSummary[] = [
   { path: "Zoo.md", title: null, aliases: [] },
 ]
 
+const SETTINGS: WorkspaceSettings = {
+  ignore: [],
+  noteNameCollisions: "warn",
+  linkTarget: "shortest",
+  doubleBracket: false,
+  snippets: [],
+  enabledPlugins: [],
+}
+
 const named = {
   titles: "loading" as const,
   notes: [
@@ -74,7 +88,11 @@ function slowClient(namesFirst = true) {
   const asked = vi.fn<Client["tree"]>(() => files.promise)
   const show = vi.fn<(list: QuickOpenList) => void>()
   const loaded = loadQuickOpenNotes(
-    { listNotes: () => notes.promise, tree: asked },
+    {
+      listNotes: () => notes.promise,
+      tree: asked,
+      readSettings: async () => SETTINGS,
+    },
     show,
     namesFirst,
   )
@@ -85,9 +103,7 @@ describe("loadQuickOpenNotes", () => {
   it("gives the notes by name while their titles are being read", async () => {
     const { notes, files, show, loaded } = slowClient()
     files.resolve(tree)
-    await files.promise
-    await Promise.resolve()
-    expect(show.mock.calls).toEqual([[named]])
+    await vi.waitFor(() => expect(show.mock.calls).toEqual([[named]]))
 
     notes.resolve(summaries)
     await loaded
@@ -174,14 +190,7 @@ async function openVault() {
     listSnippets: async () => [],
     listPlugins: async () => [],
     unreadable: async () => [],
-    readSettings: async () => ({
-      ignore: [],
-      noteNameCollisions: "warn",
-      linkTarget: "shortest",
-      doubleBracket: false,
-      snippets: [],
-      enabledPlugins: [],
-    }),
+    readSettings: async () => SETTINGS,
   }
   const client = new Proxy(answers, {
     get: (known, method) =>

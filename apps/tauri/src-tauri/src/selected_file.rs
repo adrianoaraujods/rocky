@@ -67,6 +67,39 @@ pub async fn pick_file(
         .transpose()
 }
 
+/// Asks where to save a new file, offering `name`, and writes the base64
+/// `bytes` there; false when the user cancels.
+#[tauri::command]
+pub async fn save_file_as(
+    app: tauri::AppHandle,
+    name: String,
+    bytes: String,
+) -> Result<bool, String> {
+    use base64::Engine as _;
+    use tauri_plugin_dialog::DialogExt;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(bytes)
+        .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = app
+            .dialog()
+            .file()
+            .set_title("Save file")
+            .set_file_name(&name);
+        if let Some((_, extension)) = name.rsplit_once('.') {
+            dialog = dialog.add_filter(extension.to_uppercase(), &[extension]);
+        }
+        let Some(file) = dialog.blocking_save_file() else {
+            return Ok(false);
+        };
+        let path = file.into_path().map_err(|e| e.to_string())?;
+        std::fs::write(path, bytes).map_err(|e| e.to_string())?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Returns raw bytes; UTF-8 text can be decoded by the caller.
 #[tauri::command]
 pub fn read_selected_file(

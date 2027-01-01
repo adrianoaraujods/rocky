@@ -5,7 +5,10 @@ import { tabDetails, tabHint } from "./tab-label.ts"
 
 function note(path: string): Tab {
   const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.typ$/, "")
-  return { id: path, content: { type: "note", note: { path, name, text: "" } } }
+  return {
+    id: path,
+    content: { type: "note", note: { path, name, text: "" } },
+  }
 }
 
 function file(path: string, outside = false): Tab {
@@ -49,6 +52,18 @@ describe("tabDetails", () => {
         file("src/index.ts"),
       ]).values(),
     ]).toEqual(["a/src", "b/src", "docs", "src"])
+  })
+
+  it("does not tell two tabs of one file apart", () => {
+    const again = { ...note("Work/Ideas.typ"), id: "/2/Work/Ideas.typ" }
+    expect(tabDetails([note("Work/Ideas.typ"), again]).size).toBe(0)
+    expect([
+      ...tabDetails([
+        note("Work/Ideas.typ"),
+        again,
+        note("Home/Ideas.typ"),
+      ]).values(),
+    ]).toEqual(["Work", "Work", "Home"])
   })
 
   it("does not confuse tools with files", () => {

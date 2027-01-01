@@ -75,10 +75,14 @@ export function keptText(
 }
 
 /** `work`, or `late` when it takes longer than one may wait for it. */
-export function inTime<T>(work: Promise<T>, late: T): Promise<T> {
+export function inTime<T>(
+  work: Promise<T>,
+  late: T,
+  limitMs = LEAVE_TIMEOUT_MS,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const limit = new Promise<T>((resolve) => {
-    timer = setTimeout(() => resolve(late), LEAVE_TIMEOUT_MS)
+    timer = setTimeout(() => resolve(late), limitMs)
   })
   return Promise.race([work, limit]).finally(() => clearTimeout(timer))
 }

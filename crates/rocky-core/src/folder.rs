@@ -223,9 +223,9 @@ fn path_in((at, real): &(VaultPath, PathBuf), target: &Path) -> Option<VaultPath
         .try_fold(at.clone(), |at, segment| at.join(segment.to_str()?).ok())
 }
 
-/// The bytes of the file at `full`, `None` when it is no file. A pipe is not
+/// The file at `full`, open to be read, `None` when it is no file. A pipe is not
 /// waited for: opening one to read it lasts until another program writes to it.
-fn read_file(full: &Path) -> io::Result<Option<Vec<u8>>> {
+fn open_file(full: &Path) -> io::Result<Option<(fs::File, fs::Metadata)>> {
     let mut options = fs::File::options();
     options.read(true);
     #[cfg(unix)]
@@ -233,11 +233,16 @@ fn read_file(full: &Path) -> io::Result<Option<Vec<u8>>> {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed());
     }
-    let mut file = options.open(full)?;
+    let file = options.open(full)?;
     let metadata = file.metadata()?;
-    if !metadata.is_file() {
+    Ok(metadata.is_file().then_some((file, metadata)))
+}
+
+/// The bytes of the file at `full`, `None` when it is no file.
+fn read_file(full: &Path) -> io::Result<Option<Vec<u8>>> {
+    let Some((mut file, metadata)) = open_file(full)? else {
         return Ok(None);
-    }
+    };
     let mut bytes = Vec::new();
     // Fails, rather than ending the app, when there is no room for it.
     bytes.try_reserve_exact(usize::try_from(metadata.len()).unwrap_or(usize::MAX))?;
@@ -399,6 +404,39 @@ impl Storage for FolderStorage {
         }
         self.move_in_place(from, to)
             .map_err(|error| failed(from, &error))
+    }
+
+    /// Whatever its size, and with its permissions. The file is made anew or not at
+    /// all, so nothing another program put there meanwhile is replaced.
+    async fn copy(&self, from: &VaultPath, to: &VaultPath) -> Result<()> {
+        let full = self.resolve(from);
+        let (mut original, metadata) = match open_file(&full) {
+            Ok(Some(open)) => open,
+            Ok(None) => return Err(Error::NotFound(from.clone())),
+            Err(error) if is_missing(&error) || full.is_dir() => {
+                return Err(Error::NotFound(from.clone()));
+            }
+            Err(error) => return Err(failed(from, &error)),
+        };
+        let target = self.resolve(to);
+        let mut copy = match fs::File::create_new(&target) {
+            Ok(copy) => copy,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                return Err(Error::AlreadyExists(to.clone()));
+            }
+            Err(error) => return Err(failed(to, &error)),
+        };
+        if let Err(error) = io::copy(&mut original, &mut copy).and_then(|_| copy.sync_all()) {
+            drop(copy);
+            let error = failed(to, &error);
+            return Err(match fs::remove_file(&target) {
+                Ok(()) => error,
+                Err(left) => Error::Storage(format!("{error}; part of a copy is left: {left}")),
+            });
+        }
+        // Some disks have none to set, and the copy is whole without.
+        let _ = copy.set_permissions(metadata.permissions());
+        Ok(())
     }
 
     /// In place, so that it takes along what no vault path can name and what may

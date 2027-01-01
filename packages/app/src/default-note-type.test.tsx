@@ -95,6 +95,20 @@ function fakeClient(initial: WorkspaceSettings) {
     async listSnippets() {
       return []
     },
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: async () => [],
     async readProperties() {
       return { properties: [], title: null, header: null, error: null }
@@ -102,6 +116,9 @@ function fakeClient(initial: WorkspaceSettings) {
     readLayout: async () => null,
     writeLayout: unused,
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
@@ -110,9 +127,9 @@ function fakeClient(initial: WorkspaceSettings) {
     trash: unused,
     trashed: async () => ({ system: false, entries: [] }),
     restore: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: async () => [],
     writeProperties: unused,

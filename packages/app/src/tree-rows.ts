@@ -1,24 +1,65 @@
-import type { TreeNode } from "@rocky/client"
+import type { FolderLink, TreeNode } from "@rocky/client"
 
-/** One visible line of the file tree. */
-export type TreeRow = {
-  /** Unique in the tree: a home row's path, or its place for a clone. */
+/** Where a line of the file tree is. */
+type Place = {
+  /** Unique in the tree: a home row's path, or its place for a link and for a
+   * clone and what is in one. */
   id: string
-  node: TreeNode
   /** Depth, from 1. */
   level: number
-  parentId?: string
   /** The folder this row is listed in ("" is the vault root). */
   folder: string
-  /** Whether something is listed under it; an empty folder has nothing. */
-  hasChildren: boolean
-  /** Whether it can be opened and closed. */
-  expandable: boolean
-  expanded: boolean
+}
+
+/** What the arrow keys go to, and screen readers count. */
+type Item = Place & {
+  parentId?: string
   /** Its place among its siblings, from 1, and how many there are. */
   position: number
   siblings: number
 }
+
+/** The line of a file or folder. */
+export type EntryRow = Item & {
+  node: TreeNode
+  link?: undefined
+  /** Whether something is listed under it; only a folder can have anything. */
+  hasChildren: boolean
+  /** Whether it can be opened and closed. */
+  expandable: boolean
+  expanded: boolean
+  /** It is open, and there is too much in clones to show what it lists. */
+  cutShort?: boolean
+}
+
+/** Whether `row` is the one where its file or folder lives, and not a clone or
+ * in one. */
+export const isAtHome = ({ id, node }: TreeRow): boolean => id === node?.path
+
+/** The line of a link to a web page. */
+export type LinkRow = Item & {
+  link: FolderLink
+  node?: undefined
+  hasChildren: false
+  expandable: false
+  expanded: false
+}
+
+/** One visible item of the file tree. */
+export type TreeRow = EntryRow | LinkRow
+
+/** A separator, which is no item: only the eye sees it. */
+export type SeparatorLine = Place & { separator: string }
+
+/** One visible line of the file tree. */
+export type TreeLine = TreeRow | SeparatorLine
+
+export const isSeparator = (line: TreeLine): line is SeparatorLine =>
+  "separator" in line
+
+/** What a link is shown as without a title: its address, but for the scheme. */
+export const linkTitle = ({ link, title }: FolderLink): string =>
+  title ?? link.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "")
 
 /**
  * The files a row stands for where files are dropped: a folder's note, or else
@@ -32,58 +73,270 @@ export function carriedFiles(node: TreeNode): string[] {
     .map(({ path }) => path)
 }
 
+/** The rows that the user opened (true) or closed; the others are as the
+ * settings of their folder say, or else closed. */
+export type OpenedRows = ReadonlyMap<string, boolean>
+
 /** The folder holding `path` ("" for the vault root). */
 export function parentFolder(path: string): string {
   return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""
 }
 
+/** What lists files: a folder, or the top of the tree. */
+type Lister = Pick<TreeNode, "children" | "extras">
+
+type Visible = (node: TreeNode) => boolean
+
+/** How deep folders are shown inside each other as clones, and how much of what
+ * is in clones is shown in all: a few that show each other would be millions of
+ * rows. */
+const CLONES_DEEP = 32
+const CLONES_SHOWN = 20_000
+
+/** What is the same for a whole list of lines. */
+type Listing = {
+  visible: Visible
+  /** The folder at a path, with what is in it. */
+  home: (path: string) => TreeNode | undefined
+  /** How much of what is in clones can still be shown. */
+  room: number
+}
+
+/** Where something is listed. */
+type Within = {
+  /** The folders it is in, there. One of these is not shown again. */
+  folders: ReadonlySet<string>
+  /** How many of them are clones. */
+  clones: number
+}
+
+type Listed = {
+  folder: string
+  /** Its path, or for what has none its place in the folder. */
+  key: string
+  within: Within
+  /** The clone it is in, whose contents are in the place of its row. */
+  via?: string
+} & ({ node: TreeNode } | { link: FolderLink } | { separator: string })
+
+const inside = (within: Within, folder: TreeNode): Within => ({
+  folders: new Set(within.folders).add(folder.path),
+  clones: within.clones + (folder.clone ? 1 : 0),
+})
+
+const isFolderClone = (node: TreeNode) =>
+  node.clone === true && node.kind === "folder"
+
+/** What `node` lists: a folder's clone what is in the folder. */
+const contentsOf = (node: TreeNode, { home }: Listing): Lister =>
+  (isFolderClone(node) ? home(node.path) : undefined) ?? node
+
+const isShown = (node: TreeNode, within: Within, { visible }: Listing) =>
+  visible(node) &&
+  !(node.kind === "folder" && within.folders.has(node.path)) &&
+  !(isFolderClone(node) && within.clones >= CLONES_DEEP)
+
+/** What `lister`, the folder at `folder`, lists that is visible, with what is in
+ * a folder in the place of one that shows its contents there. */
+function listedIn(
+  lister: Lister,
+  folder: string,
+  within: Within,
+  listing: Listing,
+): Listed[] {
+  const listed: Listed[] = []
+  const extras = lister.extras ?? []
+  let next = 0
+  function addExtras(at: number) {
+    for (; next < extras.length; next++) {
+      const extra = extras[next]
+      if (!extra || extra.at > at) return
+      const key = `${folder}>extra ${next}`
+      if ("link" in extra) listed.push({ folder, link: extra, key, within })
+      else listed.push({ folder, separator: extra.separator, key, within })
+    }
+  }
+  lister.children.forEach((node, at) => {
+    addExtras(at)
+    if (!isShown(node, within, listing)) return
+    const own = { folder, node, key: node.path, within }
+    if (!node.inline || (node.clone && listing.room <= 0)) {
+      listed.push(own)
+      return
+    }
+    // Before what is in it, which can be as many again.
+    if (node.clone) listing.room--
+    const there = inside(within, node)
+    const contents = listedIn(
+      contentsOf(node, listing),
+      node.path,
+      there,
+      listing,
+    )
+    // Without a row of the folder to open its note, that has one itself.
+    const note = noteOf(node)
+    if (note && listing.visible(note))
+      contents.unshift({
+        folder: node.path,
+        node: note,
+        key: note.path,
+        within: there,
+      })
+    if (!node.clone) {
+      for (const one of contents) listed.push(one)
+      return
+    }
+    listing.room -= contents.length
+    if (listing.room < 0) {
+      listed.push(own)
+      return
+    }
+    for (const one of contents)
+      listed.push({
+        ...one,
+        via: one.via === undefined ? node.path : `${node.path}>${one.via}`,
+      })
+  })
+  addExtras(lister.children.length)
+  return listed
+}
+
+/** The folder note of `folder`, as a note like any other in it. */
+export function noteOf(folder: TreeNode): TreeNode | undefined {
+  const path = folder.folderNote
+  return path === undefined
+    ? undefined
+    : {
+        name: path.slice(path.lastIndexOf("/") + 1),
+        path,
+        kind: "note",
+        icon: folder.folderNoteIcon,
+        children: [],
+      }
+}
+
+/** Whether `lister` lists any item, without making the list. `looked` are the
+ * folders whose contents were looked at in the place of their row. */
+const listsAny = (
+  lister: Lister,
+  within: Within,
+  listing: Listing,
+  looked = new Set<string>(),
+): boolean =>
+  lister.extras?.some((extra) => "link" in extra) ||
+  lister.children.some((node) => {
+    if (!isShown(node, within, listing)) return false
+    if (!node.inline || node.folderNote !== undefined) return true
+    if (looked.has(node.path)) return false
+    looked.add(node.path)
+    const contents = contentsOf(node, listing)
+    return listsAny(contents, inside(within, node), listing, looked)
+  })
+
 /**
- * The tree's visible rows from top to bottom: `nodes` listed in the folder
- * `root`, without what `visible` leaves out or what sits in a row that is not
- * in `opened`.
+ * The tree's visible lines from top to bottom: what `top`, the folder `root`,
+ * lists, without what `visible` leaves out or what sits in a closed row. A
+ * folder's clone lists what `home` has at its path, and never a folder that it
+ * is in there.
  */
-export function treeRows(
-  nodes: readonly TreeNode[],
+export function treeLines(
+  top: Lister,
   options: {
     root: string
-    opened: ReadonlySet<string> | "all"
-    visible: (node: TreeNode) => boolean
+    opened: OpenedRows | "all"
+    visible: Visible
+    home?: Listing["home"]
   },
-): TreeRow[] {
-  const rows: TreeRow[] = []
+): TreeLine[] {
+  const { root, opened, visible, home = () => undefined } = options
+  const listing: Listing = { visible, home, room: CLONES_SHOWN }
+  const lines: TreeLine[] = []
   function add(
-    list: readonly TreeNode[],
+    listed: readonly Listed[],
     level: number,
-    folder: string,
+    /** Whether they are not at their home. */
+    away: boolean,
     parentId?: string,
   ) {
-    const shown = list.filter(options.visible)
-    shown.forEach((node, index) => {
-      // A clone shares its path with its home, so its place names it.
-      const id = node.clone ? `${parentId ?? ""}>${node.path}` : node.path
+    const siblings = listed.filter((one) => !("separator" in one)).length
+    let position = 0
+    for (const one of listed) {
+      const { folder, key, within, via } = one
+      // What is shown twice has one path, so its place names it where it is not
+      // at home.
+      const isAway = away || via !== undefined
+      const isClone = "node" in one && one.node.clone === true
+      const id =
+        isAway || isClone
+          ? [parentId ?? "", ...(via === undefined ? [] : [via]), key].join(">")
+          : key
+      if ("separator" in one) {
+        lines.push({ id, folder, separator: one.separator, level })
+        continue
+      }
+      position++
+      const place = { id, level, parentId, folder, position, siblings }
+      if ("link" in one) {
+        lines.push({
+          ...place,
+          link: one.link,
+          hasChildren: false,
+          expandable: false,
+          expanded: false,
+        })
+        continue
+      }
+      const { node } = one
       const isFolder = node.kind === "folder"
-      const hasChildren = node.children.some(options.visible)
-      const expandable = isFolder || hasChildren
-      const expanded =
-        expandable && (options.opened === "all" || options.opened.has(id))
-      rows.push({
-        id,
+      const contents = contentsOf(node, listing)
+      const under = inside(within, node)
+      const hasChildren = isFolder && listsAny(contents, under, listing)
+      const isOpen =
+        isFolder && (opened === "all" || (opened.get(id) ?? node.open ?? false))
+      const listedThere = isOpen
+        ? listedIn(contents, node.path, under, listing)
+        : undefined
+      const isAwayThere = isAway || isFolderClone(node)
+      const cutShort =
+        isAwayThere &&
+        listedThere !== undefined &&
+        listedThere.length > listing.room
+      if (isAwayThere && listedThere && !cutShort)
+        listing.room -= listedThere.length
+      const expanded = listedThere !== undefined && !cutShort
+      lines.push({
+        ...place,
         node,
-        level,
-        parentId,
-        folder,
         hasChildren,
-        expandable,
+        expandable: isFolder,
         expanded,
-        position: index + 1,
-        siblings: shown.length,
+        ...(cutShort && { cutShort }),
       })
-      if (expanded)
-        add(node.children, level + 1, isFolder ? node.path : folder, id)
-    })
+      if (expanded) add(listedThere, level + 1, isAwayThere, id)
+    }
   }
-  add(nodes, 1, options.root)
-  return rows
+  const around = new Set<string>()
+  for (let at = root; at; at = parentFolder(at)) around.add(at)
+  const within = { folders: around, clones: 0 }
+  add(listedIn(top, root, within, listing), 1, false)
+  return lines
+}
+
+/** The items among `lines`. */
+export const rowsOf = (lines: readonly TreeLine[]): TreeRow[] =>
+  lines.filter((line): line is TreeRow => !isSeparator(line))
+
+/** The folder with a row, or else `root`, that shows what is in `folder`: one
+ * whose contents are in the place of its row is in another. */
+export function folderShowing(
+  rows: readonly TreeRow[],
+  folder: string,
+  root: string,
+): string {
+  let at = folder
+  while (at && at !== root && !rows.some((row) => row.id === at))
+    at = parentFolder(at)
+  return at
 }
 
 /** The row `id` of `rows` and those under it, at any depth. */
@@ -106,7 +359,7 @@ export function rowShowing(
     const row = rows.find(
       (candidate) =>
         candidate.id === at ||
-        (!candidate.node.clone && candidate.node.folderNote === at),
+        (candidate.node?.folderNote === at && isAtHome(candidate)),
     )
     if (row) return row
   }
@@ -153,7 +406,8 @@ export function treeMove(
 }
 
 /**
- * The next row whose name starts with the letters typed, wrapping around.
+ * The next row whose name, or the one it is shown with, starts with the letters typed, wrapping
+ * around.
  * One letter, or the same one repeated, moves on to the next match; a longer
  * text may stay on the focused row.
  */
@@ -168,7 +422,10 @@ export function typeAhead(
   const at = rows.findIndex((row) => row.id === id)
   const start = repeated ? at + 1 : Math.max(at, 0)
   return [...rows.slice(start), ...rows.slice(0, start)].find((row) =>
-    row.node.name.toLowerCase().startsWith(wanted),
+    (row.node
+      ? [row.node.name, row.node.title, row.node.showAs]
+      : [linkTitle(row.link)]
+    ).some((name) => name?.toLowerCase().startsWith(wanted)),
   )
 }
 
@@ -181,8 +438,9 @@ export function dropVerdict(path: string, folder: string): DropVerdict {
 }
 
 /** The folder a drop on `row` goes to: itself, or the one it is listed in. */
-export function dropFolder(row: TreeRow): string {
-  return row.node.kind === "folder" ? row.node.path : row.folder
+export function dropFolder(row: TreeRow | SeparatorLine): string {
+  if ("node" in row && row.node?.kind === "folder") return row.node.path
+  return row.folder
 }
 
 const SCROLL_EDGE = 36
@@ -204,15 +462,20 @@ export function dragScrollStep(y: number, top: number, bottom: number): number {
 
 /** The ids in `opened` after the entry at `from` became `to`. */
 export function movedIds(
-  opened: ReadonlySet<string>,
+  opened: OpenedRows,
   from: string,
   to: string,
-): ReadonlySet<string> {
-  return new Set(
-    [...opened].map((id) =>
-      id === from || id.startsWith(`${from}/`)
-        ? `${to}${id.slice(from.length)}`
-        : id,
-    ),
+): OpenedRows {
+  const moved = (id: string) =>
+    id === from || id.startsWith(`${from}/`)
+      ? `${to}${id.slice(from.length)}`
+      : id
+  return new Map(
+    [...opened].map(([id, open]) => {
+      const whole = moved(id)
+      // What is in a clone is named by all the rows it is in.
+      const now = whole === id ? id.split(">").map(moved).join(">") : whole
+      return [now, open]
+    }),
   )
 }

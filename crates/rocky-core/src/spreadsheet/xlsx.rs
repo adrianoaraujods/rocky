@@ -24,6 +24,8 @@ use crate::links::{Link, LinkSyntax, has_url_scheme};
 /// What a file starts with that is encrypted, as Office does with a password.
 const COMPOUND: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
+pub(super) const SIGNED: &str = "is signed, which any change would undo";
+
 /// The most the list of a sheet's links may have.
 const LARGEST_LIST: usize = 32 * 1024 * 1024;
 
@@ -47,7 +49,7 @@ pub(super) fn links(bytes: &[u8]) -> Read<Vec<SheetLink>> {
 pub(super) fn rewrite(bytes: &[u8], targets: &BTreeMap<&str, &str>) -> Read<Changed> {
     let package = open(bytes)?;
     if package.has_folder("_xmlsignatures") {
-        return Err("is signed, which any change would undo");
+        return Err(SIGNED);
     }
     let mut edits: BTreeMap<usize, BTreeMap<usize, (Range<usize>, String)>> = BTreeMap::new();
     let mut kept = BTreeSet::new();
@@ -76,36 +78,77 @@ pub(super) fn rewrite(bytes: &[u8], targets: &BTreeMap<&str, &str>) -> Read<Chan
     Ok((package.with(&contents)?, kept))
 }
 
-fn open(bytes: &[u8]) -> Read<Package<'_>> {
+pub(super) fn open(bytes: &[u8]) -> Read<Package<'_>> {
     if bytes.starts_with(COMPOUND) {
         return Err("is protected by a password, or in the format of an older Excel");
     }
     Package::open(bytes)
 }
 
-fn text_of(bytes: Vec<u8>) -> Read<String> {
+pub(super) fn text_of(bytes: Vec<u8>) -> Read<String> {
     String::from_utf8(bytes).map_err(|_| "has a part that is not UTF-8")
 }
 
-fn find(package: &Package) -> Read<Vec<Found>> {
-    let part = |name: &str| package.part(name).ok_or(DAMAGED);
-    let root = text_of(package.read(part("_rels/.rels")?)?)?;
-    let workbook = relationships(&root)?
-        .into_iter()
-        .find(|one| one.kind.ends_with("/officeDocument"))
-        .map(|one| part_name("", &one.target))
-        .ok_or(DAMAGED)?;
-    let sheets = sheets(&text_of(package.read(part(&workbook)?)?)?)?;
-    let of_workbook = text_of(package.read(part(&relationships_of(&workbook))?)?)?;
-    let of_workbook: HashMap<String, String> = relationships(&of_workbook)?
-        .into_iter()
-        .map(|one| (one.id, one.target))
-        .collect();
-    let mut found = Vec::new();
-    for (name, id) in sheets {
-        let Some(sheet) = of_workbook.get(&id).map(|to| part_name(&workbook, to)) else {
-            continue;
+/// Where the parts of a workbook are.
+pub(super) struct Workbook {
+    /// The name of its own part.
+    pub name: String,
+    relationships: Vec<Relationship>,
+}
+
+impl Workbook {
+    pub fn of(package: &Package) -> Read<Self> {
+        let root = part_text(package, "_rels/.rels")?;
+        let name = relationships(&root)?
+            .into_iter()
+            .find(|one| one.kind.ends_with("/officeDocument"))
+            .map(|one| part_name("", &one.target))
+            .ok_or(DAMAGED)?;
+        let own = part_text(package, &relationships_of(&name))?;
+        Ok(Self {
+            relationships: relationships(&own)?,
+            name,
+        })
+    }
+
+    /// The name of each sheet and that of its part, in order.
+    pub fn sheets(&self, package: &Package) -> Read<Vec<(String, String)>> {
+        let sheets = sheets(&part_text(package, &self.name)?)?.into_iter();
+        let part_of = |id: &str| {
+            let one = self.relationships.iter().rfind(|one| one.id == id)?;
+            Some(part_name(&self.name, &one.target))
         };
+        Ok(sheets
+            .filter_map(|(name, id)| Some((name, part_of(&id)?)))
+            .collect())
+    }
+
+    /// The part that has the text of most cells, when there is one.
+    pub fn shared_strings(&self) -> Option<String> {
+        let mut parts = self.relationships.iter();
+        let one = parts.find(|one| one.kind.ends_with("/sharedStrings"))?;
+        Some(part_name(&self.name, &one.target))
+    }
+}
+
+/// The tables of the sheet in the part `sheet`, by their parts' names.
+pub(super) fn tables(package: &Package, sheet: &str) -> Read<Vec<String>> {
+    let name = relationships_of(sheet);
+    if package.part(&name).is_none() {
+        return Ok(Vec::new());
+    }
+    let found = relationships(&part_text(package, &name)?)?;
+    let tables = found.iter().filter(|one| one.kind.ends_with("/table"));
+    Ok(tables.map(|one| part_name(sheet, &one.target)).collect())
+}
+
+fn part_text(package: &Package, name: &str) -> Read<String> {
+    text_of(package.read(package.part(name).ok_or(DAMAGED)?)?)
+}
+
+fn find(package: &Package) -> Read<Vec<Found>> {
+    let mut found = Vec::new();
+    for (name, sheet) in Workbook::of(package)?.sheets(package)? {
         // Most sheets have no links, and so no such part.
         let Some(part) = package.part(&relationships_of(&sheet)) else {
             continue;
@@ -146,7 +189,10 @@ fn find(package: &Package) -> Read<Vec<Found>> {
 }
 
 /// Calls `take` with each element of `text`.
-fn each_element<'a>(text: &'a str, mut take: impl FnMut(&BytesStart<'a>) -> Read<()>) -> Read<()> {
+pub(super) fn each_element<'a>(
+    text: &'a str,
+    mut take: impl FnMut(&BytesStart<'a>) -> Read<()>,
+) -> Read<()> {
     let mut reader = Reader::from_str(text.strip_prefix('\u{feff}').unwrap_or(text));
     loop {
         match reader.read_event().map_err(|_| DAMAGED)? {
@@ -161,7 +207,7 @@ fn each_element<'a>(text: &'a str, mut take: impl FnMut(&BytesStart<'a>) -> Read
 
 /// Calls `take` with the name of each attribute, whether it has a prefix, what
 /// it says and how that is written.
-fn each_attribute(
+pub(super) fn each_attribute(
     element: &BytesStart,
     mut take: impl FnMut(&str, bool, Cow<str>, &str),
 ) -> Read<()> {

@@ -5,6 +5,7 @@
 
 import type { NoteProperties } from "@rocky/client"
 import {
+  type EditorState,
   type Extension,
   StateEffect,
   StateField,
@@ -36,6 +37,9 @@ function frontmatterEnd(doc: Text): number | null {
 export function panelShows(read: NoteProperties): boolean {
   return read.properties.length > 0 || read.error === null
 }
+
+/** The end of the note's frontmatter, or null without one. */
+export const noteHeaderEnd = ({ doc }: EditorState) => frontmatterEnd(doc)
 
 const setInPanel = StateEffect.define<boolean>()
 /** Outlives a change of mode, unlike the rest, so going back needs no read. */

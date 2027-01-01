@@ -15,7 +15,7 @@ Links between vault files are real Typst links, `#link("rocky:<target>")[text]`,
 
 An optional `#heading` may follow. It matches a heading's Typst label first (`= Introduction <intro>` → `#intro`, stable when the heading is reworded), then its text (`#Introduction`). The picker inserts the label form when the heading has one. Which form new links get is a workspace setting, defaulting to the shortest, as in Obsidian. A target that matches more than one note is **ambiguous**: it is reported and shown with its candidates, never resolved silently. Embeds use Typst's own `#include` and `#image`, with no Rocky syntax.
 
-`[[…]]` is never stored. It is only an opt-in typing shortcut that opens the same picker as **Ctrl+K**.
+`[[…]]` is never stored. It is only an opt-in typing shortcut that opens the same picker as **Ctrl+K** (the default shortcut of Insert link).
 
 ## Considered Options
 

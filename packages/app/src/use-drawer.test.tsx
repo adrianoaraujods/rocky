@@ -70,6 +70,19 @@ function Harness({ initial = false }: { initial?: boolean }) {
   )
 }
 
+function WithToast({ leaving }: { leaving: boolean }) {
+  return (
+    <>
+      <ol data-sonner-toaster>
+        <li data-removed={leaving}>
+          <button type="button">Toast</button>
+        </li>
+      </ol>
+      <Harness initial />
+    </>
+  )
+}
+
 const root = () => screen.getByTestId("root")
 const panel = () => screen.getByTestId("panel")
 const isOpen = () => !root().hidden && !root().hasAttribute("inert")
@@ -198,6 +211,29 @@ describe("an open drawer", () => {
     await user.keyboard("{Escape}")
     expect(root().hidden).toBe(true)
     expect(document.activeElement).toBe(opener)
+  })
+
+  it("goes to the toasts with Tab, but not to one that is leaving", async () => {
+    vi.useRealTimers()
+    const user = userEvent.setup()
+    const { rerender } = render(<WithToast leaving={false} />)
+    act(() => screen.getByText("Last").focus())
+    await user.tab()
+    expect(document.activeElement).toBe(screen.getByText("Toast"))
+
+    rerender(<WithToast leaving />)
+    act(() => screen.getByText("Last").focus())
+    await user.tab()
+    expect(document.activeElement).toBe(screen.getByText("Scrim"))
+  })
+
+  it("takes the focus back when what had it is gone", async () => {
+    vi.useRealTimers()
+    const user = userEvent.setup()
+    render(<Harness initial />)
+    act(() => (document.activeElement as HTMLElement).blur())
+    await user.tab()
+    expect(document.activeElement).toBe(screen.getByText("Scrim"))
   })
 
   it("closes on Back", async () => {

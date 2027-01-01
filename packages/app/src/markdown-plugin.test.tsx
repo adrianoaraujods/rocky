@@ -108,6 +108,20 @@ function fakeClient(current: WorkspaceSettings = settings) {
     async restore(path) {
       return path
     },
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: async () => [],
     async readProperties(text, documentType): Promise<NoteProperties> {
       if (documentType !== "markdown" || !text.startsWith("---\n")) {
@@ -138,15 +152,18 @@ function fakeClient(current: WorkspaceSettings = settings) {
     writeLayout: unused,
     createNote: unused,
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
     createChildNote: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     search: unused,
     pendingText: async () => [],
     contentHash: async () => "hash",
@@ -258,9 +275,10 @@ describe("Markdown notes in the app (ADR-0031)", () => {
 
     const panel = await screen.findByRole("region", { name: "Properties" })
     expect(panel.textContent).toContain("title")
-    expect(
-      (screen.getByDisplayValue("Big Ideas") as HTMLInputElement).value,
-    ).toBe("Big Ideas")
+    const title = screen.getByRole<HTMLInputElement>("combobox", {
+      name: "title",
+    })
+    expect(title.value).toBe("Big Ideas")
   })
 
   it("writes a property edit into the frontmatter, as Markdown", async () => {
@@ -269,7 +287,7 @@ describe("Markdown notes in the app (ADR-0031)", () => {
     render(<App client={client} pickVault={picks()} />)
     await openVault(user)
     await user.click(screen.getByRole("button", { name: "Ideas" }))
-    const title = await screen.findByDisplayValue("Big Ideas")
+    const title = await screen.findByRole("combobox", { name: "title" })
 
     await user.clear(title)
     await user.type(title, "X{Enter}")
@@ -346,20 +364,6 @@ describe("Markdown notes in the app (ADR-0031)", () => {
       expect(
         screen.queryByRole("dialog", { name: "Link to a file" }),
       ).toBeNull()
-    })
-
-    it("Insert table waits for the editor", async () => {
-      const { user, arrive } = await openSlowly()
-      const button = screen.getByRole<HTMLButtonElement>("button", {
-        name: "Insert table",
-      })
-
-      expect(button.disabled).toBe(true)
-      arrive()
-
-      await waitFor(() => expect(button.disabled).toBe(false))
-      await user.click(button)
-      expect(editorViews()[0].state.doc.toString()).toContain("| --- |")
     })
   })
 

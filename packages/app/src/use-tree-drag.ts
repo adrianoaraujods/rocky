@@ -10,7 +10,6 @@ import {
 import {
   carriedFiles,
   dragScrollStep,
-  dropFolder,
   type DropVerdict,
   dropVerdict,
   type TreeRow,
@@ -19,16 +18,35 @@ import {
 /** How long a drag rests on a closed folder before it opens. */
 export const OPEN_AFTER_MS = 600
 
+/** A file or folder being dragged. */
+export type DraggedItem = {
+  path: string
+  folder: boolean
+  /** What a link to it leads to: a folder's note, when it has one. */
+  link: string
+}
+
+/** What a drag from a tree carries. */
+type Dragged = {
+  /** The path picked up, which a drop in a tree moves. */
+  path: string
+  items: readonly DraggedItem[]
+  /** The files a drawing takes of it. */
+  files: readonly string[]
+}
+
 /**
  * What is being dragged, from whichever tree picked it up: browsers hide a
  * drag's data until the drop, and it can cross from one tree to another.
  */
-let dragged: { path: string; files: readonly string[] } | undefined
+let dragged: Dragged | undefined
 const NONE: readonly string[] = []
 
 const listeners = new Set<() => void>()
 function setDragged(next: typeof dragged) {
   dragged = next
+  // The pages of plugins get no events of the drag, which the app needs.
+  document.documentElement.toggleAttribute("data-tree-drag", !!next)
   for (const listener of listeners) listener()
 }
 function subscribe(listener: () => void) {
@@ -37,6 +55,14 @@ function subscribe(listener: () => void) {
     listeners.delete(listener)
   }
 }
+
+/** What is dragged from a tree now, if anything. */
+export const draggedNow = () => dragged
+/** Calls `listener` as a drag from a tree starts and ends. */
+export const watchTreeDrag = subscribe
+/** Starts a drag that carries `next`, or takes the one there is for done. */
+export const startTreeDrag = (next: Dragged) => setDragged(next)
+export const endTreeDrag = () => setDragged(undefined)
 
 /** The files that the drag from a tree carries, while there is one. */
 export const useDraggedFiles = () =>
@@ -94,18 +120,18 @@ function scrollBy(tree: Element, y: number) {
 }
 
 /**
- * Dragging inside the file tree. The native drag also carries the path into
- * the editor, which answers it with a link (issue #64). The handlers go on
- * the element around the rows: `rowAt` finds the row an event is on, and
- * anywhere else is the tree's root folder.
+ * Dragging inside the file tree. Outside it, `useTreeDrop` follows the drag.
+ * The
+ * handlers go on the element around the rows: `rowAt` finds the row an event is
+ * on, and `folderAt` the folder a drop there goes to.
  */
 export function useTreeDrag({
-  root,
+  folderAt,
   rowAt,
   onOpen,
   onMove,
 }: {
-  root: string
+  folderAt: (target: EventTarget) => string
   rowAt: (target: EventTarget) => TreeRow | undefined
   /** Opens the closed row a drag rests on. */
   onOpen: (id: string) => void
@@ -151,18 +177,24 @@ export function useTreeDrag({
       onPointerDown: letMovesThrough,
       onDragStart(event: DragEvent) {
         const row = rowAt(event.target)
-        if (!row || row.node.clone) return
+        if (!row?.node || row.node.clone) return
         const { path } = row.node
         event.dataTransfer.setData(ROCKY_DRAG_PATH_TYPE, path)
         // The browser only honours effects the source allows: a move here, a
-        // link in the editor.
+        // link in the rest of the window.
         event.dataTransfer.effectAllowed = "linkMove"
         // The icon and the name follow the pointer, not the row's buttons.
         const image = (event.target as Element).querySelector(
           "[data-drag-image]",
         )
         if (image) event.dataTransfer.setDragImage?.(image, -12, 12)
-        setDragged({ path, files: carriedFiles(row.node) })
+        const folder = row.node.kind === "folder"
+        const link = (folder && row.node.folderNote) || path
+        startTreeDrag({
+          path,
+          items: [{ path, folder, link }],
+          files: carriedFiles(row.node),
+        })
         setDragging(path)
         // On the row itself: its `dragend` no longer reaches React when the
         // row left the tree during the drag.
@@ -182,7 +214,7 @@ export function useTreeDrag({
         if (!event.dataTransfer.types.includes(ROCKY_DRAG_PATH_TYPE)) return
         event.preventDefault()
         const row = rowAt(event.target)
-        const folder = row ? dropFolder(row) : root
+        const folder = folderAt(event.target)
         const verdict = dropVerdict(path, folder)
         event.dataTransfer.dropEffect = verdict === "move" ? "move" : "none"
         scroll.current = { tree: event.currentTarget, y: event.clientY }
@@ -193,7 +225,7 @@ export function useTreeDrag({
         )
           setDrop({ path, folder, verdict })
         setResting(
-          row?.expandable && !row.expanded && row.node.path !== path
+          row?.expandable && !row.expanded && row.node?.path !== path
             ? row.id
             : undefined,
         )
@@ -206,8 +238,7 @@ export function useTreeDrag({
         const path = event.dataTransfer.getData(ROCKY_DRAG_PATH_TYPE)
         if (!path) return
         event.preventDefault()
-        const row = rowAt(event.target)
-        const folder = row ? dropFolder(row) : root
+        const folder = folderAt(event.target)
         setDragged(undefined)
         setDragging(undefined)
         leave()

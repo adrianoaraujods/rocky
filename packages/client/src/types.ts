@@ -26,16 +26,21 @@ export interface Client {
   /**
    * Saves `text` as the note at `path`, creating it when needed. A byte order
    * mark the file has stays, and none is ever added.
+   *
+   * `base` is the text it was made on. Where windows share a vault (the
+   * desktop app), it fails with `FileChangedError`, and saves nothing, when the
+   * file holds something else by now. Others take no notice of it.
    */
-  writeNote(path: string, text: string): Promise<void>
+  writeNote(path: string, text: string, base?: string): Promise<void>
 
   /**
    * Saves `text` as the existing file at `path` (issue #92): code and other
    * text files, which `writeNote` refuses. A note goes through the same
    * path as `writeNote`, and a byte order mark stays as it does there. Fails with `NotFound` for a folder, an ignored
    * path or a path the vault does not hold; it never creates files.
+   * `base` is as in `writeNote`.
    */
-  writeFile(path: string, text: string): Promise<void>
+  writeFile(path: string, text: string, base?: string): Promise<void>
 
   /**
    * Creates the file `name` (with its extension) in `folder` ("" for the
@@ -47,12 +52,77 @@ export interface Client {
   createFile(folder: string, name: string, text: string): Promise<string>
 
   /**
+   * Copies the note or file at `path`, byte for byte, in the same folder, and
+   * resolves to the copy's path. Its name has the first free number, from 1:
+   * `Ideas 2.typ` for `Ideas 1.typ`; for a note, one that no note in the vault
+   * has. Never writes over a file. Fails with `NotFound` for a path that is not
+   * in the vault, `InvalidName` for a note whose name breaks the rules, and also
+   * for a folder.
+   */
+  copyFile(path: string): Promise<string>
+
+  /**
+   * Creates a file named `name` (without its extension) in `folder` from the
+   * file at `template`, and resolves to its path and where the cursor goes. It
+   * is of the template's type and holds what that does, with each `{{ title }}`,
+   * `{{ today }}`, `{{ now }}` and `{{ cursor }}` filled in: in the text and
+   * properties of a note, the text of a drawing, the cells of a spreadsheet.
+   * `now` is the user's local time,
+   * `2026-12-24T14:30:05`. Fails as `createNote` does, and with
+   * `InvalidTemplate` when the template asks for something else, saying what
+   * and on which line; then there is no new file.
+   *
+   * `values` is the JSON object that the template's script printed, whose keys
+   * are more names for it. It stays text, so that its numbers are not changed on
+   * the way. Only the desktop's transport takes it, as only the desktop runs
+   * scripts (ADR-0042).
+   */
+  createFromTemplate(
+    template: string,
+    folder: string,
+    name: string,
+    now: string,
+    values?: string,
+  ): Promise<MadeFile>
+
+  /**
+   * Fails as `createFromTemplate` would for the name, or `createChildNote` when
+   * `place` is a note, and makes nothing: for before a template's script runs.
+   * Only the desktop has it, as only the desktop runs scripts.
+   */
+  checkFromTemplate?(
+    template: string,
+    place: string,
+    name: string,
+  ): Promise<void>
+
+  /**
+   * What puts the note at `template` in `note`, which is being edited: its text
+   * in place of the selected text, and its properties merged with the note's,
+   * whose own values win. `{{ title }}` is the note's title, and `values` as for
+   * `createFromTemplate`. It writes nothing.
+   * Fails with `InvalidTemplate` as `createFromTemplate` does, and with
+   * `InvalidProperties` when the note's properties cannot take more.
+   */
+  insertTemplate(
+    template: string,
+    note: NoteInEditor,
+    now: string,
+    values?: string,
+  ): Promise<TemplateInsertion>
+
+  /**
    * Saves `bytes`, exactly, as the existing file at `path`, as `writeFile` does text:
    * for a plugin's binary files, such as a spreadsheet's `.xlsx`. Fails with
    * `NotFound` for a path that is not an indexed file, and for a note whose
-   * bytes are not UTF-8; it never creates files.
+   * bytes are not UTF-8; it never creates files. With `base`, where `writeFile`
+   * heeds one, it fails with `Changed` when the file holds other bytes.
    */
-  writeFileBytes(path: string, bytes: Uint8Array): Promise<void>
+  writeFileBytes(
+    path: string,
+    bytes: Uint8Array,
+    base?: Uint8Array,
+  ): Promise<void>
 
   /**
    * Creates an empty note named `name` (a note name, without its extension)
@@ -74,8 +144,8 @@ export interface Client {
   createFolder(folder: string, name: string): Promise<string>
 
   /**
-   * Renames the note, folder or Internet Shortcut at `path` and resolves to
-   * its new path. Notes and shortcuts take a name without their extension.
+   * Renames the note, file or folder at `path` and resolves to its new path.
+   * Notes and files take a name without their extension, which stays.
    * Fails like `createNote`, keeping the old name.
    */
   rename(path: string, name: string): Promise<string>
@@ -145,10 +215,35 @@ export interface Client {
    * Creates an empty note named `name` as a child of `parent`: a folder or
    * any note (ADR-0025). A plain note `X.typ` first becomes the folder note
    * `X/X.typ` and the child goes in `X/`; a folder note's child goes in its
-   * folder. Resolves to the new note and where the parent is now. Fails like
-   * `createNote`, moving nothing.
+   * folder. Resolves to the new note and where the parent is now. With
+   * `template`, the note is made from that as `createFromTemplate` does, `now`
+   * and `values` included. Fails like `createNote`, moving nothing.
    */
-  createChildNote(parent: string, name: string): Promise<ChildNote>
+  createChildNote(
+    parent: string,
+    name: string,
+    template?: string,
+    now?: string,
+    values?: string,
+  ): Promise<ChildNote>
+
+  /**
+   * The template that a new note of `documentType`, or of the default type,
+   * starts from in the folder at `place`, or inside the note there: the one of
+   * the closest folder whose settings say one (ADR-0043). Null when there is
+   * none, or it is not there any more, or templates are off.
+   */
+  newNoteTemplate(place: string, documentType?: string): Promise<string | null>
+
+  /** The settings of `folder`, "" for the vault itself, as its file is now. */
+  folderSettings(folder: string): Promise<FolderDetails>
+
+  /**
+   * Changes the settings of `folder` in its `.rocky.json`; the rest of the file
+   * stays as it is, and there is no file when nothing is left in it. Fails, and
+   * writes nothing, when the file is not valid JSON.
+   */
+  changeFolderSettings(folder: string, changes: FolderChanges): Promise<void>
 
   /**
    * What converting the Obsidian drawing at `path` to `drawing`, the text of an
@@ -200,10 +295,19 @@ export interface Client {
   trash(path: string): Promise<void>
 
   /**
-   * Removes the clone position of the note at `path` from under the exact
-   * folder or note `parent` (its tree node's `cloneParent`) by editing only
-   * its `parents` property. The file and its other positions stay. Fails
-   * with `NotFound` when that clone position does not exist.
+   * Shows what is at `path` in the folder at `place` too, after what that has in
+   * its order (ADR-0043). A note there has its folder do so; a plain one
+   * becomes a folder note first, as in `createChildNote`, and `parent` is where
+   * it is then. Fails when it is there already, or when a folder would show
+   * inside itself.
+   */
+  addClone(path: string, place: string): Promise<ChildNote>
+
+  /**
+   * Removes the clone position of what is at `path` from under the exact
+   * folder `parent` (its tree node's `cloneParent`): its entry in the folder's
+   * settings. The file and its other positions stay. Fails with `NotFound` when that clone position
+   * does not exist.
    */
   removeClone(path: string, parent: string): Promise<void>
 
@@ -230,12 +334,6 @@ export interface Client {
   resolveLink(from: string, target: string): Promise<LinkResolution>
 
   /**
-   * What `target`, an entry of the `parents` property of the note at `from`,
-   * leads to (ADR-0025). Unlike a link, it can name a folder.
-   */
-  resolveParent(from: string, target: string): Promise<ParentResolution>
-
-  /**
    * The target a new link to `path`, written in the note at `from`, should
    * carry, in the workspace setting's style (`linkTarget`, ADR-0021): the
    * shortest target (the bare note name when it is unique, else the shortest
@@ -258,6 +356,49 @@ export interface Client {
    * `readNote` on each note, to list notes.
    */
   listNotes(): Promise<NoteSummary[]>
+
+  /**
+   * Each property key with its values and how many notes use them, the most
+   * used first. It answers from the vault index, and leaves hidden notes out
+   * as `listNotes` does.
+   */
+  listProperties(): Promise<PropertyUse[]>
+
+  /**
+   * What is known of the type of each property key that a note uses or that has
+   * one, and when each is hidden, by key. Reserved keys have no type and are
+   * there only when hidden. Notes count as in `listProperties`.
+   */
+  propertyTypes(): Promise<PropertyTypes[]>
+
+  /**
+   * Chooses the type of the property `key` for every note, in the vault's
+   * `.rocky/properties.json`; null leaves it to what the notes use. No note is
+   * written.
+   */
+  setPropertyType(key: string, type: PropertyType | null): Promise<void>
+
+  /**
+   * Hides the property `key` in every note's panel, in the same file; null
+   * shows it. No note is written.
+   */
+  setPropertyHidden(key: string, hidden: PropertyHiding | null): Promise<void>
+
+  /**
+   * The words the user added to the vault's spelling, from its
+   * `.rocky/dictionary.txt`. Once they were read, `watchVault` has that file
+   * among those changed whenever it changes, by Rocky too.
+   */
+  readDictionary(): Promise<string[]>
+
+  /**
+   * Adds `word` to them as it is written. `InvalidWord`
+   * when it is not one word.
+   */
+  addWord(word: string): Promise<void>
+
+  /** Takes `word` out of them. */
+  removeWord(word: string): Promise<void>
 
   /**
    * Searches every note's content for `query`, case-insensitively (issue
@@ -348,12 +489,19 @@ export interface Client {
   readFile(path: string): Promise<Uint8Array | null>
 
   /**
-   * Opens the indexed non-note file at `path` in its system application
-   * (issue #78). Only transports running on the device provide it; where it
+   * Opens the note or file at `path` in its system application (issues #78
+   * and #144). Fails when the system has none for it. Only transports running on the device provide it; where it
    * is undefined, such as on the web, the tree hides non-note files while
    * the vault index still includes them for links and embeds.
    */
   openFile?(path: string): Promise<void>
+
+  /**
+   * Opens the system's file manager on the folder that holds the note, file or
+   * folder at `path`, with it selected where the file manager can (issue #144).
+   * Only the desktop provides it.
+   */
+  showInExplorer?(path: string): Promise<void>
 
   /**
    * The link rewrites renaming the note at `path` to `name` would make
@@ -474,9 +622,13 @@ export type TreeNode = {
   /** Vault-relative and `/`-separated; empty for the root. */
   path: string
   kind: "folder" | "note" | "file"
-  /** True for an extra position from `parents`; absent or false at home. */
+  /**
+   * True for an extra position, from the settings of the folder that lists it;
+   * absent or false at home. A folder's has no `children`:
+   * those are at its home.
+   */
   clone?: boolean
-  /** The exact folder or note holding this clone; absent at home. */
+  /** The exact folder holding this clone; absent at home. */
   cloneParent?: string
   /**
    * Why this note's or folder's name breaks the note-name rules (it was made
@@ -484,23 +636,81 @@ export type TreeNode = {
    */
   nameProblem?: string
   /**
-   * A folder's folder note (ADR-0022), `Projects/Projects.typ`: opened from
-   * the folder's name in the tree, and not listed in `children`.
+   * A folder's folder note (ADR-0022), `Projects/Projects.typ` or the one its
+   * settings choose: opened from the folder's name in the tree, and not listed
+   * in `children`.
    */
   folderNote?: string
+  /**
+   * Whether the folder's settings choose it: the two are not renamed or moved
+   * together then.
+   */
+  folderNoteChosen?: boolean
+  /** What to show instead of a folder's name, from its settings (ADR-0043). */
+  title?: string
+  /** Whether a folder starts open, from its settings. */
+  open?: boolean
+  /**
+   * The `icon` property of this note, when it is text, or this folder's own
+   * icon, from its settings.
+   */
+  icon?: string
+  /** The `icon` property of `folderNote`, when it is text. */
+  folderNoteIcon?: string
   /**
    * Other notes with this note's name (ignoring case), at most 10, so links to
    * that name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
+  /** The name to show instead of a note's own, one that it has, from the
+   * settings of the folder it is in. */
+  showAs?: string
+  /** Whether what is in this folder is to be listed in its place, from the
+   * settings of the folder it is in. */
+  inline?: boolean
+  /** The separators and links of a folder, in order. */
+  extras?: TreeExtra[]
   /**
-   * There are more clones under this note than `children` lists: some would be
-   * a clone of a clone too many times over.
+   * In the order of the folder's settings, and after that what those do not
+   * name: folders first, then files, each by name ignoring case.
    */
-  cutShort?: boolean
-  /** Folders first, then files, each by name ignoring case. */
   children: TreeNode[]
 }
+
+/** A separator or link of a folder, before the child `at` of all it has. */
+export type TreeExtra = { at: number } & (FolderSeparator | FolderLink)
+
+/** A line between the items of a folder, whose label can be empty. */
+export type FolderSeparator = { separator: string }
+
+/** A link to a web page among the items of a folder. */
+export type FolderLink = {
+  /** An `http:` or `https:` address. */
+  link: string
+  title?: string
+  /** As a note's `icon` property. */
+  icon?: string
+}
+
+/** A file or folder among the items of the folder it is in, or of another one
+ * that shows it too. */
+export type FolderEntry = {
+  /** Its name, with its extension; for a clone, the path of its home after a
+   * slash. */
+  path: string
+  /** The title or alias that is shown for a note. */
+  showAs?: string
+  /** Whether what is in a folder is listed in its place. */
+  inline?: boolean
+}
+
+/** One of the items of a folder; `other` is the text of one in its file that
+ * Rocky does not understand, and keeps. */
+export type FolderItem =
+  | FolderEntry
+  | FolderSeparator
+  | FolderLink
+  | { other: string }
 
 /** The open vault's trash (ADR-0019). */
 export type Trash = {
@@ -523,9 +733,63 @@ export type TrashEntry = {
   kind: "folder" | "note" | "file"
 }
 
-/** A note made by `createChildNote`. */
+/** The settings of a folder, in its `.rocky.json` (ADR-0043). */
+export type FolderSettings = {
+  /** What the tree shows instead of its name. */
+  title?: string
+  /** As a note's `icon` property. */
+  icon?: string
+  /** The file name of the note in it that is its folder note. */
+  index?: string
+  /** Whether the tree starts with it open. */
+  open?: boolean
+  /**
+   * What new notes in it, and in the folders inside it, start from, by document
+   * type: a path with a `/` before it, or false for an empty note.
+   */
+  templates: Record<string, string | false>
+}
+
+/**
+ * What `changeFolderSettings` changes. What is not there stays, and null takes a
+ * choice back.
+ */
+export type FolderChanges = {
+  title?: string | null
+  icon?: string | null
+  index?: string | null
+  open?: boolean | null
+  templates?: Record<string, string | false | null>
+  /**
+   * What the user made of `from`, the items that `folderSettings` gave: what
+   * changed in the folder since then stays. With null for `to` there is no order
+   * any more; that fails when it would take something that is not in `from`.
+   */
+  items?: { from: FolderItem[]; to: FolderItem[] | null }
+}
+
+export type FolderDetails = {
+  settings: FolderSettings
+  /**
+   * What the closest folder around it says, of the document types that it says
+   * nothing of itself.
+   */
+  inherited: Record<string, { template: string | false; folder: string }>
+  /**
+   * All that is in it, in the order of the tree, with the separators and links.
+   * Neither its folder note nor its settings are there.
+   */
+  items: FolderItem[]
+  /**
+   * Why its file cannot be read. It has no settings then, and none can be
+   * written.
+   */
+  problem?: string
+}
+
+/** What `createChildNote` made, or `addClone` shows, inside a note. */
 export type ChildNote = {
-  /** The new note. */
+  /** The new note, or what is shown. */
   path: string
   /** Where its parent is now (`X/X.typ` when it was the plain `X.typ`). */
   parent: string
@@ -534,6 +798,33 @@ export type ChildNote = {
    * applied — `applyLinkRewrites` applies them. Empty when it stays.
    */
   rewrites: LinkRewrite[]
+  /** As in `MadeFile`, when it was made from a template. */
+  cursor?: number
+}
+
+/** What `createFromTemplate` made. */
+export type MadeFile = {
+  path: string
+  /** Where the template has the cursor, in the file's text; none if nowhere. */
+  cursor?: number
+}
+
+/** A note as its editor has it. */
+export type NoteInEditor = {
+  /** Its title when it has no other. */
+  name: string
+  text: string
+  /** Where the selected text starts and ends; both the cursor without any. */
+  from: number
+  to: number
+}
+
+/** What puts a template in a note. */
+export type TemplateInsertion = {
+  /** In order, with places of the text before any of them. */
+  changes: { from: number; to: number; insert: string }[]
+  /** Where the cursor goes, in the text after them. */
+  cursor: number
 }
 
 /** What `convertDrawing` would do. */
@@ -589,7 +880,29 @@ export type WorkspaceSettings = {
   defaultNoteType?: string
   /** The syntax the link picker writes in a Markdown note (ADR-0031). */
   "markdown.links"?: MarkdownLinks
-  /** Sidebar shortcut overrides by command id, using plugin key syntax. */
+  /**
+   * Whether the file tree lists hidden files: those whose name, or that of a
+   * folder they are in, starts with a dot. Off by default.
+   */
+  showHiddenFiles?: boolean
+  /**
+   * Whether search, quick open and the link picker offer hidden files. Off by
+   * default.
+   */
+  includeHiddenInSearch?: boolean
+  /**
+   * The folder whose files new ones can be made from, from the vault's root:
+   * `Templates` by default, none when it is blank.
+   */
+  "templates.folder"?: string
+  /** The languages notes are checked in, as BCP 47 tags; none by default. */
+  "spelling.languages"?: string[]
+  /**
+   * The shortcuts the user chose, by command id and in plugin key syntax; null
+   * for a command whose shortcut the user removed.
+   */
+  shortcuts?: Record<string, string | null>
+  /** Shortcuts chosen in an earlier version; those in `shortcuts` win. */
   sidebarShortcuts?: Record<string, string>
   /** Keys this version of Rocky does not know, kept as they are. */
   [key: string]: unknown
@@ -635,7 +948,7 @@ export type Property = { key: string; value: PropertyValue }
 export const RESERVED_PROPERTIES = [
   "title",
   "aliases",
-  "parents",
+  "icon",
   "cssclasses",
   "tags",
 ] as const
@@ -663,22 +976,54 @@ export type LinkResolution =
   | { status: "missing"; heading: Heading | null }
   | { status: "ambiguous"; candidates: string[]; heading: Heading | null }
 
-/**
- * What an entry of `parents` leads to: a note, which is the folder note when
- * the entry names a folder with one, or a folder that has nothing to open.
- */
-export type ParentResolution =
-  | { status: "resolved"; path: string }
-  | { status: "folder"; path: string }
-  | { status: "missing" }
-  | { status: "ambiguous"; candidates: string[] }
-
 /** A note and the names it can be found by. */
 export type NoteSummary = {
   path: string
   /** Its `title` property; null when it has none. */
   title: string | null
   aliases: string[]
+}
+
+/** What a property key holds in the whole vault. */
+export type PropertyType =
+  | "checkbox"
+  | "date"
+  | "datetime"
+  | "list"
+  | "number"
+  | "text"
+
+/** When a property is hidden: always, or while it is empty. */
+export type PropertyHiding = "always" | "empty"
+
+/**
+ * What is known of a property key: its type and when it is hidden. The first there is of `chosen`,
+ * `obsidian` and `used` is the key's.
+ */
+export type PropertyTypes = {
+  key: string
+  /** How many notes have the key, whatever it holds. */
+  notes: number
+  /** The one the user chose. */
+  chosen?: PropertyType
+  /** The one it has in Obsidian. */
+  obsidian?: PropertyType
+  /** The one most notes use. None when all they hold is empty or nested. */
+  used?: PropertyType
+  /** When the user hides it. None when it always shows. */
+  hidden?: PropertyHiding
+}
+
+/** A property key that notes use. */
+export type PropertyUse = {
+  key: string
+  /** How many notes have it, whatever it holds. */
+  notes: number
+  /**
+   * Its values and the items of its lists, as text, the most used first.
+   * Those that do not fit in a field are left out.
+   */
+  values: { value: string; notes: number }[]
 }
 
 /** A note whose content matches a full-text search (issue #71). */
@@ -777,12 +1122,21 @@ export type ClientErrorCode =
    */
   | "DuplicateName"
   | "UnknownNoteType"
+  /** A template can't be filled in; the message says where and why. */
+  | "InvalidTemplate"
   /** Links that should follow a rename or move were left as they are. */
   | "LinksNotUpdated"
   /** The properties cannot be written into the note. */
   | "InvalidProperties"
+  /** Not one word, to add to the user's own. */
+  | "InvalidWord"
   /** The user did not let Rocky reach the vault's folder. */
   | "PermissionDenied"
+  /**
+   * The file no longer holds what a save was made on: `FileChangedError`, for a
+   * save of text.
+   */
+  | "Changed"
   /** The storage behind the vault failed. */
   | "Storage"
   /**
@@ -803,6 +1157,18 @@ export class ClientError extends Error {
   }
 }
 
+/** A save was not made: the file no longer holds the text it was made on. */
+export class FileChangedError extends ClientError {
+  /** What the file holds now. */
+  readonly text: string
+
+  constructor(text: string) {
+    super("Changed", "The file changed since it was read")
+    this.name = "FileChangedError"
+    this.text = text
+  }
+}
+
 /**
  * What a terminal tab needs from a shell (issue #99): a shell in a
  * pseudo-terminal, started in a folder of the open vault. Only the desktop
@@ -813,27 +1179,108 @@ export interface TerminalHost {
   /**
    * Starts the user's shell in `cwd` (vault-relative; the vault root when
    * empty, outside the vault or missing) at the given size in characters.
-   * `onData` receives everything the shell prints, as raw bytes in order
-   * (a character can be split between two calls); `onExit` its exit code
-   * once, when the shell ended (null when a signal ended it).
    */
   open(options: TerminalOptions): Promise<TerminalSession>
+  /**
+   * Takes the terminal `id`, which another of the app's windows released, to
+   * this one. The listener gets what it printed since.
+   */
+  take(id: number, listener: TerminalListener): Promise<TerminalSession>
 }
 
-export type TerminalOptions = {
+export type TerminalListener = {
+  /**
+   * Receives everything the shell prints, as raw bytes in order (a character
+   * can be split between two calls).
+   */
+  onData(bytes: Uint8Array): void
+  /**
+   * Receives the shell's exit code once, when it ended (null when a signal
+   * ended it).
+   */
+  onExit(code: number | null): void
+}
+
+export type TerminalOptions = TerminalListener & {
   cwd?: string
   cols: number
   rows: number
-  onData(bytes: Uint8Array): void
-  onExit(code: number | null): void
 }
 
 /** One running shell. */
 export interface TerminalSession {
+  /** Its name among all the app's terminals. */
+  readonly id: number
   /** Sends keystrokes or pasted text to the shell. */
   write(data: string): Promise<void>
   /** Tells the shell the terminal is now `cols` by `rows` characters. */
   resize(cols: number, rows: number): Promise<void>
+  /**
+   * Lets go of the terminal, for a window of the app to `take`. Resolves once
+   * `onData` got all that it will; what the shell prints later waits. Rejects
+   * when the shell ended.
+   */
+  release(): Promise<void>
   /** Ends the shell. Safe to call after it exited. */
   close(): Promise<void>
+}
+
+/** What a template's script is told, as JSON on its standard input. */
+export type ScriptInput = {
+  /** The name of the file that the template is for. */
+  title: string
+  /** The folder it is in, "" for the vault's root. */
+  folder: string
+  path: string
+  /** The id of its document type, such as `markdown`. */
+  type: string
+  today: string
+  /** The user's local time, `2026-12-24T14:30:05`. */
+  now: string
+}
+
+/** Something a template's script asks the user, with the answer in text. */
+export type ScriptQuestion = {
+  question: string
+  /** The answer there is to begin with. */
+  default?: string
+  /** The only answers there are; the `default` is one of them. */
+  options?: string[]
+}
+
+export type ScriptOutcome =
+  /** The JSON object it printed, for `createFromTemplate`. */
+  | { status: "values"; values: string }
+  /**
+   * It did not run: the user has not approved the text it has now on this
+   * device. `approve` takes the `approval`, once they were shown the `text`.
+   */
+  | { status: "ask"; text: string; approval: string; program: string }
+  | { status: "cancelled" }
+
+/**
+ * Runs the scripts of templates (ADR-0042), programs next to a template in the
+ * open vault. Only the desktop shell provides it (`@rocky/client/tauri`).
+ */
+export interface TemplateScriptHost {
+  /** The command that runs the scripts of each extension (`.js`), kept on this
+   * device. */
+  commands(): Promise<Record<string, string>>
+  setCommands(commands: Record<string, string>): Promise<void>
+  /**
+   * Runs the script at `script`; the outcome fails with why it gave nothing.
+   * `onQuestion` hears what it asks the user, one question at a time: it waits
+   * until `answer` is called or the run is cancelled. `signal` aborts when the
+   * script no longer waits for the answer.
+   */
+  run(
+    script: string,
+    input: ScriptInput,
+    onQuestion: (
+      question: ScriptQuestion,
+      answer: (text: string) => Promise<void>,
+      signal: AbortSignal,
+    ) => void,
+  ): { outcome: Promise<ScriptOutcome>; cancel(): Promise<void> }
+  approve(approval: string): Promise<void>
 }

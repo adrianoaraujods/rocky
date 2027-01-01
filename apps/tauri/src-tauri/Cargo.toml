@@ -30,16 +30,36 @@ tauri-plugin-dialog = "=3.0.0-alpha.4"
 tauri-plugin-opener = "=3.0.0-alpha.3"
 tauri-plugin-process = "=3.0.0-alpha.3"
 tauri-runtime-wry = "=3.0.0-alpha.6"
-tokio = { version = "=1.54.1", features = ["sync", "time"] }
+tokio = { version = "=1.54.1", features = ["macros", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
 tempfile = "=3.27.0"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# The API of a template's script (`template_scripts/api.rs`).
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "query", "tokio"] }
 # The version portable-pty uses.
 filedescriptor = "=0.8.3"
+futures-util = { version = "=0.3.34", default-features = false }
+getrandom = "=0.4.3"
 portable-pty = "=0.9.0"
+sha2 = "=0.11.3"
 tauri-plugin-single-instance = { version = "=3.0.0-alpha.3", features = ["deep-link"] }
+
+# To end a script with the programs it started (`template_scripts.rs`).
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", features = ["process"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# To put the links in the PDFs that WebKitGTK makes (`print_page.rs`).
+lopdf = { version = "=0.48.0", default-features = false }
+tempfile = "=3.27.0"
+# The version tauri-runtime-wry uses, to print pages without a window.
+webkit2gtk = "=2.0.2"
+# The version tauri-runtime-wry uses, to place web pages (`page_layer.rs`).
+gtk = "=0.18.2"
+# The version tauri-plugin-opener uses.
+open = "=5.4.5"
 
 [lints]
 workspace = true

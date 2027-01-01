@@ -39,7 +39,7 @@ test("frontmatter shows once, and the keyboard stays in the body", async ({
     page,
     `${HEADER}first\n\n---\n\nlast\n`,
   )
-  await expect(panel.getByRole("textbox", { name: "title" })).toHaveValue(
+  await expect(panel.getByRole("combobox", { name: "title" })).toHaveValue(
     "Home page",
   )
   await expect(content).toContainText("first")
@@ -98,7 +98,7 @@ test("a property edit and typing in the body leave each other alone in a CRLF no
     page,
     crlf(`${HEADER}body\n`),
   )
-  const title = panel.getByRole("textbox", { name: "title" })
+  const title = panel.getByRole("combobox", { name: "title" })
   await title.fill("Renamed")
   await title.press("Enter")
   const renamed = crlf(HEADER.replace("Home page", "Renamed") + "body\n")
@@ -120,7 +120,7 @@ test("a property edit and typing in the body leave each other alone in a CRLF no
 test("a note of only frontmatter has a line to write on", async ({ page }) => {
   const { content, panel, saved } = await openHome(page, "---\n---")
   await expect(
-    panel.getByRole("textbox", { name: "New property name" }),
+    panel.getByRole("combobox", { name: "New property name" }),
   ).toBeVisible()
   await expect(content).toHaveText("")
   await content.click()
@@ -145,7 +145,7 @@ test("frontmatter that cannot be read is shown and fixed in place", async ({
   await content.getByText("tags: [one").click()
   await page.keyboard.press("End")
   await page.keyboard.type("]")
-  await expect(panel.getByRole("textbox", { name: "tags" })).toHaveValue("one")
+  await expect(panel.getByRole("combobox", { name: "tags" })).toHaveValue("one")
   // It does not vanish under the caret.
   await expect(content).toContainText("tags: [one]")
   await page.keyboard.press("Control+End")
@@ -162,7 +162,7 @@ test("frontmatter changed outside Rocky stays hidden and shows in the panel", as
     "Home.md": "---\ntitle: Changed\nstatus: done\n---\nother\n",
   })
   await expect(content).toContainText("other")
-  await expect(panel.getByRole("textbox", { name: "status" })).toHaveValue(
+  await expect(panel.getByRole("combobox", { name: "status" })).toHaveValue(
     "done",
   )
   await expect(content).not.toContainText("status")
@@ -197,7 +197,7 @@ status: 'draft'
 body
 `
   const { panel, saved } = await openHome(page, text)
-  const tags = panel.getByRole("textbox", { name: "tags" })
+  const tags = panel.getByRole("combobox", { name: "tags" })
   await tags.fill("one, two, three")
   await tags.press("Enter")
   await expect.poll(saved).toBe(text.replace("- two\n", "- two\n  - three\n"))
@@ -229,7 +229,9 @@ test("frontmatter left with only comments stays hidden, and takes properties", a
   await page.getByRole("button", { name: "Close Home.md" }).click()
   await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
   await expect(content).toHaveText("body")
-  await panel.getByRole("textbox", { name: "New property name" }).fill("status")
+  await panel
+    .getByRole("combobox", { name: "New property name" })
+    .fill("status")
   await page.keyboard.press("Enter")
   await expect
     .poll(saved)
@@ -276,7 +278,7 @@ for (const [name, extension, head, eols] of [
         .click()
       const saved = () => readBrowserVault(page, path)
       const content = page.locator(".cm-content").first()
-      await expect(page.getByRole("textbox", { name: "status" })).toBeVisible()
+      await expect(page.getByRole("combobox", { name: "status" })).toBeVisible()
       await content.click()
       for (const key of ["Home", "Shift+K", "Home", "Shift+K", "Home"])
         await page.keyboard.press(`Control+${key}`)
@@ -302,7 +304,7 @@ test("an empty reserved property can be filled in the panel", async ({
     "---\naliases:\nzip: 01234\n---\nbody\n",
   )
   await expect(panel.getByRole("alert")).toHaveCount(0)
-  const aliases = panel.getByRole("textbox", { name: "aliases" })
+  const aliases = panel.getByRole("combobox", { name: "aliases" })
   await aliases.fill("House")
   await aliases.press("Enter")
   await expect

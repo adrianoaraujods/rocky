@@ -2,7 +2,7 @@
 //! the file between a first line `/*---` and a closing line `---*/`, so the
 //! file stays valid Typst. A Markdown note (ADR-0031) keeps the same YAML
 //! between `---` lines instead, and a drawing (ADR-0038) JSON in a `properties`
-//! entry. `title`, `aliases`, `parents`, `cssclasses`
+//! entry. `title`, `aliases`, `icon`, `cssclasses`
 //! and `tags` are reserved properties; every other key is an attribute.
 
 use std::borrow::Cow;
@@ -15,10 +15,10 @@ use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 
 use crate::drawing::{Drawing, EMPTY_DRAWING};
 use crate::markdown::{atx_title, with_line_feeds};
-use crate::{DocumentType, Error, Result, yaml_edit};
+use crate::{DocumentType, Error, PropertyType, Result, yaml_edit};
 
 /// The keys Rocky gives meaning to. Every other key is an attribute.
-pub const RESERVED_PROPERTIES: [&str; 5] = ["title", "aliases", "parents", "cssclasses", "tags"];
+pub const RESERVED_PROPERTIES: [&str; 5] = ["title", "aliases", "icon", "cssclasses", "tags"];
 
 /// Where a note keeps its properties, by the note's document type.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -91,6 +91,18 @@ pub enum Value {
     String(String),
     List(Vec<Value>),
     Map(Vec<(String, Value)>),
+}
+
+/// What the index keeps of a property.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IndexedProperty {
+    pub key: String,
+    /// The values it holds as text, each once: a list's items, or its one
+    /// value. What does not fit in a field is left out: it is nested, blank,
+    /// very long or has several lines.
+    pub values: Vec<String>,
+    /// The type of its value.
+    pub holds: Option<PropertyType>,
 }
 
 /// Entries of which each key has one, also when there are thousands.
@@ -188,14 +200,18 @@ impl Properties {
         self.strings("aliases")
     }
 
+    /// The `icon` property without the space around it, when it is a string
+    /// with anything in it.
+    pub fn icon(&self) -> Option<&str> {
+        match self.get("icon") {
+            Some(Value::String(icon)) => Some(icon.trim()).filter(|icon| !icon.is_empty()),
+            _ => None,
+        }
+    }
+
     /// The `tags` property's strings.
     pub fn tags(&self) -> Vec<&str> {
         self.strings("tags")
-    }
-
-    /// The `parents` property's strings.
-    pub fn parents(&self) -> Vec<&str> {
-        self.strings("parents")
     }
 
     /// The `cssclasses` property's strings.
@@ -223,11 +239,45 @@ impl Properties {
         }
     }
 
+    /// Every key, in order, with what the index keeps of its value.
+    pub(crate) fn indexed(&self) -> Vec<IndexedProperty> {
+        /// In bytes. Anything longer is prose, not a name to use again.
+        const LONGEST: usize = 200;
+        let text = |value: &Value| {
+            let text = match value {
+                Value::String(text) => text.clone(),
+                Value::Bool(value) => value.to_string(),
+                Value::Integer(value) => value.to_string(),
+                Value::Float(value) if value.is_finite() => value.to_string(),
+                _ => return None,
+            };
+            let fits = text.len() <= LONGEST && !text.contains(['\n', '\r']);
+            (fits && !text.trim().is_empty()).then_some(text)
+        };
+        self.entries()
+            .map(|(key, value)| {
+                let values = match value {
+                    Value::List(items) => items,
+                    one => std::slice::from_ref(one),
+                };
+                let mut texts: Vec<String> = values.iter().filter_map(text).collect();
+                texts.sort_unstable();
+                texts.dedup();
+                IndexedProperty {
+                    key: key.to_owned(),
+                    values: texts,
+                    holds: PropertyType::of(value),
+                }
+            })
+            .collect()
+    }
+
     /// `text` with its header holding these properties: added at the top
     /// when the note has none, removed when nothing is left in it. Only what
-    /// changed is written: every other entry keeps its text and its place,
-    /// new properties go last, and comments are never lost (one beside a
-    /// removed property stays, on its own line). The rest of the text is kept
+    /// changed is written: every other entry keeps its text, one that has
+    /// another place in the order moves there with its text and the comments
+    /// above it, and comments are never lost (one beside a removed property
+    /// stays, on its own line). The rest of the text is kept
     /// byte for byte. Markdown frontmatter left with only comments that would
     /// read as headings gets a `{}`, YAML for no properties, which goes once
     /// there is one.
@@ -325,7 +375,7 @@ const NOT_JSON_KEYS_AND_VALUES: &str =
 const NOT_KEYS_AND_VALUES: &str = "properties must be YAML keys and values, such as `title: Ideas`";
 
 /// The line break the first line of `text` ends with.
-fn line_break(text: &str) -> &'static str {
+pub(crate) fn line_break(text: &str) -> &'static str {
     match text.split_once('\n') {
         Some((first, _)) if first.ends_with('\r') => "\r\n",
         _ => "\n",
@@ -597,7 +647,7 @@ fn closed_span(text: &str, format: HeaderFormat) -> Option<HeaderSpan> {
 }
 
 /// The Typst comment delimiter `yaml` contains, if any.
-fn comment_delimiter(yaml: &str) -> Option<&'static str> {
+pub(crate) fn comment_delimiter(yaml: &str) -> Option<&'static str> {
     match (yaml.find("*/"), yaml.find("/*")) {
         (Some(close), Some(open)) if open < close => Some("/*"),
         (Some(_), _) => Some("*/"),

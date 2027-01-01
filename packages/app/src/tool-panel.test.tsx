@@ -304,7 +304,7 @@ describe("the search tool", () => {
   })
 })
 
-describe("the contents tool", () => {
+describe("the Outline tool", () => {
   const text = "= Top\n\n== Inner\n\n= Last\n"
   const headings = ["Top", "Inner", "Last"].map((name) => ({
     text: name,

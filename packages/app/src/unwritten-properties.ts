@@ -6,6 +6,7 @@ import type {
 } from "@rocky/client"
 
 import { withChanges } from "./frame-file.ts"
+import { type PropertyMove, withMoves } from "./property-moves.ts"
 
 /** An edit made in the panel; one without a value removes the property. */
 type Edit = {
@@ -14,6 +15,14 @@ type Edit = {
   replaces?: string
   /** Whether it could not be written. */
   refused?: boolean
+}
+
+/** The change to make to a note's text. */
+export type WrittenProperties = {
+  before: string
+  after: string
+  /** Why the moves are not in it, when they were refused. */
+  refused?: unknown
 }
 
 /** `read` with the edited `properties`, before they are in the text. */
@@ -32,12 +41,14 @@ export function withProperties(
 /**
  * The edits of a note's properties that are not in its text yet: those being
  * written, and those that were refused, which are tried again with the next
- * one. The text can be typed in meanwhile.
+ * one. A move that is refused is given up instead, as nothing typed is lost
+ * with it. The text can be typed in meanwhile.
  */
 export class UnwrittenProperties {
   private readonly documentType: string | undefined
   // Replaced, never changed: another map says that the edits did.
   private edits: ReadonlyMap<string, Edit> = new Map()
+  private moves: readonly PropertyMove[] = []
   private latest = 0
   private last: { text: string; read: NoteProperties } | undefined
 
@@ -49,7 +60,14 @@ export class UnwrittenProperties {
   shown(text: string, read: NoteProperties): NoteProperties {
     this.last = { text, read }
     this.dropOlder(read)
-    return this.edits.size > 0 ? withProperties(read, this.over(read)) : read
+    return this.edits.size > 0 || this.moves.length > 0
+      ? withProperties(read, this.over(read))
+      : read
+  }
+
+  /** What the panel shows of the text last read, as edits are given up. */
+  again(): NoteProperties | undefined {
+    return this.last && this.shown(this.last.text, this.last.read)
   }
 
   /**
@@ -58,18 +76,37 @@ export class UnwrittenProperties {
    * it at once, or nothing when a later edit does this one too, or the note is
    * gone. Fails when the edits are refused.
    */
-  async write(
+  write(
     client: Pick<Client, "readProperties" | "writeProperties">,
     now: () => string | undefined,
     key: string,
     value: PropertyValue | undefined,
-  ): Promise<{ before: string; after: string } | undefined> {
-    const request = ++this.latest
+  ): Promise<WrittenProperties | undefined> {
     this.edits = new Map(this.edits).set(key, { value })
+    return this.writeAll(client, now)
+  }
+
+  /** Moves a property, as `write` makes an edit. */
+  move(
+    client: Pick<Client, "readProperties" | "writeProperties">,
+    now: () => string | undefined,
+    move: PropertyMove,
+  ): Promise<WrittenProperties | undefined> {
+    this.moves = [...this.moves, move]
+    return this.writeAll(client, now)
+  }
+
+  private async writeAll(
+    client: Pick<Client, "readProperties" | "writeProperties">,
+    now: () => string | undefined,
+  ): Promise<WrittenProperties | undefined> {
+    const request = ++this.latest
+    let refused: { refused: unknown } | undefined
     for (;;) {
       const before = now()
       if (before === undefined) return undefined
       let edits = this.edits
+      const { moves } = this
       let after: string
       try {
         const read =
@@ -77,9 +114,11 @@ export class UnwrittenProperties {
             ? this.last.read
             : await client.readProperties(before, this.documentType)
         if (request !== this.latest) return undefined
+        this.last = { text: before, read }
         this.dropOlder(read)
         edits = this.edits
-        if (edits.size === 0) return { before, after: before }
+        if (edits.size === 0 && moves.length === 0)
+          return { before, after: before, ...refused }
         for (const [name, edit] of edits)
           edit.replaces ??= valueIn(read, name) ?? ""
         after = await client.writeProperties(
@@ -91,13 +130,20 @@ export class UnwrittenProperties {
         if (request !== this.latest) return undefined
         // The text may have been refused for something half typed in it.
         if (now() !== before || edits !== this.edits) continue
+        if (moves.length > 0) {
+          // Those before it may be fine without it.
+          this.moves = moves.slice(0, -1)
+          refused ??= { refused: cause }
+          continue
+        }
         for (const edit of edits.values()) edit.refused = true
         throw cause
       }
       if (request !== this.latest) return undefined
       if (now() !== before || edits !== this.edits) continue
       this.edits = new Map()
-      return { before, after }
+      this.moves = []
+      return { before, after, ...refused }
     }
   }
 
@@ -106,12 +152,13 @@ export class UnwrittenProperties {
     this.keep((edit) => !edit.refused)
   }
 
-  /** The properties `read` from the text, with the edits. */
+  /** The properties `read` from the text, with the edits and moves. */
   private over(read: NoteProperties): Property[] {
-    return withChanges(
+    const edited = withChanges(
       read.properties,
       new Map([...this.edits].map(([key, { value }]) => [key, value])),
     )
+    return withMoves(edited, this.moves)
   }
 
   /** Gives up edits of what was written by hand in the text since. */

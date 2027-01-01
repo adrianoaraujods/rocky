@@ -1,4 +1,4 @@
-import { ClientError, type Property } from "@rocky/client"
+import { ClientError, FileChangedError, type Property } from "@rocky/client"
 import { describe, expect, it } from "vitest"
 
 import { frameFile } from "./frame-file.ts"
@@ -37,12 +37,62 @@ it("does not take its own save that got no answer for a change", async () => {
   expect(vault.text).toBe("three")
 })
 
+it("takes a change that comes as it saves for one made before", async () => {
+  const { vault, client, file, conflicts } = await openPage()
+  // The file changes once it was looked at.
+  const write = client.writeFile
+  client.writeFile = async (path: string, text: string, base?: string) => {
+    if (base !== vault.text) throw new FileChangedError(vault.text)
+    await write(path, text)
+  }
+  const { readFile } = client
+  client.readFile = async () => {
+    const read = await readFile()
+    vault.text = "theirs"
+    client.readFile = readFile
+    return read
+  }
+  const again = file.forPage({ count: 0, path: "Plan.board" }, client)
+  await expect(again.writeFile("Plan.board", "two")).rejects.toThrow(
+    "changed outside",
+  )
+  expect(vault.text).toBe("theirs")
+  expect(conflicts.at(-1)).toBe(true)
+})
+
 it("opens anew when another changed the file after such a save", async () => {
   const { vault, client, file, page } = await openPage()
   vault.answers = false
   await expect(page.writeFile("Plan.board", "two")).rejects.toThrow("no answer")
   vault.text = "theirs"
   expect(await file.changedOutside(client)).toBeTruthy()
+})
+
+it("does not save over bytes that another window saves at the same moment", async () => {
+  const { vault, client, file, conflicts } = await openPage()
+  let theirs: string | undefined = "theirs"
+  const shell = {
+    ...client,
+    async writeFileBytes(_path: string, next: Uint8Array, base?: Uint8Array) {
+      // It lands between the page's read of the file and its save.
+      vault.text = theirs ?? vault.text
+      theirs = undefined
+      if (new TextDecoder().decode(base) !== vault.text)
+        throw new ClientError("Changed", "changed")
+      vault.text = new TextDecoder().decode(next)
+    },
+  }
+  const page = file.forPage({ count: 0, path: "Plan.board" }, shell)
+  await page.readFile("Plan.board")
+  await expect(
+    page.writeFileBytes("Plan.board", bytes("mine")),
+  ).rejects.toThrow("changed outside")
+  expect(vault.text).toBe("theirs")
+  expect(conflicts.at(-1)).toBe(true)
+
+  await file.saveOver(shell)
+  await page.writeFileBytes("Plan.board", bytes("mine"))
+  expect(vault.text).toBe("mine")
 })
 
 it("does not let a page save over a file that changed, as text or as bytes", async () => {

@@ -9,6 +9,7 @@ import {
 } from "react"
 
 import type { OpenedPluginFile } from "./layout.ts"
+import { useFolderTitles } from "./note-icons.tsx"
 import { describeSave, type SaveState } from "./use-autosave.ts"
 
 /** The notes visited, which every content tab's bar goes through. */
@@ -23,6 +24,12 @@ export type NoteHistory = {
 export const NoteHistoryContext = createContext<NoteHistory | undefined>(
   undefined,
 )
+
+/** Shows the file or folder at a path in the file tree; undefined without a
+ * vault. */
+export const ShowInTreeContext = createContext<
+  ((path: string) => void) | undefined
+>(undefined)
 
 /**
  * The bar at the top of a tab's content, the same for every document type:
@@ -109,28 +116,76 @@ export function ToolbarSeparator() {
 }
 
 /**
- * Where the open file is, taking the bar's free space. The folders give way
- * before the file's own name does.
+ * Where the open file is, taking the bar's free space: each folder, and the
+ * file itself, leads to its row in the file tree. The folders give way before
+ * the file's own name does, but for one that has the keyboard's focus.
  */
 export function ToolbarLocation({ file }: { file: OpenedPluginFile }) {
+  const showInTree = useContext(ShowInTreeContext)
+  const titles = useFolderTitles()
   // A file from outside the vault is known by an id, not a path.
   const location = file.outside ? file.name : file.path
-  const name = location.slice(location.lastIndexOf("/") + 1)
-  const folders = location.slice(0, location.length - name.length)
+  const show = file.outside ? undefined : showInTree
+  const parts = location.split("/")
+  const name = parts.pop() ?? ""
   return (
-    <span
-      title={location}
-      className="text-muted-foreground flex min-w-0 flex-1 px-1 text-xs"
-    >
-      {folders && (
-        <span className="min-w-0 truncate whitespace-pre">
-          {folders.replaceAll("/", " / ")}
-        </span>
-      )}
-      <span className="text-foreground/80 max-w-full min-w-0 shrink-0 truncate">
+    <span className="group/location text-muted-foreground flex min-w-0 flex-1 items-center px-1 text-xs">
+      {parts.map((folder, index) => {
+        const path = parts.slice(0, index + 1).join("/")
+        return (
+          <span
+            key={path}
+            data-folder=""
+            className="flex min-w-0 items-center overflow-hidden has-focus-visible:max-w-1/2 has-focus-visible:shrink-0"
+          >
+            <LocationPart path={path} show={show}>
+              {(!file.outside && titles.get(path)) || folder}
+            </LocationPart>
+            <span className="shrink-0 whitespace-pre"> / </span>
+          </span>
+        )
+      })}
+      <LocationPart
+        path={location}
+        show={show}
+        className="text-foreground/80 max-w-full shrink-0 group-has-[[data-folder]_:focus-visible]/location:shrink"
+      >
         {name}
-      </span>
+      </LocationPart>
     </span>
+  )
+}
+
+/** One name in a location: a button when `show` can lead to it. */
+function LocationPart({
+  path,
+  show,
+  className,
+  children,
+}: {
+  path: string
+  show: ((path: string) => void) | undefined
+  className?: string
+  children: string
+}) {
+  if (!show)
+    return (
+      <span title={path} className={cn("min-w-0 truncate", className)}>
+        {children}
+      </span>
+    )
+  return (
+    <button
+      type="button"
+      title={`Show ${path} in the file tree`}
+      onClick={() => show(path)}
+      className={cn(
+        "hover:text-foreground focus-visible:ring-ring h-8 min-w-0 truncate rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset",
+        className,
+      )}
+    >
+      {children}
+    </button>
   )
 }
 

@@ -9,7 +9,11 @@ const NOT_IN_WIKILINK = /[[\]|\\\n]|%%/
 /** Whether a wikilink can have `target`, which a Markdown link always can. */
 export const fitsWikilink = (target: string) => !NOT_IN_WIKILINK.test(target)
 
-function embedText(target: string, syntax: MarkdownLinks | undefined): string {
+/** What shows the file that `target` leads to in a Markdown note. */
+export function embedText(
+  target: string,
+  syntax: MarkdownLinks | undefined,
+): string {
   return syntax === "markdown" || !fitsWikilink(target)
     ? `![](${encodeMarkdownDestination(target)})`
     : `![[${target}]]`

@@ -1,8 +1,11 @@
 import { Button } from "@rocky/ui/components/button"
-import { ContextMenu, ContextMenuItem } from "@rocky/ui/components/context-menu"
+import {
+  ContextMenu,
+  ContextMenuSections,
+} from "@rocky/ui/components/context-menu"
 import { Tooltip, TooltipProvider } from "@rocky/ui/components/tooltip"
 import { cn } from "@rocky/ui/lib/utils"
-import { XIcon } from "lucide-react"
+import { PlusIcon, XIcon } from "lucide-react"
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -18,8 +21,11 @@ import {
 
 import {
   type LayoutAction,
+  type LayoutState,
   type Panel,
   type SidebarEdge,
+  isClosable,
+  NEW_TAB_TITLE,
   type Tab,
   tabTitle,
   type ToolDefault,
@@ -27,10 +33,13 @@ import {
 import { StripArrow } from "./strip-arrow.tsx"
 import { TabIcon } from "./tab-icon.tsx"
 import { tabHint } from "./tab-label.ts"
+import { useTabSections } from "./tab-menu.tsx"
 import { windowDrag } from "./window-frame.tsx"
 
 export type TabStripProps = {
   panel: Panel
+  /** The main zone's panels, whose last New tab cannot be closed. */
+  mainPanels: readonly Panel[]
   /** The sidebar edge the panel is on; omitted for the main zone. */
   edge?: SidebarEdge
   /** The tab list's accessible name. */
@@ -52,6 +61,10 @@ export type TabStripProps = {
   /** A press on a tab, which becomes a drag once the pointer moves. */
   onPressTab: (event: PointerEvent<HTMLElement>, tabId: string) => void
   onActivate: (panelId: string, tabId: string) => void
+  /** Opens a New tab, from a button after the tabs; without it there is none. */
+  onNewTab?: () => void
+  /** The keybind that does the same, as shown: `Ctrl+T`. */
+  newTabKeybind?: string
 }
 
 /** A little more than the space before the first tab and after the last. */
@@ -68,10 +81,6 @@ type TabMenu = {
   anchor: { x: number; y: number } | Element
 }
 
-function isClosable(tab: Tab): boolean {
-  return !(tab.content.type === "tool" && tab.content.permanent)
-}
-
 /** Gives the keyboard to the panel that has the app's focus. */
 function focusCurrentPanel() {
   // A panel's strip says that it is focused too, as it may be in the ribbon.
@@ -82,6 +91,28 @@ function focusCurrentPanel() {
     'section[data-focused="true"]',
   )
   ;(tab ?? panel)?.focus()
+}
+
+/**
+ * Gives a function to call as a tab opens or closes: once the layout shows it,
+ * the panel in use has the keyboard. After a close, only if the tab had it.
+ */
+export function useFocusAfter(
+  layout: LayoutState,
+): (change: "open" | "close") => void {
+  const changing = useRef<"open" | "close">(undefined)
+  useEffect(() => {
+    const change = changing.current
+    if (!change) return
+    changing.current = undefined
+    if (change === "open" || document.activeElement === document.body)
+      focusCurrentPanel()
+    // Looked at again whenever another layout shows.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [layout])
+  return useCallback((change) => {
+    changing.current = change
+  }, [])
 }
 
 /** The element id of the content a panel's active tab shows. */
@@ -97,11 +128,12 @@ export const activeTabElementId = (panelId: string) => `panel-tab-${panelId}`
  * One tab is in the tab order. The arrow keys move among the rest without
  * showing them, Enter shows one, Delete closes it and Ctrl+Shift with an
  * arrow moves it. Right-clicking a tab, Shift+F10, or a finger that holds one
- * without dragging it, lists those actions. A temporary tab is in italics, and a
+ * without dragging it, opens its menu. A temporary tab is in italics, and a
  * double click keeps it.
  */
 export function TabStrip({
   panel,
+  mainPanels,
   edge,
   label,
   tools,
@@ -114,6 +146,8 @@ export function TabStrip({
   dispatch,
   onPressTab,
   onActivate,
+  onNewTab,
+  newTabKeybind,
 }: TabStripProps) {
   const vertical = edge === "left"
   const { tabs, activeTabId: shownTabId } = panel
@@ -244,7 +278,7 @@ export function TabStrip({
   }
 
   function close(tab: Tab) {
-    if (!isClosable(tab)) return
+    if (!isClosable(tab, mainPanels)) return
     if (
       menu?.tabId === tab.id ||
       itemOf(tab.id)?.contains(document.activeElement)
@@ -310,7 +344,18 @@ export function TabStrip({
   }
 
   const menuTab = tabs.find((tab) => tab.id === menu?.tabId)
-  const menuIndex = menuTab ? tabs.indexOf(menuTab) : -1
+
+  const menuSections = useTabSections(menuTab, {
+    onKeep: menuTab?.temporary && (() => keep(menuTab)),
+    onClose:
+      menuTab && isClosable(menuTab, mainPanels)
+        ? () => close(menuTab)
+        : undefined,
+    takeFocus() {
+      menuFor.current = undefined
+      return (menuTab && buttonOf(menuTab.id)) ?? undefined
+    },
+  })
 
   return (
     <header
@@ -337,7 +382,9 @@ export function TabStrip({
         <div
           ref={room}
           className={cn(
-            "relative flex min-h-0 min-w-0 flex-1",
+            "relative flex min-h-0 min-w-0",
+            // What follows the tabs stays next to the last one.
+            onNewTab ? "flex-initial" : "flex-1",
             vertical && "flex-col",
           )}
         >
@@ -381,7 +428,7 @@ export function TabStrip({
               const selected = tab.id === shownTabId
               // A collapsed sidebar shows none of its tabs.
               const lit = selected && !collapsed
-              const closable = isClosable(tab)
+              const closable = isClosable(tab, mainPanels)
               // A tool's icon is enough in the ribbon, and in the narrow right
               // sidebar until it shows; what the user opened needs its name,
               // as every note has the same icon.
@@ -574,8 +621,26 @@ export function TabStrip({
           )}
         </div>
       </TooltipProvider>
+      {onNewTab && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={NEW_TAB_TITLE}
+          aria-keyshortcuts={newTabKeybind?.replace("Ctrl", "Control")}
+          title={
+            newTabKeybind
+              ? `${NEW_TAB_TITLE} (${newTabKeybind})`
+              : NEW_TAB_TITLE
+          }
+          onClick={onNewTab}
+          // The tabs before it hide too while a vault opens.
+          className="text-muted-foreground relative mt-1.5 mr-0.5 shrink-0 self-center in-data-vault-opening:invisible"
+        >
+          <PlusIcon aria-hidden />
+        </Button>
+      )}
       <ContextMenu
-        open={menuTab !== undefined}
+        open={menuSections.some((items) => items.length > 0)}
         onOpenChange={(open) => !open && setMenu(undefined)}
         label={menuTab ? `${tabTitle(menuTab, tools)} tab` : ""}
         anchor={menu?.anchor}
@@ -584,34 +649,7 @@ export function TabStrip({
           (menuFor.current && buttonOf(menuFor.current)) || false
         }
       >
-        {menuTab && (
-          <>
-            {menuTab.temporary && (
-              <ContextMenuItem onClick={() => keep(menuTab)}>
-                Keep open
-              </ContextMenuItem>
-            )}
-            <ContextMenuItem
-              disabled={menuIndex === 0}
-              shortcut={vertical ? "Ctrl+Shift+↑" : "Ctrl+Shift+←"}
-              onClick={() => move(menuTab.id, -1)}
-            >
-              {vertical ? "Move up" : "Move left"}
-            </ContextMenuItem>
-            <ContextMenuItem
-              disabled={menuIndex === tabs.length - 1}
-              shortcut={vertical ? "Ctrl+Shift+↓" : "Ctrl+Shift+→"}
-              onClick={() => move(menuTab.id, 1)}
-            >
-              {vertical ? "Move down" : "Move right"}
-            </ContextMenuItem>
-            {isClosable(menuTab) && (
-              <ContextMenuItem shortcut="Delete" onClick={() => close(menuTab)}>
-                Close
-              </ContextMenuItem>
-            )}
-          </>
-        )}
+        <ContextMenuSections sections={menuSections} />
       </ContextMenu>
     </header>
   )

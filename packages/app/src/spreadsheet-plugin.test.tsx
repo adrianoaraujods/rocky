@@ -67,6 +67,9 @@ function fakeClient(
     async readFile(path) {
       return paths.has(path) ? new TextEncoder().encode(SHEET) : null
     },
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     async createFile(folderPath, name, text) {
       const path = folderPath ? `${folderPath}/${name}` : name
       if (paths.has(path) || options.taken?.includes(path)) {
@@ -113,12 +116,26 @@ function fakeClient(
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,

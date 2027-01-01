@@ -2,21 +2,22 @@
 
 use super::*;
 
-/// The files that are renamed though they are no notes: Internet Shortcuts,
-/// spreadsheets and images.
-const RENAMED: [&str; 12] = [
-    "url", "xlsx", "csv", "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico",
-];
-
 impl<S: Storage> Vault<S> {
-    /// Renames a note, folder, Internet Shortcut, spreadsheet or image,
-    /// returning its new path. All but folders take a name without their extension. A folder and
-    /// its folder note (ADR-0022) are renamed together.
+    /// Renames a note, file or folder, returning its new path. All but folders
+    /// take a name without their extension, which stays. A folder and the note with
+    /// its name (ADR-0022) are renamed together, but one that was chosen as the
+    /// folder note keeps its own name (ADR-0043).
     pub async fn rename(&mut self, path: &VaultPath, name: &str) -> Result<VaultPath> {
         let moves = self.rename_moves(path, name).await?;
         let kind = self.index.kind(path);
         for (from, to) in &moves {
             self.move_entry(from, to).await?;
+            // The name typed for a file without an extension can give it one.
+            if kind == Some(NodeKind::File)
+                && (split_extension(from.name()).1.is_empty() || to.name() == FOLDER_FILE)
+            {
+                self.index_unread(to).await;
+            }
         }
         Ok(match (kind, moves.first(), moves.last()) {
             // A folder's new path is its own move's destination; a note's
@@ -41,29 +42,22 @@ impl<S: Storage> Vault<S> {
             None => return Err(Error::NotFound(path.clone())),
         };
         if kind == NodeKind::File {
-            let Some((stem, extension)) = path.name().rsplit_once('.') else {
-                return Err(Error::NotANote(path.clone()));
-            };
-            if !RENAMED
-                .iter()
-                .any(|one| extension.eq_ignore_ascii_case(one))
-            {
-                return Err(Error::NotANote(path.clone()));
-            }
+            let (stem, extension) = split_extension(path.name());
             check_name(name)?;
             if stem == name {
                 return Ok(Vec::new());
             }
             let parent = path.parent().unwrap_or(VaultPath::ROOT);
-            let target = self
-                .new_child(&parent, name, &format!(".{extension}"))
-                .await?;
+            let target = self.new_child(&parent, name, extension).await?;
+            if let Some(name) = self.types.note_name(&target) {
+                self.check_unique(name, None)?;
+            }
             return Ok(vec![(path.clone(), target)]);
         }
         check_name(name)?;
         let folder = match kind {
             NodeKind::Folder => Some(path.clone()),
-            _ if self.is_folder_note(path) => path.parent(),
+            _ if self.goes_with_folder(path) => path.parent(),
             _ => None,
         };
         let Some(folder) = folder else {
@@ -83,7 +77,9 @@ impl<S: Storage> Vault<S> {
         if folder.name() == name {
             return Ok(Vec::new());
         }
-        let note = self.folder_note(&folder);
+        let note = self
+            .folder_note(&folder)
+            .filter(|note| self.goes_with_folder(note));
         let parent = folder.parent().unwrap_or(VaultPath::ROOT);
         let target = self.new_child(&parent, name, "").await?;
         if let Some(note) = &note {
@@ -113,8 +109,9 @@ impl<S: Storage> Vault<S> {
 
     /// Moves the note, file or folder at `path` into `folder`, and returns
     /// its new path. A note keeps its name, so its file keeps its name too.
-    /// A folder and its folder note (ADR-0022) move together, whichever of
-    /// the two is moved. Fails with [`Error::InvalidPath`] for the root or a
+    /// A folder and the note with its name (ADR-0022) move together, whichever
+    /// of the two is moved; one that was chosen as its folder note leaves it.
+    /// Fails with [`Error::InvalidPath`] for the root or a
     /// folder moved into itself or inside it, [`Error::NotFound`] when the
     /// entry or the folder is not in the tree, and
     /// [`Error::AlreadyExists`] when the move would land on a taken path.
@@ -122,7 +119,7 @@ impl<S: Storage> Vault<S> {
     pub async fn move_to(&mut self, path: &VaultPath, folder: &VaultPath) -> Result<VaultPath> {
         let moves = self.move_moves(path, folder).await?;
         let kind = self.index.kind(path);
-        let pair = matches!(kind, Some(NodeKind::Folder)) || self.is_folder_note(path);
+        let pair = matches!(kind, Some(NodeKind::Folder)) || self.goes_with_folder(path);
         for (from, to) in &moves {
             self.move_entry(from, to).await?;
         }
@@ -157,7 +154,7 @@ impl<S: Storage> Vault<S> {
         }
         // A folder and its folder note (ADR-0022) move together, whichever
         // of the two is moved: the pair never splits.
-        let pair = matches!(kind, NodeKind::Folder) || self.is_folder_note(path);
+        let pair = matches!(kind, NodeKind::Folder) || self.goes_with_folder(path);
         let moved = if pair && kind == NodeKind::Note {
             path.parent().unwrap_or(VaultPath::ROOT)
         } else {
@@ -170,6 +167,8 @@ impl<S: Storage> Vault<S> {
         if target == moved {
             return Ok(Vec::new());
         }
+        // With a clone of a folder around it, the folder would be in itself.
+        self.check_not_inside_itself(&moved, folder)?;
         if self.storage.stat(&target).await?.is_some() {
             return Err(Error::AlreadyExists(target));
         }
@@ -274,8 +273,8 @@ impl<S: Storage> Vault<S> {
         }
     }
 
-    /// The rewrites of the `wanted` links and `parents` of `note`, at
-    /// `source`, that `moves` would break, given the index `after` them.
+    /// The rewrites of the `wanted` links of `note`, at `source`, that
+    /// `moves` would break, given the index `after` them.
     pub(super) fn broken_links(
         &self,
         source: &VaultPath,
@@ -304,29 +303,21 @@ impl<S: Storage> Vault<S> {
         if link.syntax == LinkSyntax::TypstPath {
             return self.broken_path(source, source_after, link, moves, wanted);
         }
-        let old = self.follow(source, link)?;
+        let old = self.leads_to(source, &link.target)?;
         if !wanted(source, link, &old) {
             return None;
         }
-        let mut old_after = map_through_moves(moves, &old);
-        if matches!(link.syntax, LinkSyntax::Parent(_)) {
-            old_after = after.place(old_after);
-        }
-        if after.follow(source_after, link).as_ref() == Some(&old_after)
+        let old_after = map_through_moves(moves, &old);
+        if after.leads_to(source_after, &link.target).as_ref() == Some(&old_after)
             && !self.loses_name(link, &old, &old_after)
         {
             return None;
         }
-        let new_target = if matches!(link.syntax, LinkSyntax::Parent(_)) {
-            after.parent_target(source_after, &old_after)
-        } else {
-            let mut target = after.link_target_as(source_after, &old_after, link.syntax);
-            if let Some((_, fragment)) = link.target.split_once('#') {
-                target.push('#');
-                target.push_str(fragment);
-            }
-            target
-        };
+        let mut new_target = after.link_target_as(source_after, &old_after, link.syntax);
+        if let Some((_, fragment)) = link.target.split_once('#') {
+            new_target.push('#');
+            new_target.push_str(fragment);
+        }
         Some(LinkRewrite {
             note: source_after.clone(),
             range: link.range.clone(),
@@ -371,10 +362,7 @@ impl<S: Storage> Vault<S> {
         if old == new {
             return false;
         }
-        let mut name = match link.syntax {
-            LinkSyntax::Parent(_) => link.target.as_str(),
-            _ => Target::parse(&link.target).path,
-        };
+        let mut name = Target::parse(&link.target).path;
         while let Some(rest) = ["/", "./", "../"].iter().find_map(|p| name.strip_prefix(p)) {
             name = rest;
         }
@@ -417,6 +405,7 @@ impl<S: Storage> Vault<S> {
             read_early: Mutex::default(),
             unreadable: BTreeMap::new(),
             told: Told::default(),
+            dictionary: None,
         }
     }
 
@@ -570,9 +559,13 @@ impl<S: Storage> Vault<S> {
     }
 
     /// Moves the file or folder at `from` to `to` in storage and in the
-    /// index.
+    /// index. The settings of folders that name it do so where it is then.
     pub(super) async fn move_entry(&mut self, from: &VaultPath, to: &VaultPath) -> Result<()> {
-        self.storage.rename(from, to).await?;
+        // First: a failure then leaves all as it was.
+        let written = self.follow_in_folders(from, Some(to)).await?;
+        if let Err(error) = self.storage.rename(from, to).await {
+            return Err(self.restored(written, error).await);
+        }
         let mut moved = Vec::new();
         for entry in self.index.inside(from) {
             let rest = &entry.as_str()[from.as_str().len()..];
@@ -620,7 +613,7 @@ impl<S> Vault<S> {
         for rewrite in rewrites {
             let link = note.targets().find(|link| link.range == rewrite.range)?;
             // It would end, or open, the Typst comment around the properties.
-            if matches!(link.syntax, LinkSyntax::Property(_) | LinkSyntax::Parent(_))
+            if matches!(link.syntax, LinkSyntax::Property(_))
                 && self.header_format(path) == HeaderFormat::Typst
                 && ["/*", "*/"]
                     .iter()
@@ -644,13 +637,6 @@ impl<S> Vault<S> {
                     address(&rewrite.new_target, &written[rewrite.range.clone()], quote)
                 }
                 LinkSyntax::Property(quote) => quote.escape(&rewrite.new_target),
-                LinkSyntax::Parent(quote) => {
-                    let target = &rewrite.new_target;
-                    // No target tells a folder from a note beside it with its
-                    // name.
-                    self.resolve_parent(path, target)?;
-                    quote.escape_value(target)
-                }
             };
             if link.syntax == LinkSyntax::TypstPath
                 && let Some(name) = module_name_to_keep(
@@ -668,15 +654,11 @@ impl<S> Vault<S> {
         let after = NoteIndex::read(path, &text, &self.types);
         let as_expected = after.links.len() == note.links.len()
             && after.paths.len() == note.paths.len()
-            && after.parents.len() == note.parents.len()
             && note.targets().zip(after.targets()).all(|(before, after)| {
                 let rewrite = rewrites
                     .iter()
                     .find(|rewrite| rewrite.range == before.range);
-                // A parent may get the quotes it needs now.
-                let same_syntax =
-                    after.syntax == before.syntax || matches!(before.syntax, LinkSyntax::Parent(_));
-                same_syntax
+                after.syntax == before.syntax
                     && after.target
                         == *rewrite.map_or(&before.target, |rewrite| &rewrite.new_target)
             });

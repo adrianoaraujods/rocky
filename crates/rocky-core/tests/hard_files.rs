@@ -110,7 +110,7 @@ async_test! {
         let mut files = Vec::new();
         for at in 0..1_500 {
             let text = format!(
-                "---\naliases: [same]\nparents: [README]\n---\n[[README]] [[same]] [[P{at}/readme]] [x](LICENSE)"
+                "---\naliases: [same]\nup: \"[[README]]\"\n---\n[[README]] [[same]] [[P{at}/readme]] [x](LICENSE)"
             );
             files.push((format!("p{at}/README.md"), text));
             files.push((format!("p{at}/LICENSE"), String::new()));
@@ -128,23 +128,21 @@ async_test! {
         assert_eq!(vault.backlinks(&one).await.unwrap(), []);
     }
 
-    async fn notes_that_are_all_under_each_other() {
-        let parents: String = (0..40).map(|at| format!("  - n{at}\n")).collect();
-        let note = format!("---\nparents:\n{parents}---\n");
-        let names: Vec<String> = (0..40).map(|at| format!("n{at}.md")).collect();
-        let files: Vec<_> = names.iter().map(|name| (name.as_str(), note.as_str())).collect();
+    // Each is told of once with what it shows; the page goes no further than it
+    // can list (`tree-rows.ts`).
+    async fn folders_that_all_show_each_other() {
+        let shown: Vec<String> = (0..40).map(|at| format!("\"/f{at}\"")).collect();
+        let settings = format!("{{\"items\":[{}]}}", shown.join(","));
+        let names: Vec<String> = (0..40).map(|at| format!("f{at}/.rocky.json")).collect();
+        let files: Vec<_> = names.iter().map(|name| (name.as_str(), settings.as_str())).collect();
         let vault = Vault::open(vault_of(&files)).await.unwrap();
         let tree = vault.tree();
-        let (mut nodes, mut cut) = (0, 0);
-        let mut left = vec![&tree];
+        let (mut clones, mut left) = (0, vec![&tree]);
         while let Some(node) = left.pop() {
-            nodes += 1;
-            cut += usize::from(node.cut_short);
-            assert!(!node.cut_short || node.children.is_empty());
+            clones += usize::from(node.clone);
             left.extend(&node.children);
         }
-        assert!((40..25_000).contains(&nodes), "{nodes}");
-        assert!(cut > 0);
+        assert_eq!(clones, 40 * 39);
     }
 
     async fn a_folder_as_deep_as_a_path_can_be() {

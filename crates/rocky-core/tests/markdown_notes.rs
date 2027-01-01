@@ -268,24 +268,19 @@ mod properties {
 }
 
 async_test! {
-    async fn frontmatter_drives_the_title_aliases_and_parents_of_a_md_note() {
+    async fn frontmatter_drives_the_title_and_aliases_of_a_md_note() {
         let vault = Vault::open(with_plugin(&[
-            ("Projects/Plan.md", "---\ntitle: The Plan\naliases: [Roadmap]\nparents: [Hub]\n---\n# Plan\n"),
-            ("Hub.typ", ""),
+            ("Projects/Plan.md", "---\ntitle: The Plan\naliases: [Roadmap]\n---\n# Plan\n"),
             ("Index.typ", "#link(\"Roadmap\")[go]"),
         ]))
         .await
         .unwrap();
 
         assert_eq!(vault.title(&path("Projects/Plan.md")).await.unwrap(), "The Plan");
-        // The alias resolves, and the clone parent shows the note under it.
         assert!(matches!(
             vault.resolve_link(&path("Index.typ"), "Roadmap").resolution,
             rocky_core::Resolution::Resolved(found) if found == path("Projects/Plan.md")
         ));
-        let tree = vault.tree();
-        let hub = find(&tree, &path("Hub.typ"));
-        assert!(hub.children.iter().any(|node| node.path == path("Projects/Plan.md") && node.clone));
     }
 
     async fn properties_of_a_md_note_are_read_and_written_as_frontmatter() {

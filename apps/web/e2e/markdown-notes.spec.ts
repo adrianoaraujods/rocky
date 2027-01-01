@@ -39,14 +39,14 @@ test("with the plugin on, .md files are notes: listed, flagged beside a .typ of 
   await expect(editor).toContainText("Big Plan")
   // The frontmatter shows as properties above the editor, and only there.
   const panel = page.getByRole("region", { name: "Properties" })
-  await expect(panel.getByRole("textbox", { name: "title" })).toHaveValue(
+  await expect(panel.getByRole("combobox", { name: "title" })).toHaveValue(
     "Big Ideas",
   )
   await expect(editor).not.toContainText("title: Big Ideas")
 
   // Editing a property writes the frontmatter, not a Typst header.
-  await panel.getByRole("textbox", { name: "title" }).fill("Huge Ideas")
-  await panel.getByRole("textbox", { name: "title" }).press("Enter")
+  await panel.getByRole("combobox", { name: "title" }).fill("Huge Ideas")
+  await panel.getByRole("combobox", { name: "title" }).press("Enter")
   await expect
     .poll(() => readBrowserVault(page, "Ideas.md"))
     .toContain("---\ntitle: Huge Ideas\n")

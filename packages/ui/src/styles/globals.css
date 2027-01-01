@@ -204,14 +204,16 @@
   [data-vault-opening] [data-strip]:not([data-edge]) [role="tablist"] {
     visibility: hidden;
   }
-  /* A press in the file tree that may become a drag (use-tree-drag.ts). */
-  html[data-tree-press] iframe {
+  /* A press in the file tree that may become a drag, that drag, and one of a tab
+     between windows, whose events would go to the page of a plugin
+     (use-tree-drag.ts, use-tab-across.ts). */
+  html:is([data-tree-press], [data-tree-drag], [data-tab-across]) iframe {
     pointer-events: none;
   }
-  /* While a tab is dragged (ADR-0028) the pointer says so wherever it is, and
-     nothing it passes over gets selected. */
-  html[data-tab-drag],
-  html[data-tab-drag] * {
+  /* While a tab (ADR-0028) or a property is dragged the pointer says so wherever
+     it is, and nothing it passes over gets selected. */
+  html:is([data-tab-drag], [data-row-drag]),
+  html:is([data-tab-drag], [data-row-drag]) * {
     cursor: grabbing !important;
     user-select: none !important;
   }

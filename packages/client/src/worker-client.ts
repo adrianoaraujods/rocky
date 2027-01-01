@@ -60,10 +60,21 @@ export function createWorkerClient(port: Port): Client {
       call("createNote", folder, name, documentType),
     writeFileBytes: (path, bytes) => call("writeFileBytes", path, bytes),
     createFile: (folder, name, text) => call("createFile", folder, name, text),
+    copyFile: (path) => call("copyFile", path),
+    createFromTemplate: (template, folder, name, now) =>
+      call("createFromTemplate", template, folder, name, now),
+    insertTemplate: (template, note, now) =>
+      call("insertTemplate", template, note, now),
     createFolder: (folder, name) => call("createFolder", folder, name),
     rename: (path, name) => call("rename", path, name),
     moveTo: (path, folder) => call("moveTo", path, folder),
-    createChildNote: (parent, name) => call("createChildNote", parent, name),
+    newNoteTemplate: (place, documentType) =>
+      call("newNoteTemplate", place, documentType),
+    folderSettings: (folder) => call("folderSettings", folder),
+    changeFolderSettings: (folder, changes) =>
+      call("changeFolderSettings", folder, changes),
+    createChildNote: (parent, name, template, now) =>
+      call("createChildNote", parent, name, template, now),
     drawingConversion: (path, drawing) =>
       call("drawingConversion", path, drawing),
     convertDrawing: (path, hash, drawing) =>
@@ -81,14 +92,21 @@ export function createWorkerClient(port: Port): Client {
     writeProperties: (text, properties, documentType) =>
       call("writeProperties", text, properties, documentType),
     trash: (path) => call("trash", path),
+    addClone: (path, place) => call("addClone", path, place),
     removeClone: (path, parent) => call("removeClone", path, parent),
     trashed: () => call("trashed"),
     restore: (path) => call("restore", path),
     resolveLink: (from, target) => call("resolveLink", from, target),
-    resolveParent: (from, target) => call("resolveParent", from, target),
     linkTarget: (from, path) => call("linkTarget", from, path),
     noteHeadings: (path) => call("noteHeadings", path),
     listNotes: () => call("listNotes"),
+    listProperties: () => call("listProperties"),
+    propertyTypes: () => call("propertyTypes"),
+    setPropertyType: (key, type) => call("setPropertyType", key, type),
+    setPropertyHidden: (key, hidden) => call("setPropertyHidden", key, hidden),
+    readDictionary: () => call("readDictionary"),
+    addWord: (word) => call("addWord", word),
+    removeWord: (word) => call("removeWord", word),
     search: (query) => call("search", query),
     pendingText: (documentType) => call("pendingText", documentType),
     contentHash: (path) => call("contentHash", path),

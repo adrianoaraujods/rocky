@@ -2,7 +2,8 @@
 // pointer's position into the layout action a drop there runs, together with
 // what that action really gives: it is run through the layout reducer and the
 // result is measured. The preview shows the result and the drop runs the
-// action, so the two cannot disagree.
+// action, so the two cannot disagree. What is dragged from the file tree lands
+// the same way, and opens there.
 
 import {
   layout,
@@ -13,6 +14,7 @@ import {
   type LayoutState,
   type SidebarEdge,
   type Tab,
+  type TabPlace,
   type ToolDefault,
 } from "./layout.ts"
 import {
@@ -46,6 +48,8 @@ export interface StripGeometry {
 /** Everything a drag measures on screen. */
 export interface DropGeometry extends WindowFrame {
   strips: StripGeometry[]
+  /** The window has a main zone alone, and gets no sidebars. */
+  mainOnly?: boolean
 }
 
 /** The part of the window under the pointer, whether or not it takes the tab. */
@@ -72,8 +76,23 @@ export interface DropTarget {
   drawer?: SidebarEdge
 }
 
+/** What comes from outside the layout, and opens where it is dropped. */
+export interface DragOpens {
+  /** The layout action that opens it at a place. */
+  action: (at: TabPlace) => LayoutAction
+  /**
+   * What the content of a panel does with it, in a few words: "Insert link".
+   * Undefined when the content takes none, so that it opens there.
+   */
+  taken: (panelId: string) => string | undefined
+  /** It is a tab, which comes from another window. */
+  moves?: boolean
+}
+
 export interface DropResult {
   region?: DropRegion
+  /** What the panel's content does with a drop here, in place of a target. */
+  content?: { panelId: string; label: string; preview: Rect }
   /** Absent where a drop would do nothing or is not allowed. */
   target?: DropTarget
   /** Why a drop here is not allowed; absent when it would just do nothing. */
@@ -92,6 +111,8 @@ export const HYSTERESIS = 8
 const SIDE_SHARE = 0.3
 const SIDE_MIN = 24
 const SIDE_MAX = 240
+/** That limit where the middle of the panel takes the drop itself. */
+const SIDE_MAX_BY_CONTENT = 48
 /** The smallest panel a split may make, by the axis it divides. */
 const MIN_HEIGHT = 100
 const MIN_WIDTH = 160
@@ -108,6 +129,13 @@ const SPLIT_LABEL: Record<Side, string> = {
   right: "Split right",
   top: "Split up",
   bottom: "Split down",
+}
+
+const OPEN_LABEL: Record<Side, string> = {
+  left: "Open to the left",
+  right: "Open to the right",
+  top: "Open above",
+  bottom: "Open below",
 }
 
 const EXTRA_PLACE: Record<Side, string> = {
@@ -233,48 +261,88 @@ function insertionLine(strip: StripGeometry, index: number): Rect {
     : { x: at, y: strip.rect.y, width: LINE, height: strip.rect.height }
 }
 
+/** The layout action that moves the tab `tabId` to `region`. */
+function moveTo(
+  region: DropRegion,
+  tabId: string,
+  extraTools: readonly string[],
+): LayoutAction {
+  if (region.kind === "edge")
+    return { type: "moveTabToEdge", tabId, edge: region.edge }
+  const { panelId: toPanelId } = region
+  const move = { type: "moveTab", tabId, toPanelId, extraTools } as const
+  if (region.kind === "strip") return { ...move, toIndex: region.index }
+  if (region.kind === "side")
+    return { ...move, beside: true, side: region.side }
+  return move
+}
+
+/** Where a tab that is dropped on `region` opens. */
+export function placeOf(region: DropRegion): TabPlace {
+  switch (region.kind) {
+    case "edge":
+      return { edge: region.edge }
+    case "strip":
+      return { panelId: region.panelId, index: region.index }
+    case "side":
+      return { panelId: region.panelId, side: region.side }
+    case "centre":
+      return { panelId: region.panelId }
+  }
+}
+
 /**
- * Where the tab `tabId` lands when it is dropped at `point`. `previous` is
- * the region the last call gave: its boundaries reach `HYSTERESIS` pixels
- * further, so a pointer resting on one does not flicker between targets.
+ * Where the tab `tabId`, or what `opens`, lands when it is dropped at `point`.
+ * `previous` is the region the last call gave: its boundaries reach
+ * `HYSTERESIS` pixels further, so a pointer resting on one does not flicker
+ * between targets.
  */
 export function resolveDrop({
   point,
   geometry,
   state,
   tabId,
+  opens,
   tools,
   previous,
 }: {
   point: Point
   geometry: DropGeometry
   state: LayoutState
-  tabId: string
   /** The registered tools: they name tabs and say which can have extras. */
   tools: readonly ToolDefault[]
   previous?: DropRegion
-}): DropResult {
+} & (
+  | { tabId: string; opens?: undefined }
+  | { tabId?: undefined; opens: DragOpens }
+)): DropResult {
   const tab = layoutPanels(state)
     .flatMap((panel) => panel.tabs)
     .find((candidate) => candidate.id === tabId)
-  if (!tab || !contains(geometry.window, point)) return {}
+  if ((!tab && !opens) || !contains(geometry.window, point)) return {}
 
   const now = windowRects(state, geometry)
   const before = arrangement(state)
   const extraTools = tools.filter((tool) => tool.extra).map((tool) => tool.id)
-  const permanent = tab.content.type === "tool" && tab.content.permanent
-  const title = tabTitle(tab, tools)
+  const permanent = tab?.content.type === "tool" && tab.content.permanent
+  const title = tab ? tabTitle(tab, tools) : ""
+  // Whether a side was reached whose zone has no room for one more panel.
+  let full = false
 
   /** Runs the drop on `region` and measures it; undefined when it won't fit. */
-  const attempt = (
-    region: DropRegion,
-    action: LayoutAction,
-  ): DropResult | undefined => {
+  const attempt = (region: DropRegion): DropResult | undefined => {
+    const action = opens
+      ? opens.action(placeOf(region))
+      : moveTo(region, tabId, extraTools)
     const next = layout(state, action)
     if (next === state) {
       return { region, refused: `${title} stays in a sidebar` }
     }
-    if (arrangement(next) === before) return { region }
+    if (arrangement(next) === before) {
+      if (!opens || region.kind === "edge") return { region }
+      // Opening what is there already brings it to the front.
+      if (region.kind === "side") return undefined
+    }
     // A move focuses the panel the tab went to.
     const panelId = next.focusedPanelId
     const zone = zoneOf(next, panelId)
@@ -284,7 +352,10 @@ export function resolveDrop({
     if (!place) return { region }
     if (region.kind === "side") {
       // At the panel cap the reducer joins the strip instead of splitting.
-      if (panelId === region.panelId) return undefined
+      if (panelId === region.panelId) {
+        full = true
+        return undefined
+      }
       if (!fits(place, region.side, zone)) return undefined
     }
     const copies = permanent && zone === "main"
@@ -297,7 +368,10 @@ export function resolveDrop({
       target: {
         region,
         action,
-        label: dropLabel(region, state, copies ? title : undefined),
+        label:
+          opens && !opens.moves
+            ? openLabel(region, state)
+            : dropLabel(region, state, copies ? title : undefined),
         preview: strip?.rect ?? place,
         line:
           strip && region.kind === "strip"
@@ -316,14 +390,13 @@ export function resolveDrop({
     }
   }
 
-  const at = (region: DropRegion, action: LayoutAction): DropResult =>
-    attempt(region, action) ?? { region }
+  const at = (region: DropRegion): DropResult => attempt(region) ?? { region }
 
-  const onEdge = (edge: SidebarEdge) =>
-    attempt({ kind: "edge", edge }, { type: "moveTabToEdge", tabId, edge })
+  const onEdge = (edge: SidebarEdge) => attempt({ kind: "edge", edge })
 
   /** The bands along the window's edges, the nearest first. */
   const edges = (among: readonly SidebarEdge[]): SidebarEdge[] => {
+    if (geometry.mainOnly) return []
     const { body } = geometry
     const depths: Record<SidebarEdge, number> = {
       left: point.x - body.x,
@@ -391,16 +464,7 @@ export function resolveDrop({
     .toSorted((a, b) => distance(a.rect, point) - distance(b.rect, point))[0]
   if (strip) {
     const index = stripIndex(strip, point, previous)
-    const result = at(
-      { kind: "strip", panelId: strip.panelId, index },
-      {
-        type: "moveTab",
-        tabId,
-        toPanelId: strip.panelId,
-        toIndex: index,
-        extraTools,
-      },
-    )
+    const result = at({ kind: "strip", panelId: strip.panelId, index })
     // The empty end of a strip that has no place for the tab leaves the
     // window's edge to its band; over a tab, a slip must not make a sidebar.
     const overTab = strip.tabs.some(({ rect }) => contains(rect, point))
@@ -439,6 +503,8 @@ export function resolveDrop({
     area.height -= bar.rect.height
   }
 
+  const taken = opens?.taken(nearest.id)
+
   // Each side reaches a part of the way in; the deepest reach wins, and what
   // no side reaches is the centre.
   const inset: Record<Side, number> = {
@@ -453,7 +519,10 @@ export function resolveDrop({
       : false
   const reached = SIDES.map((side) => {
     const size = side === "left" || side === "right" ? area.width : area.height
-    const depth = Math.max(SIDE_MIN, Math.min(SIDE_MAX, size * SIDE_SHARE))
+    const depth = Math.max(
+      SIDE_MIN,
+      Math.min(taken ? SIDE_MAX_BY_CONTENT : SIDE_MAX, size * SIDE_SHARE),
+    )
     const held = previous?.kind === "side" && previous.side === side
     const bias = !inside ? 0 : held ? -HYSTERESIS / 2 : HYSTERESIS / 2
     return { side, reach: (inset[side] + bias) / depth }
@@ -462,29 +531,29 @@ export function resolveDrop({
     .toSorted((a, b) => a.reach - b.reach)
   // Phones show one main panel at a time, so there is nothing to split.
   for (const { side } of geometry.narrow && key === "main" ? [] : reached) {
-    const result = attempt(
-      { kind: "side", panelId: nearest.id, side },
-      {
-        type: "moveTab",
-        tabId,
-        toPanelId: nearest.id,
-        beside: true,
-        side,
-        extraTools,
-      },
-    )
+    const result = attempt({ kind: "side", panelId: nearest.id, side })
     if (result) return result
   }
 
   const centre: DropRegion = { kind: "centre", panelId: nearest.id }
   // Its own panel's centre would only push the tab to the end of the strip.
   if (own) return { region: centre }
-  return at(centre, {
-    type: "moveTab",
-    tabId,
-    toPanelId: nearest.id,
-    extraTools,
-  })
+  // Near an edge it was to open, not to go in the content.
+  if (taken && !full)
+    return {
+      region: centre,
+      content: { panelId: nearest.id, label: taken, preview: nearest.rect },
+    }
+  return at(centre)
+}
+
+/** What dropping something of the file tree on `region` does. */
+function openLabel(region: DropRegion, state: LayoutState): string {
+  if (region.kind === "side") return OPEN_LABEL[region.side]
+  if (region.kind !== "edge") return "Open here"
+  return state.sidebars[region.edge]
+    ? `Open in the ${region.edge} sidebar`
+    : `Open in a new ${region.edge} sidebar`
 }
 
 /** What a drop on `region` does; `copied` names a tool it opens another of. */

@@ -770,6 +770,20 @@ impl TypstState {
             .collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// The ranges of the note's prose, whose spelling can be checked.
+    #[wasm_bindgen(js_name = "extractProse")]
+    pub fn extract_prose(
+        &mut self,
+        id: &TypstFileId,
+        text: &str,
+    ) -> Result<Vec<Ts<CodeSpan>>, JsError> {
+        let root = self.parse_shared(Some(id.clone()), text);
+        Ok(crate::prose::extract_prose(&root, text)
+            .into_iter()
+            .map(|span| span.into_ts())
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Brings the engine's sources and maps up to date with `text` without
     /// rendering anything.
     #[wasm_bindgen(js_name = "syncSource")]

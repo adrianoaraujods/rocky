@@ -1,6 +1,5 @@
 import type { Client } from "@rocky/client"
 import { recompileEffect } from "@rocky/editor"
-import type { EditorView } from "@codemirror/view"
 import type { Engine } from "@rocky/engine"
 import {
   type Dispatch,
@@ -21,7 +20,8 @@ import {
 } from "./layout.ts"
 import { vaultPaths } from "./layout-persist.ts"
 import type { missedChanges } from "./missed-changes.ts"
-import { isSpreadsheetPath, mapRenamedPath } from "./paths.ts"
+import type { OpenViews } from "./open-views.ts"
+import { isFolderSettings, isSpreadsheetPath, mapRenamedPath } from "./paths.ts"
 import type { KeptTab } from "./tab-problems.ts"
 import { messageOf } from "./tab-state.tsx"
 import type { ChangeOf } from "./text-merge.ts"
@@ -30,7 +30,7 @@ import type { OpenEditor } from "./use-autosave.ts"
 import type { TabSaves } from "./use-tab-saves.ts"
 import { moveOpenings, type Opening, type VaultMove } from "./vault-moves.ts"
 import type { SidebarActions } from "./vault-sidebar.tsx"
-import { readVaultText } from "./vault-text.ts"
+import { editableText, readVaultText } from "./vault-text.ts"
 import type { vaultWrites } from "./vault-writes.ts"
 
 /** The wait before reading again what could not be; it grows with each try. */
@@ -74,8 +74,7 @@ export function useVaultMoves({
   moving: RefObject<VaultMove | undefined>
   openings: RefObject<Set<Opening>>
   openFrames: RefObject<Map<string, OpenFrame>>
-  /** The editors of the notes on screen, by path. */
-  views: RefObject<Map<string, EditorView>>
+  views: RefObject<OpenViews>
   writes: ReturnType<typeof vaultWrites>
   missed: ReturnType<typeof missedChanges>
   /** Whether the vault's server is there. */
@@ -186,6 +185,23 @@ export function useVaultMoves({
           } catch (cause) {
             unread.add(path)
             setNotice(`${path} could not be read again: ${String(cause)}`)
+          }
+        }),
+    )
+    // The core has the settings of any folder follow what they name, and does
+    // not say which it wrote. One that names nothing any more is gone.
+    await Promise.all(
+      [...shown]
+        .filter((path) => isFolderSettings(path) && !rewritten.has(path))
+        .map(async (path) => {
+          try {
+            const bytes = await client.readFile(path)
+            if (!bytes) return
+            texts.set(path, editableText(bytes, path))
+            rewritten.set(path, "edits")
+          } catch (cause) {
+            unread.add(path)
+            setNotice(`${path} could not be read again: ${messageOf(cause)}`)
           }
         }),
     )
@@ -312,7 +328,7 @@ export function useVaultMoves({
   async function renderAgain() {
     try {
       await engine?.invalidate(["/"])
-      for (const view of views.current.values())
+      for (const view of views.current.all())
         view.dispatch({ effects: recompileEffect.of(null) })
     } catch (cause) {
       console.warn(`The notes could not be rendered again: ${String(cause)}`)

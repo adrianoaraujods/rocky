@@ -95,18 +95,35 @@ function fakeClient(): {
       return path
     },
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -184,7 +201,7 @@ describe("changes from outside Rocky", () => {
     remove("Ideas.typ")
     await changed({ added: [], removed: ["Ideas.typ"], changed: [] })
 
-    expect(await screen.findByText("No note is open.")).toBeTruthy()
+    expect(await screen.findByRole("tab", { name: "New tab" })).toBeTruthy()
     expect(screen.queryByRole("tab", { name: "Ideas" })).toBeNull()
   })
 })

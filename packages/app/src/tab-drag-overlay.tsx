@@ -8,10 +8,11 @@ import {
   useRef,
 } from "react"
 
-import { tabTitle } from "./layout.ts"
+import { type Tab, tabTitle } from "./layout.ts"
 import { TabIcon } from "./tab-icon.tsx"
 import type { Rect } from "./tiling.ts"
-import type { TabDragHandle, TabDrag } from "./use-tab-drag.ts"
+import type { DropResult } from "./tab-drop.ts"
+import type { TabDragHandle } from "./use-tab-drag.ts"
 
 /** How long the preview takes to reach a new target. */
 const GLIDE = "transform 140ms cubic-bezier(0.23, 1, 0.32, 1)"
@@ -110,17 +111,22 @@ function Preview({
   )
 }
 
-/** What a drag draws over the app: where the tab lands, and the tab itself. */
+/**
+ * What a drag draws over the app: where the tab lands, and the tab itself. A
+ * drag from the file tree has no `tab`: the browser draws what is dragged, and
+ * needs the pointer's events to reach what is below.
+ */
 export function TabDragOverlay({
   drag: { tab, result },
   handle: { ghost, placeGhost },
   tools,
 }: {
-  drag: TabDrag
-  handle: TabDragHandle
+  drag: { tab?: Tab; result: DropResult }
+  handle: Pick<TabDragHandle, "ghost" | "placeGhost">
   tools: readonly { id: string; name?: string }[]
 }) {
-  const { target, refused } = result
+  const { target, content, refused } = result
+  const lands = target?.line ? undefined : (target ?? content)
   // In a strip the rectangle is too thin for a label, and a refusal has none:
   // the ghost then says it.
   const note = target ? target.line && target.label : refused
@@ -134,7 +140,10 @@ export function TabDragOverlay({
       aria-hidden
       data-tab-drag-overlay
       data-covers-web-pages
-      className="fixed inset-0 z-50 overflow-hidden select-none"
+      className={cn(
+        "fixed inset-0 z-50 overflow-hidden select-none",
+        !tab && "pointer-events-none",
+      )}
     >
       {target?.others.map((other, index) => (
         <Placed
@@ -144,14 +153,17 @@ export function TabDragOverlay({
           className="border-info/60 rounded-sm border border-dashed"
         />
       ))}
-      <Preview rect={target?.preview} inStrip={target?.line !== undefined} />
-      {target && !target.line && (
-        <Placed rect={target.preview} className="flex justify-center">
+      <Preview
+        rect={(target ?? content)?.preview}
+        inStrip={target?.line !== undefined}
+      />
+      {lands && (
+        <Placed rect={lands.preview} className="flex justify-center">
           <span
             data-tab-drop-label
             className="bg-info text-background mt-10 h-fit max-w-full truncate rounded-md px-2 py-1 text-sm font-medium shadow-md"
           >
-            {target.label}
+            {lands.label}
           </span>
         </Placed>
       )}
@@ -167,16 +179,24 @@ export function TabDragOverlay({
         data-tab-drag-ghost
         className="absolute top-0 left-0 will-change-transform"
       >
-        <div className="bg-popover text-popover-foreground absolute flex w-max max-w-72 flex-col rounded-md border text-sm shadow-lg">
-          <span className="flex items-center gap-2 px-2 py-1">
-            <TabIcon tab={tab} className="size-4 shrink-0" />
-            <span className="truncate">{tabTitle(tab, tools)}</span>
-          </span>
+        <div
+          className={cn(
+            "bg-popover text-popover-foreground absolute flex w-max max-w-72 flex-col rounded-md border text-sm shadow-lg",
+            !tab && !note && "hidden",
+          )}
+        >
+          {tab && (
+            <span className="flex items-center gap-2 px-2 py-1">
+              <TabIcon tab={tab} className="size-4 shrink-0" />
+              <span className="truncate">{tabTitle(tab, tools)}</span>
+            </span>
+          )}
           {note && (
             <span
               data-tab-drop-label
               className={cn(
-                "flex items-center gap-2 border-t px-2 py-1 font-medium",
+                "flex items-center gap-2 px-2 py-1 font-medium",
+                tab && "border-t",
                 refused ? "text-destructive" : "text-info",
               )}
             >

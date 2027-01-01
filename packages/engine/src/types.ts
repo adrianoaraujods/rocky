@@ -116,6 +116,9 @@ export type Highlight = {
   tag: string
 }
 
+/** A piece of a note's source, in UTF-16 offsets. */
+export type TextSpan = { from: number; to: number }
+
 /** A position in a note, for completion and hover. */
 export type NotePosition = NoteText & {
   /** UTF-16 offset of the cursor. */
@@ -159,12 +162,35 @@ export type HoverDoc =
   /** A value, as syntax-highlighted HTML (`<code>` with tagged spans). */
   | { kind: "code"; html: string }
 
+/** Why a note could not be made a PDF. */
+export type PdfError = {
+  message: string
+  /** The imported file it is in; none for the note itself. */
+  file?: string
+  /** Its line there, from 1, when it is about one. */
+  line?: number
+}
+
+export type PdfResult = { pdf: Uint8Array } | { errors: PdfError[] }
+
+/**
+ * Makes a note a PDF, as plain Typst does: with its own page settings and
+ * Typst's own fonts, and nothing of the preview's look. A note with errors gives
+ * those instead.
+ */
+export type PdfExporter = (note: NoteText) => Promise<PdfResult>
+
 /** The Typst engine, running in a Web Worker. Every call is asynchronous. */
 export type Engine = {
   /** Compiles a note into frames, fetching other files it needs first. */
   compile(note: NoteInput): Promise<CompileResult>
   /** Tags a note's syntax for highlighting. */
   highlight(note: NoteText): Promise<Highlight[]>
+  /**
+   * The parts of a note that are read as text: no code, maths, links' targets,
+   * labels or comments.
+   */
+  prose(note: NoteText): Promise<TextSpan[]>
   /**
    * Completions at a position: functions, their parameters, variables and
    * more. `explicit` is true when the user asked for them (Ctrl+Space);

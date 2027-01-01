@@ -11,11 +11,24 @@ import {
   DownloadIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
+  EyeIcon,
+  EyeOffIcon,
   FolderPlusIcon,
   TriangleAlertIcon,
 } from "lucide-react"
-import { type ReactNode, type RefObject } from "react"
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useMemo,
+  useState,
+} from "react"
 
+import { placesFor } from "./clones.ts"
+import { FolderDialog } from "./folder-dialog.tsx"
+import { FolderSettingsDialog } from "./folder-settings-dialog.tsx"
+import { isHidden } from "./hidden-files.ts"
+import { IconDialog } from "./icon-dialog.tsx"
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import {
@@ -30,14 +43,31 @@ import { newFileTypes } from "./new-files.ts"
 import { noteName } from "./paths.ts"
 import { ProfilePicker } from "./profile-picker.tsx"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
+import { TemplateDialog } from "./template-dialog.tsx"
+import {
+  offersTemplates,
+  templatesFolder,
+  typeOfTemplate,
+} from "./templates.ts"
 import type { ChangeOf } from "./text-merge.ts"
-import { dropFolder, rowsWithin, type TreeRow, treeRows } from "./tree-rows.ts"
+import {
+  dropFolder,
+  dropVerdict,
+  rowsOf,
+  rowsWithin,
+  type TreeRow,
+  treeLines,
+} from "./tree-rows.ts"
+import { RenameDialog } from "./rename-dialog.tsx"
 import { TreeView } from "./tree-view.tsx"
 import { TrashView } from "./trash-view.tsx"
 import { useHeldWhilePressed } from "./use-pressed.ts"
 import {
+  displayName,
   displayNameOf,
+  entryAt,
   folderAt,
+  nameToEdit,
   newDraft,
   useVaultSidebar,
 } from "./use-vault-sidebar.ts"
@@ -52,16 +82,41 @@ export type OpenedNote = { path: string; name: string; text: string }
 /** A note to open; without a text, it is read as it opens. */
 export type NoteToOpen = Omit<OpenedNote, "text"> & { text?: string }
 
-/** What the sidebar can be asked to do from outside, such as by the
- * empty main zone's shortcuts. */
+/** What the sidebar can be asked to do from outside, such as by a
+ * New tab. */
 export type SidebarActions = {
   /** Opens the name field in the tree of a new note of the vault's default
-   * type (issue #98). */
-  newNote: () => void
+   * type (issue #98), in `folder` or the one gone to in the tree. */
+  newNote: (folder?: string) => void
   /** The same, of the file type with this key (see `NewFileType`). */
-  newFile: (key: string) => void
+  newFile: (key: string, folder?: string) => void
   /** Opens the new folder's name field in the tree. */
-  newFolder: () => void
+  newFolder: (folder?: string) => void
+  /** Asks for a template, and makes a file from it in `folder`, or
+   * the open file's. */
+  newFromTemplate: (folder?: string) => void
+  /** Goes to the file or folder at `path` in the tree, which takes the focus. */
+  showEntry: (path: string) => void
+  /** Copies the file at `path` next to it, and opens the copy's name field. */
+  makeCopy: (path: string) => void
+  /** Asks for the folder to move the file at `path` to; for a folder note with
+   * its folder's name, its folder moves. */
+  moveEntry: (path: string, opener?: HTMLElement) => void
+  /** Has the name of the file at `path` typed anew: in the tree when that shows,
+   * else in a dialog, after which `opener` has the focus. For a folder note with
+   * its folder's name, that of its folder. */
+  renameEntry: (path: string, opener?: HTMLElement) => void
+  /** Sends the file at `path` to the trash; false when that failed, which the
+   * user is told. */
+  trashEntry: (path: string) => Promise<boolean>
+  /** The same for a folder or note to show it in too. */
+  showAlsoIn: (path: string) => void
+  /** Asks for the settings of `folder`, or the open file's. */
+  showFolderSettings: (folder?: string) => void
+  /** Asks for the order of what is in `folder`, or the open file's. */
+  reorderItems: (folder?: string) => void
+  /** Has the note at `path` be the folder note of its folder. */
+  makeFolderNote: (path: string) => void
   /** Reads the tree again, after a file was made outside it. */
   refreshTree: () => Promise<void>
   /** Reads the tree again after a file became another with the links to it, and
@@ -129,8 +184,12 @@ export type VaultSidebarProps = {
     note: NoteToOpen | undefined,
     newTab?: boolean,
   ) => boolean | void | Promise<boolean | void>
+  /** Opens the web page `url`; `system` asks for the system's browser. */
+  onOpenWebLink?: (url: string, system: boolean) => void
   /** A note was made at `path` and is about to open, to be written in. */
   onNoteCreated?: (path: string) => void
+  /** Where the cursor goes in the note at `path`, in its text, once it opens. */
+  onCursor?: (path: string, offset: number) => void
   onOpenInternetShortcut?: (path: string) => Promise<void>
   /** Opens a file through its enabled plugin's document-type contribution. */
   onOpenPluginFile?: (
@@ -163,10 +222,17 @@ export type VaultSidebarProps = {
   /** A note, file or folder was renamed or moved from `from` to `to`. */
   onMoved?: (from: string, to: string) => void
   /**
-   * Rocky changed the notes at `paths`: their links, as a rule, or their
-   * `parents`, for a clone unlinked.
+   * Rocky changed the files at `paths`: the links in notes, as a rule, or the
+   * settings of a folder, for a clone removed.
    */
   onRewritten?: (paths: readonly string[], of?: ChangeOf) => void
+  /** Saves the edits of the file at `path` before it is copied; fails when it
+   * cannot, and nothing is copied then. */
+  onBeforeCopy?: (path: string) => Promise<void>
+  /** A copy of a file was made. */
+  onCopied?: () => void
+  /** The settings of a folder changed. */
+  onFolderChanged?: () => void
   /**
    * Runs before what is at `path` is deleted, so what is open from there saves
    * its edits before they go to the trash with it.
@@ -174,14 +240,26 @@ export type VaultSidebarProps = {
   onBeforeTrash?: (path: string) => Promise<void>
   /** The note, file or folder at `path` went to the trash. */
   onTrashed?: (path: string) => void
+  /** Something came back from the trash. */
+  onRestored?: () => void
+  /** Whether the tree can be seen; what goes wrong while it cannot is told
+   * through `onProblem` too. */
+  treeShown?: () => boolean
+  onProblem?: (message: string) => void
   /** Receives the sidebar's actions while a vault is open (see
    * `SidebarActions`), so shortcuts outside can invoke them. */
   actionsRef?: RefObject<SidebarActions | undefined>
   /** The open vault's settings were read or changed (the `[[` picker habit
    * and link targets reach the editor through them). */
   onSettingsChanged?: (settings: WorkspaceSettings) => void
+  /** What reads each file tree of the vault again, for the others to call. */
+  trees?: Set<() => void>
   /** The open vault's settings, when someone else keeps them up to date. */
   settings?: WorkspaceSettings
+  /** Whether the tree lists hidden files. */
+  showHidden?: boolean
+  /** Has every tree of the vault show or hide them. */
+  onToggleHidden?: () => void
   /** The plugins that can run here; the built-in ones by default. */
   plugins?: readonly PluginManifest[]
   /**
@@ -189,6 +267,8 @@ export type VaultSidebarProps = {
    * here; `plugins` by default.
    */
   settingsPlugins?: readonly PluginManifest[]
+  /** Whether this app has what a command runs. */
+  offersCommand?: (runs: string) => boolean
   /** The folders of the vault's `.rocky/plugins/`, for the plugins tab. */
   installedPlugins?: readonly InstalledPlugin[]
   /** Where Rocky runs, for the plugins tab. */
@@ -196,6 +276,8 @@ export type VaultSidebarProps = {
   /** The app's window, for its settings; only on the desktop. */
   appWindow?: AppWindow
 }
+
+const NOTHING = { children: [] }
 
 const expandableIds = (rows: readonly TreeRow[]) =>
   rows.filter((row) => row.expandable).map(({ id }) => id)
@@ -209,6 +291,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
     offerBrowserVault,
     root = "",
     onRootChange,
+    onToggleHidden,
   } = props
   const {
     setError,
@@ -223,7 +306,6 @@ export function VaultSidebar(props: VaultSidebarProps) {
     offerProfile,
     chooseProfile,
     retryTree,
-    setOpened,
     toggleRow,
     toggleRows,
     pending,
@@ -232,7 +314,23 @@ export function VaultSidebar(props: VaultSidebarProps) {
     refreshTree,
     finishPending,
     trash,
+    makeCopy,
     moveNode,
+    moving,
+    setMoving,
+    cloning,
+    setCloning,
+    renaming,
+    setRenaming,
+    showAlsoIn,
+    folderAsked,
+    setFolderAsked,
+    changeFolder,
+    changeFolderIcon,
+    chooseFolderNote,
+    templating,
+    setTemplating,
+    draftFrom,
     openVault,
     settingsSaved,
     openNote,
@@ -242,35 +340,77 @@ export function VaultSidebar(props: VaultSidebarProps) {
   } = useVaultSidebar(props)
   // What the rows and the place of the tree come from. All at once: the entry
   // to go to is in the tree that came with it.
-  const { vault, settings, error, draft, treeState, opened, target, plugins } =
-    useHeldWhilePressed({
-      ...current,
-      plugins: props.plugins ?? BUILT_IN_PLUGINS,
-    })
+  const {
+    vault,
+    settings,
+    error,
+    draft,
+    treeState,
+    opened,
+    target,
+    plugins,
+    showHidden,
+  } = useHeldWhilePressed({
+    ...current,
+    plugins: props.plugins ?? BUILT_IN_PLUGINS,
+    showHidden: props.showHidden ?? false,
+  })
 
   const fileTypes = newFileTypes(plugins, settings)
+  const hasTemplates = offersTemplates(plugins, settings)
   const contributedType = (node: TreeNode) => {
     return documentTypeAt(plugins, node.path, (id) =>
       pluginEnabled(settings?.enabledPlugins, id),
     )
   }
-  // Whether an entry belongs in the tree on this transport and settings.
-  const visible = (node: TreeNode) =>
+  // Whether an entry can be shown on this transport and settings.
+  const showable = (node: TreeNode) =>
     node.kind !== "file" ||
     client.openFile !== undefined ||
     contributedType(node) !== undefined ||
     (!!props.onOpenInternetShortcut && isInternetShortcut(node.path))
+  const visible = (node: TreeNode) =>
+    (showHidden || !isHidden(node.path)) && showable(node)
   const rootFolder = vault ? folderAt(vault.tree, root) : undefined
-  const treeNodes = root && !rootFolder ? [] : (rootFolder?.children ?? [])
-  const rows = treeRows(treeNodes, { root, opened, visible })
+  const top = rootFolder ?? NOTHING
+  const treeNodes = top.children
+  const home = (path: string) => vault && folderAt(vault.tree, path)
+  const lines = treeLines(top, { root, opened, visible, home })
+  const rows = rowsOf(lines)
+  const isListed = (path: string) => {
+    const node = vault && entryAt(vault.tree, path)
+    return node !== undefined && visible(node)
+  }
+  // What the tree was asked to go to and does not list, until it does.
+  const [soughtTarget, setSoughtTarget] = useState<typeof target>()
+  const [unlisted, setUnlisted] = useState<string>()
+  if (target !== soughtTarget && treeState === "ready") {
+    setSoughtTarget(target)
+    setUnlisted(
+      target?.focus && !isListed(target.path) ? target.path : undefined,
+    )
+  } else if (unlisted !== undefined && isListed(unlisted))
+    setUnlisted(undefined)
+  const movingPath = moving?.node.path ?? ""
+  const canMoveTo = useCallback(
+    (folder: string) => dropVerdict(movingPath, folder) === "move",
+    [movingPath],
+  )
+  const shownPath = cloning?.node.path
+  const vaultTree = vault?.tree
+  const canShowIn = useMemo(
+    () => placesFor(vaultTree, shownPath),
+    [vaultTree, shownPath],
+  )
   const anyOpen = rows.some((row) => row.expanded)
 
   /** The tree's rows as they are with every one open. */
-  const allRows = () => treeRows(treeNodes, { root, opened: "all", visible })
+  const allRows = () =>
+    rowsOf(treeLines(top, { root, opened: "all", visible, home }))
 
   /** Closes every row or, when none is open, opens every one. */
   function toggleAll() {
-    setOpened(new Set(anyOpen ? [] : expandableIds(allRows())))
+    toggleRows(expandableIds(allRows()), !anyOpen)
   }
 
   /** The same for a row and those under it, which goes to that row. */
@@ -289,6 +429,11 @@ export function VaultSidebar(props: VaultSidebarProps) {
           {error}
         </p>
       )}
+      {vault && unlisted !== undefined && (
+        <p role="alert" className="text-destructive px-2 py-1">
+          {unlisted} is not in the file tree.
+        </p>
+      )}
       {vault ? (
         <>
           <div className="flex items-center gap-2 pb-2 pl-2">
@@ -305,6 +450,11 @@ export function VaultSidebar(props: VaultSidebarProps) {
                 onPick={(type, opener) =>
                   setDraft({ ...newDraft(type, newIn), opener })
                 }
+                onTemplate={
+                  hasTemplates
+                    ? (opener) => setTemplating({ folder: newIn, opener })
+                    : undefined
+                }
               />
               <ActionButton
                 label="New folder"
@@ -313,6 +463,15 @@ export function VaultSidebar(props: VaultSidebarProps) {
               >
                 <FolderPlusIcon />
               </ActionButton>
+              {onToggleHidden && (
+                <ActionButton
+                  label="Show hidden files"
+                  pressed={showHidden}
+                  onClick={onToggleHidden}
+                >
+                  {showHidden ? <EyeIcon /> : <EyeOffIcon />}
+                </ActionButton>
+              )}
               <ActionButton
                 label={anyOpen ? "Collapse all" : "Expand all"}
                 disabled={!rows.some((row) => row.expandable)}
@@ -335,6 +494,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
               installedPlugins={props.installedPlugins}
               platform={props.platform}
               appWindow={props.appWindow}
+              offersCommand={props.offersCommand}
               onSaved={settingsSaved}
             />
           </AppDialog>
@@ -345,8 +505,109 @@ export function VaultSidebar(props: VaultSidebarProps) {
             title="Trash"
             finalFocus={dialogFocus}
           >
-            <TrashView client={client} onRestored={() => void refreshTree()} />
+            <TrashView
+              client={client}
+              onRestored={() => {
+                props.onRestored?.()
+                void refreshTree()
+              }}
+            />
           </AppDialog>
+          {moving && (
+            <FolderDialog
+              title={`Move ${displayName(moving.node)} to…`}
+              inputLabel={`Folder for ${displayName(moving.node)}`}
+              tree={vault.tree}
+              vaultName={vaultName(vault.ref)}
+              showHidden={showHidden}
+              offers={canMoveTo}
+              noneMessage="There is no other folder to move it to"
+              finalFocus={() =>
+                moving.opener?.isConnected ? moving.opener : true
+              }
+              onClose={() => setMoving(undefined)}
+              onPick={(folder) => {
+                setMoving(undefined)
+                void moveNode(moving.node.path, folder)
+              }}
+            />
+          )}
+          {renaming && (
+            <RenameDialog
+              name={displayName(renaming.node)}
+              initial={nameToEdit(renaming.node)}
+              finalFocus={() =>
+                renaming.opener?.isConnected ? renaming.opener : true
+              }
+              onClose={() => setRenaming(undefined)}
+              onSubmit={(name) => {
+                const { node } = renaming
+                return submit({ action: "rename", node, row: node.path }, name)
+              }}
+            />
+          )}
+          {cloning && (
+            <FolderDialog
+              asks="place"
+              title={`Show ${displayName(cloning.node)} also in…`}
+              inputLabel={`Folder or note to show ${displayName(cloning.node)} in`}
+              tree={vault.tree}
+              vaultName={vaultName(vault.ref)}
+              showHidden={showHidden}
+              offers={canShowIn}
+              noneMessage="There is no other place to show it in"
+              finalFocus={() =>
+                cloning.opener?.isConnected ? cloning.opener : true
+              }
+              onClose={() => setCloning(undefined)}
+              onPick={(place) => {
+                setCloning(undefined)
+                void showAlsoIn(cloning.node, place)
+              }}
+            />
+          )}
+          {folderAsked && folderAsked.what !== "icon" && (
+            <FolderSettingsDialog
+              startsAt={folderAsked.what}
+              visible={visible}
+              showHidden={showHidden}
+              client={client}
+              tree={vault.tree}
+              folder={folderAsked.folder}
+              types={fileTypes.filter((type) => type.note)}
+              templatesFolder={
+                hasTemplates ? templatesFolder(settings) : undefined
+              }
+              finalFocus={() =>
+                folderAsked.opener?.isConnected ? folderAsked.opener : true
+              }
+              onClose={() => setFolderAsked(undefined)}
+              onChange={(changes) => changeFolder(folderAsked.folder, changes)}
+            />
+          )}
+          {folderAsked?.what === "icon" && (
+            <IconDialog
+              title={`Change the icon of ${displayNameOf(folderAsked.folder)}`}
+              value={folderAt(vault.tree, folderAsked.folder)?.icon}
+              finalFocus={() =>
+                folderAsked.opener?.isConnected ? folderAsked.opener : true
+              }
+              onClose={() => setFolderAsked(undefined)}
+              onPick={(icon) => void changeFolderIcon(folderAsked.folder, icon)}
+            />
+          )}
+          {templating && (
+            <TemplateDialog
+              tree={vault.tree}
+              folder={templatesFolder(settings)}
+              typeOf={(template) => typeOfTemplate(template, plugins, settings)}
+              finalFocus={() =>
+                templating.opener?.isConnected ? templating.opener : true
+              }
+              onClose={() => setTemplating(undefined)}
+              onPick={draftFrom}
+            />
+          )}
           <AppDialog
             open={pending !== undefined}
             onOpenChange={(open) => {
@@ -412,7 +673,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
             </TreeMessage>
           ) : (
             <TreeView
-              rows={rows}
+              lines={lines}
               root={root}
               onToggle={toggleRow}
               onToggleAll={toggleAllIn}
@@ -427,11 +688,41 @@ export function VaultSidebar(props: VaultSidebarProps) {
               onOpenNote={(node, newTab) => void openNote(node, newTab)}
               onOpenFile={(node, newTab) => void openFile(node, newTab)}
               onTrash={(node) => void trash(node)}
+              onCopy={(path) => void makeCopy(path)}
+              onMoveTo={(node, opener) => setMoving({ node, opener })}
+              onShowAlsoIn={(node, opener) => setCloning({ node, opener })}
+              onTemplate={
+                hasTemplates
+                  ? (folder, opener) => setTemplating({ folder, opener })
+                  : undefined
+              }
               onMove={(path, folder) => void moveNode(path, folder)}
+              onFolderSettings={(folder, opener) =>
+                setFolderAsked({ folder, what: "settings", opener })
+              }
+              onReorder={(folder, opener) =>
+                setFolderAsked({ folder, what: "items", opener })
+              }
+              onOpenLink={(url, system) => props.onOpenWebLink?.(url, system)}
+              onFolderIcon={(folder, opener) =>
+                setFolderAsked({ folder, what: "icon", opener })
+              }
+              onFolderNote={(path) => void chooseFolderNote(path)}
               empty={
                 root && !rootFolder ? (
                   <TreeMessage>
                     This folder is no longer in the vault.
+                  </TreeMessage>
+                ) : !showHidden && treeNodes.some(showable) ? (
+                  <TreeMessage
+                    action={
+                      onToggleHidden && {
+                        label: "Show hidden files",
+                        run: onToggleHidden,
+                      }
+                    }
+                  >
+                    All the files here are hidden.
                   </TreeMessage>
                 ) : treeNodes.length > 0 ? (
                   <TreeMessage>
@@ -517,6 +808,7 @@ function TreeMessage({
 function ActionButton({
   label,
   title = label,
+  pressed,
   disabled,
   onClick,
   children,
@@ -524,6 +816,8 @@ function ActionButton({
   label: string
   /** Its tooltip, which also describes it when it says more than `label`. */
   title?: string
+  /** Whether it is on, for one that turns something on and off. */
+  pressed?: boolean
   disabled?: boolean
   onClick: () => void
   children: ReactNode
@@ -534,6 +828,7 @@ function ActionButton({
       size="icon-sm"
       className="pointer-coarse:size-9"
       aria-label={label}
+      aria-pressed={pressed}
       title={title}
       disabled={disabled}
       onClick={onClick}

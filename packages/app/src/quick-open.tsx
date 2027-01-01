@@ -3,7 +3,9 @@ import type { Client, TreeNode } from "@rocky/client"
 import { useMemo } from "react"
 
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
+import { offeredTree } from "./hidden-files.ts"
 import { noteNameOf } from "./layout.ts"
+import { NoteIcon } from "./note-icons.tsx"
 
 /** A note offered by quick open, with every display name it can be found by. */
 export type QuickOpenNote = {
@@ -26,7 +28,7 @@ export type QuickOpenList = {
  * them by name and path as soon as the tree says them.
  */
 export async function loadQuickOpenNotes(
-  client: Pick<Client, "listNotes" | "tree">,
+  client: Pick<Client, "listNotes" | "readSettings" | "tree">,
   show: (list: QuickOpenList) => void,
   namesFirst: boolean,
 ): Promise<void> {
@@ -35,7 +37,7 @@ export async function loadQuickOpenNotes(
   // ahead of the notes when they have to wait.
   const listing = client.listNotes()
   if (namesFirst)
-    client.tree().then(
+    offeredTree(client).then(
       (tree) => {
         if (!settled) show({ notes: notesOf(tree), titles: "loading" })
       },
@@ -57,7 +59,7 @@ export async function loadQuickOpenNotes(
 function notesOf(tree: TreeNode): QuickOpenNote[] {
   const paths: string[] = []
   function walk(node: TreeNode): void {
-    if (node.folderNote) paths.push(node.folderNote)
+    if (node.folderNote && !node.clone) paths.push(node.folderNote)
     if (node.kind === "note" && !node.clone) paths.push(node.path)
     for (const child of node.children) walk(child)
   }
@@ -106,6 +108,12 @@ function entryOf(note: QuickOpenNote): CommandDialogEntry {
   return {
     id: note.path,
     label: note.title ?? note.name,
+    icon: (
+      <NoteIcon
+        path={note.path}
+        className="text-muted-foreground size-4 shrink-0"
+      />
+    ),
     keywords: [note.name, note.path, ...note.aliases],
     detail: [
       note.title ? note.name : null,

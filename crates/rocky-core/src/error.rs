@@ -13,6 +13,8 @@ pub enum Error {
     NotANote(VaultPath),
     /// Properties that cannot be written into a note; the message says why.
     InvalidProperties(String),
+    /// Not one word, to add to the user's own.
+    InvalidWord(String),
     /// The storage backend failed; the message is the backend's.
     Storage(String),
     /// `name` can't be used for a note or a folder.
@@ -25,6 +27,12 @@ pub enum Error {
     /// The document type is not a note type this vault has on (a plugin that
     /// is off, or a type that is no note type); the message is its id.
     UnknownNoteType(String),
+    /// No file can be made from this template; the message says where in it
+    /// the problem is, and what it is.
+    InvalidTemplate {
+        template: VaultPath,
+        problem: String,
+    },
     /// A rename or move is done, but `links` links that should follow it,
     /// in `notes`, still have their old target.
     LinksNotUpdated {
@@ -47,6 +55,7 @@ impl fmt::Display for Error {
             Self::NotFound(path) => write!(f, "\"{path}\" was not found in the vault"),
             Self::NotANote(path) => write!(f, "\"{path}\" is not a note"),
             Self::InvalidProperties(message) => write!(f, "invalid properties: {message}"),
+            Self::InvalidWord(word) => write!(f, "\"{word}\" is not one word"),
             Self::Storage(message) => write!(f, "storage error: {message}"),
             Self::InvalidName { name, problem } => {
                 write!(f, "\"{name}\" can't be used as a name: {problem}")
@@ -57,6 +66,9 @@ impl fmt::Display for Error {
                 "\"{name}\" is already the name of \"{existing}\"; this vault's settings require note names to be unique"
             ),
             Self::UnknownNoteType(id) => write!(f, "\"{id}\" is not a note type this vault has on"),
+            Self::InvalidTemplate { template, problem } => {
+                write!(f, "\"{template}\" can't be filled in: {problem}")
+            }
             Self::LinksNotUpdated {
                 links,
                 notes,

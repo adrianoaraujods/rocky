@@ -96,6 +96,45 @@ describe("createTauriTerminals", () => {
     expect(invoke).toHaveBeenCalledWith("terminal_close", { id: 42 })
   })
 
+  it("lets go of a terminal once all that the shell sent has come", async () => {
+    const { channel, invoke, terminals } = setup()
+    const onData = vi.fn<(bytes: Uint8Array) => void>()
+    const session = await terminals.open({
+      cols: 80,
+      rows: 24,
+      onData,
+      onExit: () => {},
+    })
+    channel.onmessage(new Uint8Array([1, 2]).buffer)
+    invoke.mockResolvedValueOnce(5)
+    const done = vi.fn<() => void>()
+    const released = session.release().then(done)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(invoke).toHaveBeenLastCalledWith("terminal_release", { id: 7 })
+    expect(done).not.toHaveBeenCalled()
+    channel.onmessage(new Uint8Array([3, 4, 5]).buffer)
+    await released
+    expect(onData).toHaveBeenCalledTimes(2)
+  })
+
+  it("takes a terminal that another window let go of", async () => {
+    const { channel, invoke, terminals } = setup()
+    const onData = vi.fn<(bytes: Uint8Array) => void>()
+    const session = await terminals.take(9, { onData, onExit: () => {} })
+    expect(invoke).toHaveBeenCalledWith("terminal_take", {
+      id: 9,
+      events: channel,
+    })
+    channel.onmessage(new Uint8Array([104]).buffer)
+    expect(onData).toHaveBeenCalledWith(new Uint8Array([104]))
+    await session.write("ls")
+    expect(invoke).toHaveBeenLastCalledWith("terminal_write", {
+      id: 9,
+      data: "ls",
+    })
+  })
+
   it("reports a shell that would not start as a client error", async () => {
     const channel: TerminalEventChannel = { onmessage: () => {} }
     const invoke = vi.fn<() => Promise<unknown>>(async () => {

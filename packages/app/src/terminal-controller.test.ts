@@ -1,5 +1,6 @@
 import type {
   TerminalHost,
+  TerminalListener,
   TerminalOptions,
   TerminalSession,
 } from "@rocky/client"
@@ -13,6 +14,9 @@ vi.mock("@xterm/xterm", async () => ({
 vi.mock("@xterm/addon-fit", async () => ({
   FitAddon: (await import("./test-xterm.ts")).FakeFitAddon,
 }))
+vi.mock("@xterm/addon-serialize", async () => ({
+  SerializeAddon: (await import("./test-xterm.ts")).FakeSerializeAddon,
+}))
 
 const { createTerminalController } = await import("./terminal-controller.ts")
 
@@ -20,6 +24,8 @@ const { createTerminalController } = await import("./terminal-controller.ts")
 function fakeHost() {
   const opened: {
     options: TerminalOptions
+    /** The window that has it hears it; none does while it is released. */
+    listener?: TerminalListener
     written: string[]
     sizes: [number, number][]
     closed: number
@@ -32,10 +38,15 @@ function fakeHost() {
       if (hold) await hold
       const entry = {
         options,
+        listener: options as TerminalListener | undefined,
         written: [] as string[],
         sizes: [] as [number, number][],
         closed: 0,
         session: {
+          id: opened.length,
+          release: async () => {
+            entry.listener = undefined
+          },
           write: async (data: string) => {
             entry.written.push(data)
           },
@@ -48,6 +59,12 @@ function fakeHost() {
         },
       }
       opened.push(entry)
+      return entry.session
+    },
+    async take(id, listener) {
+      const entry = opened[id]
+      if (!entry || entry.listener) throw new Error("it is not to be had")
+      entry.listener = listener
       return entry.session
     },
   }
@@ -174,6 +191,9 @@ describe("a terminal controller (issue #99)", () => {
       open: async () => {
         throw new Error("could not start /bin/zsh")
       },
+      take: async () => {
+        throw new Error("there is none")
+      },
     }
     createTerminalController({ host, cwd: "", theme: "dark" }).attach(
       document.createElement("div"),
@@ -287,5 +307,68 @@ describe("a terminal controller (issue #99)", () => {
         ),
       ).toBe(false)
     })
+  })
+
+  it("goes on in another window with its shell and what it showed", async () => {
+    const { host, opened } = fakeHost()
+    const options = { host, cwd: "", theme: "dark" } as const
+    const here = createTerminalController(options)
+    here.attach(document.createElement("div"))
+    await flush()
+    opened[0].listener?.onData(new TextEncoder().encode("$ ls"))
+    terminal().resizeTo(100, 30)
+
+    const moved = await here.handOver()
+    expect(moved).toEqual({ id: 0, screen: "$ ls", cols: 100, rows: 30 })
+    FakeFitAddon.size = { cols: 60, rows: 20 }
+    const there = createTerminalController({ ...options, moved })
+    await there.arrived
+    there.attach(document.createElement("div"))
+    await flush()
+    here.dispose()
+    expect(opened).toHaveLength(1)
+    expect(opened[0].closed).toBe(0)
+    opened[0].listener?.onData(new TextEncoder().encode(" -l"))
+    expect(terminal().text).toBe("$ ls -l")
+    expect(opened[0].sizes.at(-1)).toEqual([60, 20])
+    terminal().type("x")
+    expect(opened[0].written).toEqual(["x"])
+    there.dispose()
+    expect(opened[0].closed).toBe(1)
+  })
+
+  it("has its shell again when no window took it", async () => {
+    const { host, opened } = fakeHost()
+    const controller = createTerminalController({
+      host,
+      cwd: "",
+      theme: "dark",
+    })
+    expect(await controller.handOver()).toBeUndefined()
+    controller.attach(document.createElement("div"))
+    await flush()
+    await controller.handOver()
+    await controller.takeBack()
+    opened[0].listener?.onData(new TextEncoder().encode("$ "))
+    expect(terminal().text).toBe("$ ")
+    controller.dispose()
+    expect(opened[0].closed).toBe(1)
+  })
+
+  it("moves without a shell once that ended", async () => {
+    const { host, opened } = fakeHost()
+    const options = { host, cwd: "", theme: "dark" } as const
+    const here = createTerminalController(options)
+    here.attach(document.createElement("div"))
+    await flush()
+    opened[0].listener?.onExit(0)
+    const moved = await here.handOver()
+    expect(moved?.id).toBeUndefined()
+    const there = createTerminalController({ ...options, moved })
+    await there.arrived
+    there.attach(document.createElement("div"))
+    await flush()
+    expect(opened).toHaveLength(1)
+    expect(terminal().text).toContain("Process completed")
   })
 })

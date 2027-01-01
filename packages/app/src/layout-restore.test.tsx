@@ -130,18 +130,35 @@ function fakeClient(saved: string | null = null): [Client, FakeVault] {
     readPluginFile: unused,
     createNote: unused,
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -170,6 +187,7 @@ function fakeEngine(): Engine {
   return {
     compile: async () => ({ frames: [], defs: null, diagnostics: [] }),
     highlight: async () => [],
+    prose: async () => [],
     complete: async () => null,
     hover: async () => null,
     configure: async () => {},
@@ -432,7 +450,7 @@ describe("restoring the layout per vault", () => {
     await openVault(user)
 
     expect(panels()).toHaveLength(1)
-    expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky"])
+    expect(tabNames(panels()[0])).toEqual(["New tab"])
     expect(screen.getByRole("tab", { name: "Backlinks" })).toBeTruthy()
     await new Promise((resolve) => setTimeout(resolve, 600))
     expect(vault.layoutWrites).toEqual([])

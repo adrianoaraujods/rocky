@@ -15,9 +15,10 @@ use axum::routing::{get, post};
 use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
-    DocumentType, FolderStorage, Heading, NoteSummary, ParentResolution, PluginFolder,
-    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, TreeChanges,
-    UnreadLinks, Unreadable, Vault, VaultPath,
+    DocumentType, FolderChanges, FolderDetails, FolderStorage, Heading, MadeFile, NoteInEditor,
+    NoteSummary, PluginFolder, PropertyHiding, PropertyType, PropertyTypes, PropertyUse,
+    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TemplateInsertion,
+    TemplateValues, TrashEntry, TreeChanges, UnreadLinks, Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -67,12 +68,14 @@ impl From<rocky_core::Error> for ApiError {
             Error::InvalidPath(_) => (StatusCode::BAD_REQUEST, "InvalidPath"),
             Error::NotFound(_) => (StatusCode::NOT_FOUND, "NotFound"),
             Error::NotANote(_) => (StatusCode::BAD_REQUEST, "NotANote"),
+            Error::InvalidWord(_) => (StatusCode::BAD_REQUEST, "InvalidWord"),
             Error::InvalidProperties(_) => (StatusCode::BAD_REQUEST, "InvalidProperties"),
             Error::Storage(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Storage"),
             Error::InvalidName { .. } => (StatusCode::BAD_REQUEST, "InvalidName"),
             Error::AlreadyExists(_) => (StatusCode::CONFLICT, "AlreadyExists"),
             Error::DuplicateName { .. } => (StatusCode::CONFLICT, "DuplicateName"),
             Error::UnknownNoteType(_) => (StatusCode::BAD_REQUEST, "UnknownNoteType"),
+            Error::InvalidTemplate { .. } => (StatusCode::BAD_REQUEST, "InvalidTemplate"),
             Error::LinksNotUpdated { .. } => (StatusCode::CONFLICT, "LinksNotUpdated"),
         };
         Self::new(status, code, error.to_string())
@@ -123,12 +126,24 @@ pub fn router(state: State) -> Router {
         .route("/vault/writeFileBytes", post(write_file_bytes))
         .route("/vault/createFile", post(create_file))
         .route("/vault/createNote", post(create_note))
+        .route("/vault/copyFile", post(copy_file))
+        .route("/vault/createFromTemplate", post(create_from_template))
+        .route("/vault/insertTemplate", post(insert_template))
+        .route("/vault/newNoteTemplate", post(new_note_template))
+        .route("/vault/folderSettings", post(folder_settings))
+        .route("/vault/changeFolderSettings", post(change_folder_settings))
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/resolveLink", post(resolve_link))
-        .route("/vault/resolveParent", post(resolve_parent))
         .route("/vault/linkTarget", post(link_target))
         .route("/vault/noteHeadings", post(note_headings))
         .route("/vault/listNotes", post(list_notes))
+        .route("/vault/listProperties", post(list_properties))
+        .route("/vault/propertyTypes", post(property_types))
+        .route("/vault/setPropertyType", post(set_property_type))
+        .route("/vault/setPropertyHidden", post(set_property_hidden))
+        .route("/vault/readDictionary", post(read_dictionary))
+        .route("/vault/addWord", post(add_word))
+        .route("/vault/removeWord", post(remove_word))
         .route("/vault/search", post(search))
         .route("/vault/pendingText", post(pending_text))
         .route("/vault/contentHash", post(content_hash))
@@ -147,6 +162,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/rename", post(rename))
         .route("/vault/moveTo", post(move_to))
         .route("/vault/trash", post(trash))
+        .route("/vault/addClone", post(add_clone))
         .route("/vault/removeClone", post(remove_clone))
         .route("/vault/trashed", post(trashed))
         .route("/vault/restore", post(restore))
@@ -195,7 +211,7 @@ struct Tree {
 }
 
 async fn tree(Extract(state): Extract<State>, Json(args): Json<Tree>) -> Result<TreeChanges> {
-    let mut vault = state.vault.lock().await;
+    let vault = state.vault.lock().await;
     Ok(Json(vault.tree_since(args.since.as_deref())))
 }
 
@@ -292,6 +308,109 @@ async fn create_file(
     Ok(Json(path.as_str().to_owned()))
 }
 
+/// Copies the note or file at `path` next to it, under the first free numbered
+/// name.
+async fn copy_file(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let path = vault.copy_file(&VaultPath::new(&args.path)?).await?;
+    Ok(Json(path.as_str().to_owned()))
+}
+
+#[derive(Deserialize)]
+struct CreateFromTemplate {
+    template: String,
+    folder: String,
+    name: String,
+    /// The user's local time, `2026-12-24T14:30:05`: the server can be in
+    /// another place.
+    now: String,
+}
+
+/// Creates a file from a template, its `{{ name }}` marks filled in.
+async fn create_from_template(
+    Extract(state): Extract<State>,
+    Json(args): Json<CreateFromTemplate>,
+) -> Result<MadeFile> {
+    let template = VaultPath::new(&args.template)?;
+    let folder = VaultPath::new(&args.folder)?;
+    let values = TemplateValues::at(&args.now)?;
+    let mut vault = state.vault.lock().await;
+    let made = vault.create_from_template(&template, &folder, &args.name, &values);
+    Ok(Json(made.await?))
+}
+
+#[derive(Deserialize)]
+struct InsertTemplate {
+    template: String,
+    note: NoteInEditor,
+    /// As in [`CreateFromTemplate`].
+    now: String,
+}
+
+/// What puts a template in a note that is being edited. It changes nothing.
+async fn insert_template(
+    Extract(state): Extract<State>,
+    Json(args): Json<InsertTemplate>,
+) -> Result<TemplateInsertion> {
+    let template = VaultPath::new(&args.template)?;
+    let values = TemplateValues::at(&args.now)?;
+    let vault = state.vault.lock().await;
+    let insertion = vault
+        .insert_template(&template, &args.note, &values)
+        .await?;
+    Ok(Json(insertion))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NewNoteTemplate {
+    place: String,
+    document_type: Option<String>,
+}
+
+/// The template that a new note starts from, by the folders' settings
+/// (ADR-0043).
+async fn new_note_template(
+    Extract(state): Extract<State>,
+    Json(args): Json<NewNoteTemplate>,
+) -> Result<Option<String>> {
+    let place = VaultPath::new(&args.place)?;
+    let of = args.document_type.map(DocumentType::new);
+    let vault = state.vault.lock().await;
+    let template = vault.new_note_template(&place, of.as_ref()).await?;
+    Ok(Json(template.map(|path| path.as_str().to_owned())))
+}
+
+#[derive(Deserialize)]
+struct FolderArgs {
+    folder: String,
+}
+
+async fn folder_settings(
+    Extract(state): Extract<State>,
+    Json(args): Json<FolderArgs>,
+) -> Result<FolderDetails> {
+    let folder = VaultPath::new(&args.folder)?;
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.folder_settings(&folder).await?))
+}
+
+#[derive(Deserialize)]
+struct ChangeFolderSettings {
+    folder: String,
+    changes: FolderChanges,
+}
+
+async fn change_folder_settings(
+    Extract(state): Extract<State>,
+    Json(args): Json<ChangeFolderSettings>,
+) -> Result<()> {
+    let folder = VaultPath::new(&args.folder)?;
+    let mut vault = state.vault.lock().await;
+    vault.change_folder_settings(&folder, &args.changes).await?;
+    Ok(Json(()))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateNote {
@@ -342,19 +461,6 @@ async fn resolve_link(
     Ok(Json(
         vault.resolve_link(&VaultPath::new(&args.from)?, &args.target),
     ))
-}
-
-/// What `target`, an entry of `parents` in the note `from`, leads to
-/// (ADR-0025).
-async fn resolve_parent(
-    Extract(state): Extract<State>,
-    Json(args): Json<ResolveLink>,
-) -> Result<ParentResolution> {
-    let vault = state.vault.lock().await;
-    Ok(Json(vault.resolve_parent_link(
-        &VaultPath::new(&args.from)?,
-        &args.target,
-    )))
 }
 
 #[derive(Deserialize)]
@@ -464,6 +570,70 @@ async fn clear_text(
 /// Every note with its title and aliases, sorted by path, from the index.
 async fn list_notes(Extract(state): Extract<State>) -> Result<Vec<NoteSummary>> {
     Ok(Json(state.vault.lock().await.list_notes()))
+}
+
+/// Each property key with its values and how many notes use them.
+async fn list_properties(Extract(state): Extract<State>) -> Result<Vec<PropertyUse>> {
+    Ok(Json(state.vault.lock().await.list_properties()))
+}
+
+/// The type of each property key in the vault (issue #155), and when it is hidden.
+async fn property_types(Extract(state): Extract<State>) -> Result<Vec<PropertyTypes>> {
+    Ok(Json(state.vault.lock().await.property_types().await?))
+}
+
+#[derive(Deserialize)]
+struct SetPropertyType {
+    key: String,
+    r#type: Option<PropertyType>,
+}
+
+/// Chooses the type of a property for every note.
+async fn set_property_type(
+    Extract(state): Extract<State>,
+    Json(args): Json<SetPropertyType>,
+) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault.set_property_type(&args.key, args.r#type).await?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct SetPropertyHidden {
+    key: String,
+    hidden: Option<PropertyHiding>,
+}
+
+/// Hides a property in every note, or shows it (issue #156).
+async fn set_property_hidden(
+    Extract(state): Extract<State>,
+    Json(args): Json<SetPropertyHidden>,
+) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault.set_property_hidden(&args.key, args.hidden).await?;
+    Ok(Json(()))
+}
+
+/// The words the user added to the vault's spelling (issue #163).
+async fn read_dictionary(Extract(state): Extract<State>) -> Result<Vec<String>> {
+    Ok(Json(state.vault.lock().await.read_dictionary().await?))
+}
+
+#[derive(Deserialize)]
+struct Word {
+    word: String,
+}
+
+/// Adds a word to them.
+async fn add_word(Extract(state): Extract<State>, Json(args): Json<Word>) -> Result<()> {
+    state.vault.lock().await.add_word(&args.word).await?;
+    Ok(Json(()))
+}
+
+/// Takes a word out of them.
+async fn remove_word(Extract(state): Extract<State>, Json(args): Json<Word>) -> Result<()> {
+    state.vault.lock().await.remove_word(&args.word).await?;
+    Ok(Json(()))
 }
 
 /// The notes that link to the note at `path`, sorted by path (issue #65).
@@ -589,6 +759,8 @@ struct ChildNoteDto {
     path: String,
     parent: String,
     rewrites: Vec<RewriteDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cursor: Option<usize>,
 }
 
 impl From<rocky_core::ChildNote> for ChildNoteDto {
@@ -597,6 +769,7 @@ impl From<rocky_core::ChildNote> for ChildNoteDto {
             path: child.path.to_string(),
             parent: child.parent.to_string(),
             rewrites: child.rewrites.iter().map(RewriteDto::from).collect(),
+            cursor: child.cursor,
         }
     }
 }
@@ -714,7 +887,25 @@ async fn trash(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> Re
     Ok(Json(()))
 }
 
-/// Removes a clone position by editing only the note's `parents` property.
+#[derive(Deserialize)]
+struct AddClone {
+    path: String,
+    place: String,
+}
+
+/// Shows a file or folder in another folder or note too (ADR-0043).
+async fn add_clone(
+    Extract(state): Extract<State>,
+    Json(args): Json<AddClone>,
+) -> Result<ChildNoteDto> {
+    let mut vault = state.vault.lock().await;
+    let child = vault
+        .add_clone(&VaultPath::new(&args.path)?, &VaultPath::new(&args.place)?)
+        .await?;
+    Ok(Json(child.into()))
+}
+
+/// Removes a clone position: its entry in the folder's settings.
 #[derive(Deserialize)]
 struct RemoveClone {
     path: String,
@@ -757,15 +948,27 @@ async fn restore(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> 
 struct CreateChildNote {
     parent: String,
     name: String,
+    /// What it is made from, as [`CreateFromTemplate`] with `now`.
+    template: Option<String>,
+    now: Option<String>,
 }
 
 async fn create_child_note(
     Extract(state): Extract<State>,
     Json(args): Json<CreateChildNote>,
 ) -> Result<ChildNoteDto> {
+    let parent = VaultPath::new(&args.parent)?;
+    let template = match &args.template {
+        Some(template) => Some((
+            VaultPath::new(template)?,
+            TemplateValues::at(args.now.as_deref().unwrap_or_default())?,
+        )),
+        None => None,
+    };
+    let template = template.as_ref().map(|(path, values)| (path, values));
     let mut vault = state.vault.lock().await;
     let child = vault
-        .create_child_note(&VaultPath::new(&args.parent)?, &args.name)
+        .create_child_note_from(&parent, &args.name, template)
         .await?;
     Ok(Json(child.into()))
 }

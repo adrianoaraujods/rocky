@@ -4,8 +4,8 @@ import { useEffect, useState } from "react"
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import {
   FileLabel,
-  fileNameOf,
   folderOf,
+  fileNameOf,
   ToolError,
   ToolMessage,
   ToolPanel,
@@ -89,7 +89,7 @@ export function BookmarksPanel({
                 title={path}
                 onClick={() => onOpen(path)}
               >
-                <FileLabel name={fileNameOf(path)} folder={folderOf(path)} />
+                <FileLabel path={path} file name={fileNameOf(path)} />
               </ToolRow>
             </li>
           ))}

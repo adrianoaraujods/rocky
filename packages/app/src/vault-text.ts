@@ -57,12 +57,12 @@ export function textWrites(): TextWrites {
     },
     through(client) {
       const writes: Partial<Client> = {
-        async writeFile(path, text) {
-          await client.writeFile(path, text)
+        async writeFile(path, text, base) {
+          await client.writeFile(path, text, base)
           tell(path, text.replace(/^\uFEFF/, ""))
         },
-        async writeFileBytes(path, bytes) {
-          await client.writeFileBytes(path, bytes)
+        async writeFileBytes(path, bytes, base) {
+          await client.writeFileBytes(path, bytes, base)
           let text: string
           try {
             text = editableText(bytes, path)

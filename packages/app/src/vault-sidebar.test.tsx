@@ -95,18 +95,35 @@ function fakeClient(): Client {
     // This test never creates, renames, or reads properties or links.
     createNote: unused,
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -256,17 +273,34 @@ function moveFakeClient(
     },
     createNote: unused,
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     createChildNote: unused,
     readProperties: unused,
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -422,17 +456,34 @@ function linkFakeClient(
     },
     createNote: unused,
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -455,47 +506,41 @@ function linkFakeClient(
   }
 }
 
-/** A home note plus a clone of it under a plain note (issue #69). */
-function cloneFakeClient(calls: {
-  removed: { path: string; parent: string }[]
-  trashed: string[]
-}): Client {
+const folderOf = (path: string, children: TreeNode[]): TreeNode => ({
+  name: path,
+  path,
+  kind: "folder",
+  children,
+})
+
+/** A note in a folder, which `shownIn` ("" for the vault itself) shows too. */
+function cloneFakeClient(
+  calls: {
+    removed: { path: string; parent: string }[]
+    trashed: string[]
+  },
+  shownIn = "Plain",
+): Client {
   const base = fakeClient()
   let removed = false
   let homeTrashed = false
   const home: TreeNode = {
     name: "Shared.typ",
-    path: "Shared.typ",
+    path: "Home/Shared.typ",
     kind: "note",
     children: [],
   }
   return {
     ...base,
     async tree() {
-      return {
-        name: "",
-        path: "",
-        kind: "folder",
-        children: homeTrashed
-          ? []
-          : [
-              home,
-              {
-                name: "Plain.typ",
-                path: "Plain.typ",
-                kind: "note",
-                children: removed
-                  ? []
-                  : [
-                      {
-                        ...home,
-                        clone: true,
-                        cloneParent: "Plain.typ",
-                      },
-                    ],
-              },
-            ],
-      }
+      const clones = removed
+        ? []
+        : [{ ...home, clone: true, cloneParent: shownIn }]
+      const homes = [folderOf("Home", [home])]
+      if (homeTrashed) return folderOf("", [])
+      return shownIn === ""
+        ? folderOf("", [...homes, ...clones])
+        : folderOf("", [...homes, folderOf(shownIn, clones)])
     },
     async removeClone(path, parent) {
       calls.removed.push({ path, parent })
@@ -509,44 +554,51 @@ function cloneFakeClient(calls: {
 }
 
 describe("Clones in the tree", () => {
-  it("marks a clone and removes only that position, never the file", async () => {
-    const calls = {
-      removed: [] as { path: string; parent: string }[],
-      trashed: [] as string[],
-    }
-    const user = userEvent.setup()
-    render(<App client={cloneFakeClient(calls)} pickVault={picks()} />)
-    await openVault(user)
+  it.each(["Plain", ""])(
+    "marks a clone in “%s” and removes only that position, never the file",
+    async (shownIn) => {
+      const calls = {
+        removed: [] as { path: string; parent: string }[],
+        trashed: [] as string[],
+      }
+      const user = userEvent.setup()
+      render(
+        <App client={cloneFakeClient(calls, shownIn)} pickVault={picks()} />,
+      )
+      await openVault(user)
 
-    const positions = document.querySelectorAll('[data-path="Shared.typ"]')
-    expect(positions).toHaveLength(2)
-    const [home, clone] = positions
-    expect(within(home as HTMLElement).queryByText("Clone")).toBeNull()
-    expect(within(clone as HTMLElement).getByText("Clone")).toBeTruthy()
-    expect(
-      within(clone as HTMLElement).queryByRole("button", {
-        name: "Delete Shared",
-      }),
-    ).toBeNull()
-
-    await user.click(
-      within(clone as HTMLElement).getByRole("button", {
-        name: "Remove clone Shared",
-      }),
-    )
-
-    await waitFor(() =>
-      expect(calls.removed).toEqual([
-        { path: "Shared.typ", parent: "Plain.typ" },
-      ]),
-    )
-    expect(calls.trashed).toEqual([])
-    await waitFor(() =>
+      const positions = document.querySelectorAll(
+        '[data-path="Home/Shared.typ"]',
+      )
+      expect(positions).toHaveLength(2)
+      const [home, clone] = positions
+      expect(within(home as HTMLElement).queryByText("Clone")).toBeNull()
+      expect(within(clone as HTMLElement).getByText("Clone")).toBeTruthy()
       expect(
-        document.querySelectorAll('[data-path="Shared.typ"]'),
-      ).toHaveLength(1),
-    )
-  })
+        within(clone as HTMLElement).queryByRole("button", {
+          name: "Delete Shared",
+        }),
+      ).toBeNull()
+
+      await user.click(
+        within(clone as HTMLElement).getByRole("button", {
+          name: "Remove clone Shared",
+        }),
+      )
+
+      await waitFor(() =>
+        expect(calls.removed).toEqual([
+          { path: "Home/Shared.typ", parent: shownIn },
+        ]),
+      )
+      expect(calls.trashed).toEqual([])
+      await waitFor(() =>
+        expect(
+          document.querySelectorAll('[data-path="Home/Shared.typ"]'),
+        ).toHaveLength(1),
+      )
+    },
+  )
 
   it("still deletes the file from its home position", async () => {
     const calls = {
@@ -557,18 +609,18 @@ describe("Clones in the tree", () => {
     render(<App client={cloneFakeClient(calls)} pickVault={picks()} />)
     await openVault(user)
 
-    const home = document.querySelector('[data-path="Shared.typ"]')
+    const home = document.querySelector('[data-path="Home/Shared.typ"]')
     await user.click(
       within(home as HTMLElement).getByRole("button", {
         name: "Delete Shared",
       }),
     )
 
-    await waitFor(() => expect(calls.trashed).toEqual(["Shared.typ"]))
+    await waitFor(() => expect(calls.trashed).toEqual(["Home/Shared.typ"]))
     expect(calls.removed).toEqual([])
     await waitFor(() =>
       expect(
-        document.querySelectorAll('[data-path="Shared.typ"]'),
+        document.querySelectorAll('[data-path="Home/Shared.typ"]'),
       ).toHaveLength(0),
     )
   })

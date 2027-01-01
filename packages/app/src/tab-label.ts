@@ -23,31 +23,32 @@ function ending(folders: string[], depth: number): string {
 /**
  * What tells apart the tabs of files with the same title: the end of each
  * file's folder path, as short as it can be. Tabs that share their title with
- * no other file are not in the map.
+ * no other file are not in the map: two tabs of one file are not told apart.
  */
 export function tabDetails(
   tabs: readonly Tab[],
   tools: readonly ToolDefault[] = [],
 ): ReadonlyMap<string, string> {
-  const byTitle = new Map<string, { id: string; folders: string[] }[]>()
+  type Same = { id: string; path: string; folders: string[] }
+  const byTitle = new Map<string, Same[]>()
   for (const tab of tabs) {
     const path = filePathOf(tab)
     if (path === undefined) continue
     const title = tabTitle(tab, tools)
     const same = byTitle.get(title) ?? []
-    same.push({ id: tab.id, folders: foldersOf(path) })
+    same.push({ id: tab.id, path, folders: foldersOf(path) })
     byTitle.set(title, same)
   }
   const details = new Map<string, string>()
   for (const same of byTitle.values()) {
-    if (same.length < 2) continue
-    for (const { id, folders } of same) {
+    if (new Set(same.map(({ path }) => path)).size < 2) continue
+    for (const { id, path, folders } of same) {
       let depth = 1
       while (
         depth < folders.length &&
         same.some(
           (other) =>
-            other.id !== id &&
+            other.path !== path &&
             ending(other.folders, depth) === ending(folders, depth),
         )
       ) {

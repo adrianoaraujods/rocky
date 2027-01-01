@@ -1,5 +1,10 @@
-import type { TerminalHost, TerminalSession } from "@rocky/client"
+import type {
+  TerminalHost,
+  TerminalListener,
+  TerminalSession,
+} from "@rocky/client"
 import { FitAddon } from "@xterm/addon-fit"
+import { SerializeAddon } from "@xterm/addon-serialize"
 import { Terminal } from "@xterm/xterm"
 
 import { tokenColor } from "./frame-theme.ts"
@@ -21,8 +26,27 @@ export interface TerminalController {
   fit(): void
   focus(): void
   setTheme(theme: Theme): void
-  /** Ends the shell and drops the view. */
+  /** Ends the shell, unless it was handed over, and drops the view. */
   dispose(): void
+  /**
+   * Lets go of the shell for another window to have the terminal. Undefined
+   * when none was started yet. Rejects when the shell stays here.
+   */
+  handOver(): Promise<MovedTerminal | undefined>
+  /** Has the shell again that no other window took. */
+  takeBack(): Promise<void>
+  /** Resolves once a `moved` terminal has its shell; rejects if it cannot. */
+  readonly arrived: Promise<void>
+}
+
+/** A terminal on its way from one window to another, as plain data. */
+export type MovedTerminal = {
+  /** Its shell, for `TerminalHost.take`; none when that ended. */
+  id?: number
+  /** What it shows, as what prints it. */
+  screen: string
+  cols: number
+  rows: number
 }
 
 export type TerminalControllerOptions = {
@@ -30,6 +54,8 @@ export type TerminalControllerOptions = {
   /** The vault folder to start in; "" is the vault root. */
   cwd: string
   theme: Theme
+  /** What another window handed over, to go on with. */
+  moved?: MovedTerminal
 }
 
 const FONT_FAMILY =
@@ -114,6 +140,7 @@ export function createTerminalController({
   host,
   cwd,
   theme,
+  moved,
 }: TerminalControllerOptions): TerminalController {
   const terminal = new Terminal({
     cursorBlink: true,
@@ -121,9 +148,12 @@ export function createTerminalController({
     fontSize: 13,
     scrollback: 5000,
     theme: THEMES[theme],
+    ...(moved && { cols: moved.cols, rows: moved.rows }),
   })
   const fitAddon = new FitAddon()
   terminal.loadAddon(fitAddon)
+  const serializer = new SerializeAddon()
+  terminal.loadAddon(serializer)
 
   // xterm draws into a div of its own that moves between containers.
   const element = document.createElement("div")
@@ -133,8 +163,13 @@ export function createTerminalController({
 
   let current = theme
   let session: TerminalSession | undefined
-  let started = false
+  /** Resolves once the shell started, or could not. */
+  let starting: Promise<void> | undefined
   let ended = false
+  /** The shell is another window's to take. */
+  let handedOver = false
+  /** What was moved here is not drawn yet, which it is at its old size. */
+  let drawing = moved !== undefined
   let disposed = false
   // Keys typed while the shell is still starting.
   let pending = ""
@@ -168,30 +203,32 @@ export function createTerminalController({
     return true
   })
 
+  const listener: TerminalListener = {
+    onData: (bytes) => {
+      if (!disposed) terminal.write(bytes)
+    },
+    onExit: (code) => {
+      ended = true
+      if (!disposed) terminal.write(exitNotice(code))
+    },
+  }
+
+  /** Has `opened` be the shell, from now on. */
+  function use(opened: TerminalSession) {
+    if (disposed) {
+      void opened.close().catch(() => {})
+      return
+    }
+    session = opened
+    const typed = pending
+    pending = ""
+    if (typed) send(typed)
+  }
+
   async function start() {
     try {
-      const opened = await host.open({
-        cwd,
-        cols: terminal.cols,
-        rows: terminal.rows,
-        onData: (bytes) => {
-          if (!disposed) terminal.write(bytes)
-        },
-        onExit: (code) => {
-          ended = true
-          if (!disposed) terminal.write(exitNotice(code))
-        },
-      })
-      if (disposed) {
-        void opened.close().catch(() => {})
-        return
-      }
-      session = opened
-      if (pending) {
-        const typed = pending
-        pending = ""
-        send(typed)
-      }
+      const { cols, rows } = terminal
+      use(await host.open({ cwd, cols, rows, ...listener }))
     } catch (error) {
       ended = true
       const message = error instanceof Error ? error.message : String(error)
@@ -203,7 +240,34 @@ export function createTerminalController({
     }
   }
 
+  async function take(id: number) {
+    use(await host.take(id, listener))
+    handedOver = false
+    // Its program may have another size, and draws itself anew at this one.
+    void session?.resize(terminal.cols, terminal.rows).catch(() => {})
+  }
+
+  /** Resolves once all that was written is on the screen. */
+  const drawn = () =>
+    new Promise<void>((resolve) => terminal.write("", resolve))
+
+  async function arrive({ id, screen }: MovedTerminal) {
+    terminal.write(screen)
+    void drawn().then(() => {
+      drawing = false
+      if (!disposed) fit()
+    })
+    if (id === undefined) ended = true
+    else await take(id)
+  }
+  const arrived = moved ? arrive(moved) : Promise.resolve()
+  arrived.catch(() => {
+    ended = true
+  })
+  if (moved) starting = arrived.catch(() => {})
+
   function fit() {
+    if (drawing) return
     try {
       fitAddon.fit()
     } catch {
@@ -217,10 +281,7 @@ export function createTerminalController({
       // The app's tokens can only be read from inside its page.
       terminal.options.theme = terminalTheme(current, element)
       fit()
-      if (!started) {
-        started = true
-        void start()
-      }
+      starting ??= start()
     },
     detach() {
       element.remove()
@@ -239,8 +300,28 @@ export function createTerminalController({
       element.remove()
       const open = session
       session = undefined
-      if (open) void open.close().catch(() => {})
+      if (open && !handedOver) void open.close().catch(() => {})
       terminal.dispose()
     },
+    async handOver() {
+      if (!starting) return undefined
+      await starting
+      const open = ended ? undefined : session
+      if (open) {
+        await open.release()
+        handedOver = true
+      }
+      await drawn()
+      return {
+        id: open?.id,
+        screen: serializer.serialize(),
+        cols: terminal.cols,
+        rows: terminal.rows,
+      }
+    },
+    async takeBack() {
+      if (session && handedOver && !disposed) await take(session.id)
+    },
+    arrived,
   }
 }

@@ -1,6 +1,6 @@
 // Added by Rocky (not from Typbase).
 //
-// The table-of-contents tool (issue #65): the sidebar tab listing the
+// The Outline tool (issue #65): the sidebar tab listing the
 // focused note's headings; picking one jumps to it.
 
 import type {
@@ -101,18 +101,35 @@ function fakeClient(): Client {
       return headingIndex[path] ?? []
     },
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     search: unused,
     pendingText: async () => [],
@@ -161,7 +178,7 @@ function rail(): HTMLElement {
   return screen.getByRole("tablist", { name: "Tools" })
 }
 
-describe("the table-of-contents tool", () => {
+describe("the Outline tool", () => {
   it("lists the focused note's headings, and jumps to one on click", async () => {
     const user = userEvent.setup()
     const onJump = vi.fn<(offset: number) => void>()
@@ -221,7 +238,9 @@ describe("the table-of-contents tool", () => {
       />,
     )
 
-    expect(screen.getByText("Open a note to see its headings.")).toBeTruthy()
+    expect(
+      screen.getByText("Open a note or a PDF to see its outline."),
+    ).toBeTruthy()
   })
 
   it("is a tab in the sidebar's tool rail, listing the focused note's headings", async () => {
@@ -230,7 +249,7 @@ describe("the table-of-contents tool", () => {
     await openVault(user)
     await openNote(user, "Ideas")
 
-    await user.click(within(rail()).getByRole("tab", { name: "Contents" }))
+    await user.click(within(rail()).getByRole("tab", { name: "Outline" }))
 
     expect(await screen.findByRole("button", { name: "Details" })).toBeTruthy()
     expect(screen.getByRole("button", { name: "Sub" })).toBeTruthy()
@@ -241,15 +260,15 @@ describe("the table-of-contents tool", () => {
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
     await openNote(user, "Ideas")
-    await user.click(within(rail()).getByRole("tab", { name: "Contents" }))
+    await user.click(within(rail()).getByRole("tab", { name: "Outline" }))
     await screen.findByRole("button", { name: "Details" })
 
-    // Focusing another note shows its own headings. With the Contents
+    // Focusing another note shows its own headings. With the Outline
     // tool showing, the file tree is hidden, so switching back to Files
     // comes first — as it would in use.
     await user.click(within(rail()).getByRole("tab", { name: "Files" }))
     await openNote(user, "Plan")
-    await user.click(within(rail()).getByRole("tab", { name: "Contents" }))
+    await user.click(within(rail()).getByRole("tab", { name: "Outline" }))
     expect(await screen.findByText("This note has no headings.")).toBeTruthy()
     expect(screen.queryByRole("button", { name: "Details" })).toBeNull()
   })

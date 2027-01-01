@@ -10,10 +10,12 @@ use std::sync::Arc;
 use crate::VaultPath;
 use crate::contain::contained;
 use crate::links::Link;
+use crate::template::{Problem, TemplateValues};
 
 mod csv;
 mod package;
 mod xlsx;
+mod xlsx_template;
 
 pub(crate) use package::TOO_LARGE;
 
@@ -152,6 +154,27 @@ pub(crate) fn rewrite(
     } else {
         Err("would not have the right links with the new name in them")
     }
+}
+
+/// The spreadsheet at `path`, a template which holds `bytes`, with the marks in
+/// its cells filled in.
+pub(crate) fn fill(
+    path: &VaultPath,
+    bytes: &[u8],
+    values: &TemplateValues,
+) -> Result<Vec<u8>, Problem> {
+    let filled = match kind_of(path) {
+        _ if bytes.is_empty() => Ok(None),
+        Some(Kind::Xlsx) => contained(|| xlsx_template::fill(bytes, values))
+            .unwrap_or_else(|| Err(unreadable(package::DAMAGED))),
+        Some(Kind::Csv) => csv::fill(bytes, values),
+        None => Ok(None),
+    };
+    Ok(filled?.unwrap_or_else(|| bytes.to_vec()))
+}
+
+fn unreadable(reason: package::Reason) -> Problem {
+    Problem::whole(format!("it {reason}"))
 }
 
 /// A file with new targets, and the old ones that stay.

@@ -32,7 +32,7 @@ jobs:
         run: sh .githooks/check-range "$BASE" "$HEAD" $SIGN_OFF
 
   wasm:
-    name: wasm32 builds (rocky-engine, rocky-wasm) and rocky-core tests
+    name: wasm32 builds (rocky-engine, rocky-wasm, rocky-spelling) and rocky-core tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -52,6 +52,7 @@ jobs:
         run: |
           node packages/engine/scripts/build-wasm.mjs
           node packages/client/scripts/build-wasm.mjs
+          node packages/spelling/scripts/build-wasm.mjs
       - name: rocky-core tests on wasm32 (wasm-bindgen-test, in Node)
         run: cargo test --package rocky-core --target wasm32-unknown-unknown --locked
       - uses: actions/upload-artifact@v7.0.2
@@ -66,6 +67,12 @@ jobs:
           path: packages/client/wasm/
           retention-days: 1
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rocky-spelling-wasm
+          path: packages/spelling/wasm/
+          retention-days: 1
+          if-no-files-found: error
 
   js:
     name: Lint, format, typecheck, Vitest
@@ -74,6 +81,7 @@ jobs:
     env:
       ROCKY_ENGINE_WASM_PREBUILT: "1"
       ROCKY_CLIENT_WASM_PREBUILT: "1"
+      ROCKY_SPELLING_WASM_PREBUILT: "1"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2
@@ -84,6 +92,10 @@ jobs:
         with:
           name: rocky-wasm
           path: packages/client/wasm/
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: rocky-spelling-wasm
+          path: packages/spelling/wasm/
       - uses: pnpm/action-setup@v6.1.1
       - uses: actions/setup-node@v7.2.0
         with:
@@ -121,6 +133,7 @@ jobs:
     env:
       ROCKY_ENGINE_WASM_PREBUILT: "1"
       ROCKY_CLIENT_WASM_PREBUILT: "1"
+      ROCKY_SPELLING_WASM_PREBUILT: "1"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2
@@ -131,6 +144,10 @@ jobs:
         with:
           name: rocky-wasm
           path: packages/client/wasm/
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: rocky-spelling-wasm
+          path: packages/spelling/wasm/
       - uses: pnpm/action-setup@v6.1.1
       - uses: actions/setup-node@v7.2.0
         with:
@@ -156,6 +173,7 @@ jobs:
     env:
       ROCKY_ENGINE_WASM_PREBUILT: "1"
       ROCKY_CLIENT_WASM_PREBUILT: "1"
+      ROCKY_SPELLING_WASM_PREBUILT: "1"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2
@@ -166,6 +184,10 @@ jobs:
         with:
           name: rocky-wasm
           path: packages/client/wasm/
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: rocky-spelling-wasm
+          path: packages/spelling/wasm/
       - name: Install the Tauri shell's system libraries, Xvfb and a system font
         run: |
           sudo apt-get update
@@ -216,6 +238,7 @@ jobs:
     env:
       ROCKY_ENGINE_WASM_PREBUILT: "1"
       ROCKY_CLIENT_WASM_PREBUILT: "1"
+      ROCKY_SPELLING_WASM_PREBUILT: "1"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2
@@ -226,6 +249,10 @@ jobs:
         with:
           name: rocky-wasm
           path: packages/client/wasm/
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: rocky-spelling-wasm
+          path: packages/spelling/wasm/
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2.9.3
@@ -253,6 +280,7 @@ jobs:
     env:
       ROCKY_ENGINE_WASM_PREBUILT: "1"
       ROCKY_CLIENT_WASM_PREBUILT: "1"
+      ROCKY_SPELLING_WASM_PREBUILT: "1"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2
@@ -263,6 +291,10 @@ jobs:
         with:
           name: rocky-wasm
           path: packages/client/wasm/
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: rocky-spelling-wasm
+          path: packages/spelling/wasm/
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2.9.3
@@ -290,6 +322,7 @@ jobs:
     env:
       ROCKY_ENGINE_WASM_PREBUILT: "1"
       ROCKY_CLIENT_WASM_PREBUILT: "1"
+      ROCKY_SPELLING_WASM_PREBUILT: "1"
       NDK_VERSION: "28.2.13676358"
       # Line tables only: full debug info makes the debug APK over 300 MB.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -305,6 +338,10 @@ jobs:
         with:
           name: rocky-wasm
           path: packages/client/wasm/
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: rocky-spelling-wasm
+          path: packages/spelling/wasm/
       - uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin

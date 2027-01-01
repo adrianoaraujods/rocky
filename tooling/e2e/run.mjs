@@ -139,6 +139,7 @@ function build() {
       env: {
         ...process.env,
         ROCKY_CLIENT_WASM_PREBUILT: "1",
+        ROCKY_SPELLING_WASM_PREBUILT: "1",
         ROCKY_ENGINE_WASM_PREBUILT: "1",
       },
     })

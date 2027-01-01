@@ -52,16 +52,29 @@ export function takeFileText(
 }
 
 /**
+ * Has `editor` show `text`, typed in another editor of the file. Undo goes
+ * through what was typed in this one alone.
+ */
+export function mirrorText(editor: EditorView, text: string) {
+  if (fileText(editor.state) === text) return
+  editor.dispatch({
+    changes: smallestChange(editor.state.doc.toString(), documentText(text)),
+    effects: resetLineEndings(text),
+    annotations: [external.of(true), Transaction.addToHistory.of(false)],
+  })
+}
+
+/**
  * Drops the edits that `save` could not write: `editor` shows the file's text
  * again. Undo brings them back. Returns that text.
  */
 export function discardEdits(
   editor: EditorView | null,
-  { fileText: saved, opened }: Pick<Autosave, "fileText" | "opened">,
+  { discard }: Pick<Autosave, "discard">,
 ): string | undefined {
-  const text = saved()
-  if (!editor || text === undefined) return undefined
-  opened(text)
+  if (!editor) return undefined
+  const text = discard()
+  if (text === undefined) return undefined
   // Apart from what was typed just before, which one undo would take too.
   takeFileText(editor, text, isolateHistory.of("full"))
   return text

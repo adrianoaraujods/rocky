@@ -9,21 +9,28 @@ export function noteName(fileName: string): string {
   return fileName.replace(/\.(typ|md|excalidraw)$/, "")
 }
 
-/** The note that represents a folder: the file inside it named after it. */
-export function folderNote(folder: string): string {
-  return `${folder}/${noteNameOf(folder)}.typ`
+/** The name of a file without its extension; `.env` and `Makefile` have none. */
+export function stemOf(fileName: string): string {
+  return fileName.replace(/(?<=.)\.[^.]*$/, "")
+}
+
+/** The extension of the file at `path`, as `.md`; "" for none. */
+export function extensionOf(path: string): string {
+  const name = path.slice(path.lastIndexOf("/") + 1)
+  return name.slice(stemOf(name).length).toLowerCase()
 }
 
 /** How a path changes when `from` becomes `to`. */
 export type RenamedPath = {
   path: string
-  /** A descendant keeps its own note name; the path's folder alone changes. */
+  /** What is in `from` keeps its own name; the path's folder alone changes. */
   descendant: boolean
 }
 
 /**
  * The path after `from` becomes `to`, or null when the path is untouched:
- * the path itself, its folder note, or anything nested beneath it.
+ * the path itself, or anything nested beneath it. A folder note that takes the
+ * folder's new name is a rename of its own, told after this one.
  */
 export function mapRenamedPath(
   path: string,
@@ -31,9 +38,6 @@ export function mapRenamedPath(
   to: string,
 ): RenamedPath | null {
   if (path === from) return { path: to, descendant: false }
-  if (path === folderNote(from)) {
-    return { path: folderNote(to), descendant: false }
-  }
   if (path.startsWith(`${from}/`)) {
     return { path: `${to}/${path.slice(from.length + 1)}`, descendant: true }
   }
@@ -54,6 +58,10 @@ export function isDrawingPath(path: string): boolean {
 export function isSpreadsheetPath(path: string): boolean {
   return /\.(xlsx|csv)$/i.test(path)
 }
+
+/** Whether `path` is the file with the settings of a folder. */
+export const isFolderSettings = (path: string) =>
+  /(^|\/)\.rocky\.json$/.test(path)
 
 /** `path` as seen from the folder of the file at `from`: `../Work/Ideas.md`. */
 export function relativePath(from: string, path: string): string {

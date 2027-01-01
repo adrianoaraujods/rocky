@@ -8,15 +8,22 @@ import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 
 import { toBase64 } from "./base64.ts"
+import { htmlOf, type PagePrinter } from "./page-printer.ts"
 import { treeReader } from "./tree.ts"
 import {
   type Client,
   ClientError,
   type ClientErrorCode,
+  FileChangedError,
+  type ScriptQuestion,
+  type TemplateScriptHost,
   type TerminalHost,
+  type TerminalListener,
+  type TerminalSession,
   type VaultDelta,
   type VaultRef,
 } from "./types.ts"
+import { keepRowsWhole, keepText, markLinks } from "./webkit-page.ts"
 
 /** Calls a shell command; Tauri's `invoke` by default. */
 export type Invoke = <T>(
@@ -30,15 +37,18 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "NotANote",
   "InvalidPath",
   "InvalidProperties",
+  "InvalidWord",
   "Storage",
   "InvalidName",
   "AlreadyExists",
   "DuplicateName",
   "UnknownNoteType",
+  "InvalidTemplate",
   "LinksNotUpdated",
   // The shell's folder picker refuses when the user did not grant all-files
   // access (Android 11+); the code exists on every client (web.ts throws it).
   "PermissionDenied",
+  "Changed",
 ])
 
 export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
@@ -61,19 +71,35 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     openVault: (vault) => call("open_vault", { vault }),
     tree: treeReader((since) => call("vault_tree", { since })),
     readNote: (path) => call("read_note", { path }),
-    writeNote: (path, text) => call("write_note", { path, text }),
-    writeFile: (path, text) => call("write_file", { path, text }),
+    writeNote: (path, text, base) => call("write_note", { path, text, base }),
+    writeFile: (path, text, base) => call("write_file", { path, text, base }),
     createNote: (folder, name, documentType) =>
       call("create_note", { folder, name, documentType }),
-    writeFileBytes: (path, bytes) =>
-      call("write_file_bytes", { path, bytes: toBase64(bytes) }),
+    writeFileBytes: (path, bytes, base) =>
+      call("write_file_bytes", {
+        path,
+        bytes: toBase64(bytes),
+        base: base && toBase64(base),
+      }),
     createFile: (folder, name, text) =>
       call("create_file", { folder, name, text }),
+    copyFile: (path) => call("copy_file", { path }),
+    checkFromTemplate: (template, place, name) =>
+      call("check_from_template", { template, place, name }),
+    createFromTemplate: (template, folder, name, now, values) =>
+      call("create_from_template", { template, folder, name, now, values }),
+    insertTemplate: (template, note, now, values) =>
+      call("insert_template", { template, note, now, values }),
     createFolder: (folder, name) => call("create_folder", { folder, name }),
     rename: (path, name) => call("rename", { path, name }),
     moveTo: (path, folder) => call("move_to", { path, folder }),
-    createChildNote: (parent, name) =>
-      call("create_child_note", { parent, name }),
+    newNoteTemplate: (place, documentType) =>
+      call("new_note_template", { place, documentType }),
+    folderSettings: (folder) => call("folder_settings", { folder }),
+    changeFolderSettings: (folder, changes) =>
+      call("change_folder_settings", { folder, changes }),
+    createChildNote: (parent, name, template, now, values) =>
+      call("create_child_note", { parent, name, template, now, values }),
     drawingConversion: (path, drawing) =>
       call("drawing_conversion", { path, drawing }),
     convertDrawing: (path, hash, drawing) =>
@@ -91,14 +117,22 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     writeProperties: (text, properties, documentType) =>
       call("write_properties", { text, properties, documentType }),
     trash: (path) => call("trash", { path }),
+    addClone: (path, place) => call("add_clone", { path, place }),
     removeClone: (path, parent) => call("remove_clone", { path, parent }),
     trashed: () => call("trashed"),
     restore: (path) => call("restore", { path }),
     resolveLink: (from, target) => call("resolve_link", { from, target }),
-    resolveParent: (from, target) => call("resolve_parent", { from, target }),
     linkTarget: (from, path) => call("link_target", { from, path }),
     noteHeadings: (path) => call("note_headings", { path }),
     listNotes: () => call("list_notes"),
+    listProperties: () => call("list_properties"),
+    propertyTypes: () => call("property_types"),
+    setPropertyType: (key, type) => call("set_property_type", { key, type }),
+    setPropertyHidden: (key, hidden) =>
+      call("set_property_hidden", { key, hidden }),
+    readDictionary: () => call("read_dictionary"),
+    addWord: (word) => call("add_word", { word }),
+    removeWord: (word) => call("remove_word", { word }),
     search: (query) => call("search", { query }),
     pendingText: (documentType) => call("pending_text", { documentType }),
     contentHash: (path) => call("content_hash", { path }),
@@ -124,6 +158,7 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
       }
     },
     openFile: (path) => call("open_file", { path }),
+    showInExplorer: (path) => call("show_in_explorer", { path }),
     renameRewrites: (path, name) => call("rename_rewrites", { path, name }),
     moveRewrites: (path, folder) => call("move_rewrites", { path, folder }),
     applyLinkRewrites: (rewrites) => call("apply_link_rewrites", { rewrites }),
@@ -184,28 +219,112 @@ export function createTauriTerminals(
       throw toClientError(error)
     }
   }
+  /** The channel for a terminal's events, and the bytes that came on it. */
+  function hear({ onData, onExit }: TerminalListener) {
+    const events = createChannel()
+    let received = 0
+    let waiting: { bytes: number; done: () => void } | undefined
+    // Set before the call: the shell's first output can beat its reply.
+    // oxlint-disable-next-line unicorn/prefer-add-event-listener
+    events.onmessage = (message) => {
+      if (!(message instanceof ArrayBuffer)) {
+        onExit(message.exit)
+        return
+      }
+      received += message.byteLength
+      onData(new Uint8Array(message))
+      if (waiting && received >= waiting.bytes) waiting.done()
+    }
+    /** Resolves once `bytes` came in all. */
+    const caughtUp = (bytes: number) =>
+      new Promise<void>((done) => {
+        if (received >= bytes) done()
+        else waiting = { bytes, done }
+      })
+    return { events, caughtUp }
+  }
+  function session(
+    id: number,
+    caughtUp: (bytes: number) => Promise<void>,
+  ): TerminalSession {
+    return {
+      id,
+      write: (data) => call("terminal_write", { id, data }),
+      resize: (width, height) =>
+        call("terminal_resize", { id, cols: width, rows: height }),
+      release: async () =>
+        caughtUp(await call<number>("terminal_release", { id })),
+      close: () => call("terminal_close", { id }),
+    }
+  }
   return {
-    async open({ cwd = "", cols, rows, onData, onExit }) {
+    async open({ cwd = "", cols, rows, ...listener }) {
+      const { events, caughtUp } = hear(listener)
+      const args = { cwd, cols, rows, events }
+      return session(await call<number>("terminal_open", args), caughtUp)
+    },
+    async take(id, listener) {
+      const { events, caughtUp } = hear(listener)
+      await call("terminal_take", { id, events })
+      return session(id, caughtUp)
+    },
+  }
+}
+
+/** What the shell tells of a script that runs: `Told` in
+ * `template_scripts/api.rs`. */
+type ScriptEvent =
+  | ({ event: "asked"; id: number } & ScriptQuestion)
+  | { event: "withdrawn"; id: number }
+
+/** Where those are heard: a Tauri `Channel`, or a test's own. */
+export type ScriptEventChannel = {
+  onmessage: (message: ScriptEvent) => void
+}
+
+/** Runs the scripts of templates in the shell (`template_scripts.rs`). */
+export function createTauriTemplateScripts(
+  invoke: Invoke = tauriInvoke,
+  createChannel: () => ScriptEventChannel = () => new Channel<ScriptEvent>(),
+): TemplateScriptHost {
+  async function call<T>(
+    command: string,
+    args?: Record<string, unknown>,
+  ): Promise<T> {
+    try {
+      return await invoke<T>(command, args)
+    } catch (error) {
+      throw toClientError(error)
+    }
+  }
+  // A page loaded anew must not take the number of a run from before.
+  let last = Date.now()
+  return {
+    commands: () => call("script_commands"),
+    setCommands: (commands) => call("set_script_commands", { commands }),
+    run(script, input, onQuestion) {
+      const run = ++last
       const events = createChannel()
-      // Set before the call: the shell's first output can beat its reply.
+      let shown: { id: number; gone: AbortController } | undefined
       // oxlint-disable-next-line unicorn/prefer-add-event-listener
       events.onmessage = (message) => {
-        if (message instanceof ArrayBuffer) onData(new Uint8Array(message))
-        else onExit(message.exit)
+        if (message.event === "withdrawn") {
+          if (shown?.id === message.id) shown.gone.abort()
+          return
+        }
+        const { event: _, id: question, ...asked } = message
+        const gone = new AbortController()
+        shown = { id: question, gone }
+        const answer = (text: string) =>
+          call<void>("answer_template_script", { run, question, answer: text })
+        onQuestion(asked, answer, gone.signal)
       }
-      const id = await call<number>("terminal_open", {
-        cwd,
-        cols,
-        rows,
-        events,
-      })
       return {
-        write: (data) => call("terminal_write", { id, data }),
-        resize: (width, height) =>
-          call("terminal_resize", { id, cols: width, rows: height }),
-        close: () => call("terminal_close", { id }),
+        outcome: call("run_template_script", { run, script, input, events }),
+        cancel: () => call("cancel_template_script", { run }),
       }
     },
+    approve: (approval) => call("approve_template_script", { approval }),
   }
 }
 
@@ -223,10 +342,16 @@ export async function pickFolderVault(
   }
 }
 
-/** The shell rejects with `{ code, message }` (`CommandError`). */
+/** The shell rejects with `{ code, message, text? }` (`CommandError`). */
 function toClientError(error: unknown): ClientError {
   if (typeof error === "object" && error !== null && "message" in error) {
-    const { code, message } = error as { code?: unknown; message: unknown }
+    const { code, message, text } = error as {
+      code?: unknown
+      message: unknown
+      text?: unknown
+    }
+    if (code === "Changed" && typeof text === "string")
+      return new FileChangedError(text)
     return new ClientError(
       typeof code === "string" && CODES.has(code)
         ? (code as ClientErrorCode)
@@ -261,5 +386,29 @@ export function createTauriSelectedFiles(
       return next
     },
     open: (id) => invoke("open_selected_file", { id }),
+    saveAs: (name, bytes) =>
+      invoke("save_file_as", { name, bytes: toBase64(bytes) }),
+  }
+}
+
+/**
+ * The printer of the desktop app, by the system it is on: WebKitGTK prints
+ * without a dialog, and WebView2 has one. WKWebView prints only a window's own
+ * page, so there is none on macOS.
+ */
+export function createTauriPagePrinter(
+  invoke: Invoke = tauriInvoke,
+  { userAgent }: Pick<Navigator, "userAgent"> = navigator,
+): PagePrinter | undefined {
+  if (/android/i.test(userAgent)) return undefined
+  if (/windows/i.test(userAgent)) return "dialog"
+  if (!/linux/i.test(userAgent)) return undefined
+  return async (page) => {
+    keepText(page)
+    await keepRowsWhole(page)
+    const links = markLinks(page)
+    return new Uint8Array(
+      await invoke<ArrayBuffer>("print_page", { html: htmlOf(page), links }),
+    )
   }
 }

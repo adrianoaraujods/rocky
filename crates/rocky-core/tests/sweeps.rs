@@ -410,14 +410,26 @@ async_test! {
 
     async fn the_first_sweep_tells_that_the_tree_got_clones() {
         let storage = Versioned::new(&[
-            ("Plain.typ", ""),
-            ("Ideas.typ", "/*---\nparents: [Plain]\n---*/\n"),
+            ("Ideas.typ", ""),
+            ("Work/.rocky.json", r#"{"items":["/Ideas.typ"]}"#),
         ]);
         let mut vault = Vault::open_listed(storage.clone()).await.unwrap();
         let listed = vault.tree();
 
         assert_eq!(vault.rescan().await.unwrap(), Some(IndexDelta::default()));
         assert_ne!(vault.tree(), listed);
+        assert_eq!(vault.rescan().await.unwrap(), None);
+    }
+
+    async fn the_first_sweep_tells_that_the_tree_got_icons() {
+        let storage = Versioned::new(&[("Ideas.typ", "/*---\nicon: map\n---*/\n")]);
+        let mut vault = Vault::open_listed(storage.clone()).await.unwrap();
+        let listed = vault.tree_revision();
+        assert_eq!(vault.tree().children[0].icon, None);
+
+        assert_eq!(vault.rescan().await.unwrap(), Some(IndexDelta::default()));
+        let changes = vault.tree_since(Some(&listed));
+        assert_eq!(changes.whole.unwrap().children[0].icon.as_deref(), Some("map"));
         assert_eq!(vault.rescan().await.unwrap(), None);
     }
 }

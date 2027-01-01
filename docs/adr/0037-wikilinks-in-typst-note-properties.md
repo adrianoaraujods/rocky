@@ -10,7 +10,7 @@ A property value in a Typst note can hold `[[Ideas]]`, as in a Markdown note (AD
 
 In the properties of a Typst note, a link that Rocky writes names a note without its extension (`[[Ideas]]` for `Ideas.typ`), as the note's `#link`s do. The unquoted `up: [[Ideas]]` is a list in a list, not a link, as in Markdown notes.
 
-In the panel of both kinds of note, typing `[[` always opens the note picker, whatever the workspace's setting for `[[` in the text: there it is what is stored, not a shortcut. It writes a wikilink, or in `parents` a plain name or path (ADR-0025).
+In the panel of both kinds of note, typing `[[` always opens the note picker, whatever the workspace's setting for `[[` in the text: there it is what is stored, not a shortcut. It writes a wikilink.
 
 Properties sit inside a comment, so the file still compiles anywhere, and one syntax for properties means one panel and one parser for both kinds of note. The cost is that a Typst note now has two ways to write a link, one in its properties and one in its body. The user accepted that for now, and plans to rework the Typst experience as a whole.
 

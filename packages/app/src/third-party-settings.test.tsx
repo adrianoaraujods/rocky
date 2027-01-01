@@ -260,14 +260,4 @@ describe("the settings tabs", () => {
       "When off, the brackets are ordinary text. In properties they always open it.",
     )
   })
-
-  it("name the command that already has a shortcut", async () => {
-    const { user } = setup({})
-    await user.click(await screen.findByRole("tab", { name: "Shortcuts" }))
-    await user.click(screen.getByLabelText("Left sidebar"))
-    await user.keyboard("{Control>}o{/Control}")
-    expect(screen.getByRole("alert").textContent).toBe(
-      "Ctrl+O is already assigned to Quick open.",
-    )
-  })
 })

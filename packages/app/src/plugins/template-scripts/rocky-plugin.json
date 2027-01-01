@@ -1,0 +1,17 @@
+{
+  "$schema": "../rocky-plugin.schema.json",
+  "id": "template-scripts",
+  "name": "Template scripts",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "platforms": ["desktop"],
+  "tier": "declarative",
+  "permissions": [],
+  "contributes": {
+    "documentTypes": [],
+    "tools": [],
+    "commands": [],
+    "keybindings": [],
+    "settings": []
+  }
+}

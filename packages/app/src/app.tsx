@@ -1,4 +1,4 @@
-import { isSelectedTypst, SelectedTypstTab } from "./selected-typst-tab.tsx"
+import { SelectedTypstTab } from "./selected-typst-tab.tsx"
 import { SelectedMarkdownTab } from "./selected-markdown-tab.tsx"
 import { writeSelectedText } from "./selected-text.ts"
 import { selectedFrameClient } from "./selected-frame-client.ts"
@@ -6,11 +6,11 @@ import { BookmarksPanel } from "./bookmarks-panel.tsx"
 import { EditorView } from "@codemirror/view"
 import {
   type Client,
+  type PagePrinter,
   type SelectedFilesHost,
-  ClientError,
   type Snippet,
+  type TemplateScriptHost,
   type TerminalHost,
-  type TreeNode,
   type VaultRef,
   type WebPageHost,
   type WindowHost,
@@ -25,7 +25,8 @@ import {
   recompileEffect,
   toFileOffset,
 } from "@rocky/editor"
-import type { Engine } from "@rocky/engine"
+import type { Engine, PdfExporter } from "@rocky/engine"
+import type { Spelling } from "@rocky/spelling"
 import { Button } from "@rocky/ui/components/button"
 import { SnippetStyles } from "@rocky/ui/components/snippet-styles"
 import { Toaster } from "@rocky/ui/components/sonner"
@@ -34,19 +35,24 @@ import {
   type CSSProperties,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
 } from "react"
 
+import { AppContexts } from "./app-contexts.tsx"
+import { useAppZoom } from "./app-zoom.tsx"
 import { BacklinksPanel } from "./backlinks-panel.tsx"
 import { CodeTab } from "./code-tab.tsx"
 import { FileFrame, type OpenFrame } from "./file-frame.tsx"
 import { ImageTab } from "./image-tab.tsx"
+import { PdfOutline } from "./pdf-outline.tsx"
 import { PdfTab } from "./pdf-tab.tsx"
-import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
+import { CommandDialog } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
 import { type LinkPlace, openDrawingLink } from "./drawing-link.ts"
+import { useSystemApps } from "./system-apps.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
   type LayoutAction,
@@ -54,12 +60,12 @@ import {
   type Panel,
   type SidebarEdge,
   type Tab,
+  type TabPlace,
   type ToolId,
   initialLayout,
-  isDrawingTab,
   layout,
   layoutPanels,
-  newTerminalTabId,
+  newNewTab,
   notePathOf,
   noteNameOf,
   SAMPLE_PATH,
@@ -73,21 +79,21 @@ import {
 import {
   isInternetShortcut,
   parseInternetShortcut,
-  serializeInternetShortcut,
 } from "./internet-shortcut.ts"
 import { noteLinkText } from "./link-text.ts"
 import { LinkPickerDialog } from "./link-picker-dialog.tsx"
-import { insertTable, writingEditor } from "./markdown-table.ts"
+import { writingEditor } from "./markdown-table.ts"
 import {
   restoreLayout,
   savedPaths,
+  savedWindows,
   serializeLayout,
   vaultPaths,
 } from "./layout-persist.ts"
 import { middleComfort, middleMinimum, minimumCss } from "./layout-size.ts"
 import { measureWindow } from "./measure-window.ts"
 import { missedChanges } from "./missed-changes.ts"
-import { PanelView, panelLabel } from "./panel-view.tsx"
+import { PanelView, panelLabel, pluginFileView } from "./panel-view.tsx"
 import { tabDetails } from "./tab-label.ts"
 import { isDrawingPath, isSpreadsheetPath } from "./paths.ts"
 import {
@@ -102,12 +108,12 @@ import {
   WEB_PAGE_PLUGIN_ID,
 } from "./plugins.ts"
 import { loadWithPdfjs, type PdfLoader } from "./pdf-document.ts"
+import { usePdfPlaces } from "./pdf-places.ts"
 import { indexPdfText, PDF_DOCUMENT_TYPE } from "./pdf-text-index.ts"
 import { BUILT_IN_FRAME_PAGES, type FramePages } from "./built-in-frames.ts"
 import { LinkCandidates } from "./link-candidates.tsx"
 import { ConvertDrawingDialog } from "./convert-drawing-dialog.tsx"
 import { useDrawingConversion } from "./use-drawing-conversion.ts"
-import { CloseWindowDialog } from "./close-window-dialog.tsx"
 import { type FrameSaves, PluginFrame } from "./plugin-frame.tsx"
 import {
   buildRegistry,
@@ -133,15 +139,14 @@ import {
   togglesWidth,
 } from "./sidebar-toggle.tsx"
 import { SidebarView } from "./sidebar-view.tsx"
-import { TabStrip } from "./tab-strip.tsx"
-import { NoteHistoryContext } from "./tab-toolbar.tsx"
+import { TabStrip, useFocusAfter } from "./tab-strip.tsx"
 import { TabDragOverlay } from "./tab-drag-overlay.tsx"
-import { droppedTab } from "./tab-drop.ts"
-import { cornerPanel, tilesAcross, topPanels, zoneTiling } from "./tiling.ts"
-import type { TerminalController } from "./terminal-controller.ts"
+import { droppedTab, type DropTarget } from "./tab-drop.ts"
+import { tilesAcross, zoneTiling } from "./tiling.ts"
+import { topRow } from "./top-row.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
-import { editableText, textWrites } from "./vault-text.ts"
+import { editableText, readVaultText, textWrites } from "./vault-text.ts"
 import { vaultWrites } from "./vault-writes.ts"
 import { PhoneBar, TabSheet } from "./phone-bar.tsx"
 import type { OpenEditor } from "./use-autosave.ts"
@@ -149,28 +154,49 @@ import {
   JUMP_AGAIN_MS,
   JUMP_WAIT_MS,
   type Jump,
+  putCursorAt,
   scrollToHeading,
   showMatch,
   typingElsewhere,
 } from "./jumps.ts"
-import { inTime, type KeptTab, keptText } from "./tab-problems.ts"
+import { type KeptTab, keptText } from "./tab-problems.ts"
 import { type Trail, withRename, withoutTrashed } from "./trail.ts"
 import { useLastVault } from "./use-last-vault.ts"
 import { useLeavingPage } from "./use-leaving-page.ts"
-import { useOpening } from "./use-opening.ts"
+import { PropertyAdds } from "./use-add-property.ts"
+import { ModeToggles } from "./use-mode-toggle.ts"
+import { placeIn, useOpening } from "./use-opening.ts"
+import { usePluginRegistry } from "./use-plugin-registry.ts"
+import { asksForLink } from "./use-shortcuts.ts"
+import { useWriting } from "./writing/use-writing.tsx"
 import { useStart } from "./use-start.ts"
 import { useTabSaves } from "./use-tab-saves.ts"
+import { useTerminals } from "./use-terminals.tsx"
 import { useVaultMoves } from "./use-vault-moves.ts"
 import { useVaultOpening } from "./use-vault-opening.tsx"
 import { type Opening, updateOpenings, type VaultMove } from "./vault-moves.ts"
+import { useClosing } from "./use-closing.tsx"
+import { useCommands } from "./use-commands.tsx"
+import { useInsertTemplate } from "./insert-template.tsx"
+import { useTemplateScripts } from "./template-scripts.tsx"
 import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { useEmbedPlugins } from "./use-embed-plugins.ts"
 import { useSheetPlaces } from "./use-sheet-places.ts"
+import { SpellingNotice, useSpellingLanguages } from "./spelling.tsx"
+import { useChangeIcon } from "./change-icon.tsx"
+import { useExportPdf } from "./export-pdf.ts"
+import { fileMenuActions } from "./file-menu.tsx"
+import type { NewTab } from "./new-tab-click.ts"
+import { useWebShortcut } from "./use-web-shortcut.ts"
+import { useHiddenFiles } from "./hidden-files.ts"
 import { useLinkPicker } from "./use-link-picker.ts"
 import { useOpenPath } from "./use-open-path.ts"
 import { usePhoneLayout } from "./use-phone-layout.ts"
 import { useTabDrag } from "./use-tab-drag.ts"
+import { useTabFiles } from "./use-tab-files.ts"
+import { useTabSplits } from "./use-tab-splits.ts"
+import { openDropped, useTreeDrop } from "./use-tree-drop.ts"
 import {
   TITLE_BAR_HEIGHT,
   TitleBar,
@@ -179,6 +205,21 @@ import {
   WindowControls,
 } from "./window-frame.tsx"
 import { ZoneView } from "./zone-view.tsx"
+import { OpenPages } from "./open-pages.ts"
+import { OpenTexts } from "./open-texts.ts"
+import { OpenViews } from "./open-views.ts"
+import { CarriedViews } from "./windows/carried-views.ts"
+import { type AppWindows, MAIN } from "./windows/messages.ts"
+import { useTabAcross } from "./windows/use-tab-across.ts"
+import { useTabMoves } from "./windows/use-tab-moves.tsx"
+import {
+  sidebarElsewhere,
+  useLastTab,
+  useLayoutElsewhere,
+  usePeers,
+  useWindows,
+} from "./windows/use-windows.ts"
+import { useWindowRecords } from "./windows/window-records.ts"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
 import type { SidebarActions } from "./vault-sidebar.tsx"
 
@@ -190,6 +231,15 @@ export type AppProps = {
    * Without one, no note is rendered.
    */
   engine?: Engine
+  /** Makes a Typst note a PDF; without it none can be exported. */
+  makePdf?: PdfExporter
+  /**
+   * How Markdown notes become PDFs. Without it, a browser's own dialog does,
+   * and elsewhere none can be exported.
+   */
+  pagePrinter?: PagePrinter
+  /** Checks the spelling of notes; without it nothing is underlined. */
+  spelling?: Spelling
   /**
    * The vault core, behind the transport each shell picks (the web app's
    * runs in a Web Worker). Without one, only the sample note is shown.
@@ -246,6 +296,8 @@ export type AppProps = {
    * a vault from a self-hosted server never offers one either.
    */
   terminals?: TerminalHost
+  /** Runs the scripts of templates (ADR-0042); only the desktop shell can. */
+  templateScripts?: TemplateScriptHost
   /**
    * Shows web pages in child webviews (issue #101); only the desktop shell
    * has one. Without it, or off the desktop, the web page plugin offers
@@ -257,21 +309,30 @@ export type AppProps = {
    * desktop shell has one.
    */
   appWindow?: WindowHost
+  /**
+   * The windows that can be opened on the vault, and what this one starts with
+   * when it is one of them (ADR-0046): `joinMain` gives it. Only the desktop
+   * shell has them.
+   */
+  windows?: AppWindows
 }
 
 /** How long a layout change waits for another before it is written. */
 const LAYOUT_SAVE_DELAY_MS = 300
 /** Files changed at once from which every open note renders again. */
 const MANY_CHANGES = 50
-const nothing = () => {}
 
 /** The built-in plugins whose pages hold links that Rocky opens. */
-const PAGES_WITH_LINKS = new Set(["excalidraw", "spreadsheet"])
+const BUILT_IN_PAGES = new Set(["excalidraw", "spreadsheet"])
 
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
 export function App({
-  initialTheme = systemTheme(),
+  windows,
+  initialTheme = windows?.joined?.theme ?? systemTheme(),
   engine,
+  makePdf,
+  pagePrinter,
+  spelling,
   client: vaultClient,
   pickVault,
   selectedFiles,
@@ -284,53 +345,44 @@ export function App({
   pdfLoader,
   framePages = BUILT_IN_FRAME_PAGES,
   terminals,
+  templateScripts,
   webPages,
   appWindow,
 }: AppProps) {
   const [writes] = useState(vaultWrites)
   const [missed] = useState(missedChanges)
-  const client = useMemo(
-    () => vaultClient && writes.through(missed.through(vaultClient)),
-    [writes, missed, vaultClient],
-  )
+  const peers = usePeers(windows)
+  const joined = windows?.joined
+  // The window with the sidebars, which alone opens vaults (ADR-0046).
+  const isMain = joined === undefined
+  const client = useMemo(() => {
+    const shared = vaultClient && (peers?.through(vaultClient) ?? vaultClient)
+    return shared && writes.through(missed.through(shared))
+  }, [writes, missed, vaultClient, peers])
   // The vault for the pages of plugins.
   const [frameWrites] = useState(textWrites)
   const frameClient = useMemo(
     () => client && frameWrites.through(client),
     [frameWrites, client],
   )
-  const { theme, toggleTheme } = useTheme(initialTheme)
+  const { theme, setTheme } = useTheme(initialTheme)
+  const appZoom = useAppZoom(appWindow)
   // The open vault's settings: the `[[` picker habit reaches the editor
   // through them (VaultSidebar reports them as they are read or changed).
   const [settings, setSettings] = useState<WorkspaceSettings>()
   // The folders of the vault's `.rocky/plugins/`, read once the vault allows
   // third-party plugins (ADR-0029); none before that.
   const [installed, setInstalled] = useState<InstalledPlugin[]>([])
-  // Every plugin Rocky knows in this vault, listed in the plugins tab; those
-  // that can run on this platform are the ones whose contributions count.
-  const knownPlugins = useMemo(
-    () => [
-      ...builtInPlugins,
-      ...installed.flatMap((plugin) => plugin.manifest ?? []),
-    ],
-    [builtInPlugins, installed],
+  const { knownPlugins, plugins, registry } = usePluginRegistry(
+    builtInPlugins,
+    installed,
+    platform,
+    settings,
   )
-  const plugins = useMemo(
-    () =>
-      knownPlugins.filter((plugin) => pluginAvailability(plugin, platform).ok),
-    [knownPlugins, platform],
-  )
-  // What the plugins that are on in this vault contribute: its tools,
-  // commands, keybindings and settings (ADR-0029).
-  const registry = useMemo(
-    () =>
-      buildRegistry(
-        plugins,
-        settings?.enabledPlugins,
-        settings?.sidebarShortcuts,
-      ),
-    [plugins, settings?.enabledPlugins, settings?.sidebarShortcuts],
-  )
+  const keybindings = useRef(registry.keybindings)
+  useEffect(() => {
+    keybindings.current = registry.keybindings
+  }, [registry.keybindings])
   // Web pages (issue #101) need the plugin on here, and a shell that shows
   // them: only the desktop one does.
   const webPagesOn =
@@ -344,8 +396,11 @@ export function App({
     theme,
   )
   const [layoutState, setLayoutState] = useState(() =>
-    initialLayout(buildRegistry(plugins, undefined).tools),
+    isMain
+      ? initialLayout(buildRegistry(plugins, undefined).tools)
+      : initialLayout([], newNewTab()),
   )
+  const records = useWindowRecords()
   const [trail, setTrail] = useState<Trail>({
     paths: [],
     at: -1,
@@ -369,11 +424,6 @@ export function App({
     },
     [],
   )
-  // What closing the window would lose, while the user is asked about it.
-  const [closing, setClosing] = useState<{
-    reasons: { tabId: string; text: string }[]
-    close: () => Promise<void>
-  }>()
   // Third-party plugins the vault no longer allows, for their pages that have
   // yet to save.
   const [disallowed, setDisallowed] = useState<readonly PluginManifest[]>([])
@@ -398,17 +448,6 @@ export function App({
   }>()
   // The vault that quick open has listed in full: its notes have been read.
   const listedVault = useRef<VaultRef>(undefined)
-  const [shortcut, setShortcut] = useState<{
-    url: string
-    folders?: CommandDialogEntry[]
-  }>()
-  const [commandsOpen, setCommandsOpen] = useState(false)
-  // Extra-tool commands return focus to their new tab, not the old panel's
-  // command trigger; restoring that trigger would move the layout focus back.
-  const extraToolCommand = useRef(false)
-  // A command that opens a field (a name in the tree, a formula) leaves focus
-  // there: restoring the palette's trigger would blur it, and cancel a name.
-  const fieldCommand = useRef(false)
   // Extra file trees join this already-open vault instead of opening another.
   const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
   const start = useStart(client)
@@ -432,6 +471,8 @@ export function App({
   const windowBody = useRef<HTMLDivElement>(null)
   // The tab a drop has just moved, until the layout shows it in its place.
   const dropped = useRef<Tab | undefined>(undefined)
+  const [modeToggles] = useState(() => new ModeToggles())
+  const [propertyAdds] = useState(() => new PropertyAdds())
   // Each panel's open text editor hands itself over through its own slot.
   const [saveSlots] = useState(
     () => new Map<string, { current: OpenEditor | undefined }>(),
@@ -447,56 +488,24 @@ export function App({
   const openings = useRef(new Set<Opening>())
   // What the tabs about to close, or be covered, wait for, by tab id.
   const leavings = useRef(new Map<string, Promise<boolean>>())
+  const openPathNow = useRef<string>(undefined)
   const sidebarActions = useRef<SidebarActions | undefined>(undefined)
+  useEffect(() => {
+    if (peers && !isMain)
+      sidebarActions.current = sidebarElsewhere(peers, openPathNow)
+  }, [peers, isMain])
   const nextTheme = theme === "dark" ? "light" : "dark"
+  const toggleTheme = useCallback(() => {
+    setTheme(nextTheme)
+    peers?.tell({ type: "theme", theme: nextTheme })
+  }, [nextTheme, peers, setTheme])
 
-  // Terminal tabs (issue #99). The shells and their xterm views belong to
-  // the app, not to the tab components: a tab dragged to another panel
-  // remounts its component and must keep its shell. A controller is made
-  // when its tab first renders and disposed when the tab leaves the layout.
-  // xterm loads on the first terminal, so the web build never carries it.
-  const terminalControllers = useRef(new Map<string, TerminalController>())
-  const [terminalKit, setTerminalKit] =
-    useState<typeof import("./terminal-kit.ts")>()
-  const hasTerminalTabs = layoutPanels(layoutState).some((panel) =>
-    panel.tabs.some((tab) => tab.content.type === "terminal"),
-  )
-  useEffect(() => {
-    if (!hasTerminalTabs || terminalKit) return
-    let cancelled = false
-    void import("./terminal-kit.ts").then((kit) => {
-      if (!cancelled) setTerminalKit(kit)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [hasTerminalTabs, terminalKit])
-  useEffect(() => {
-    const live = new Set(
-      layoutPanels(layoutState).flatMap((panel) =>
-        panel.tabs
-          .filter((tab) => tab.content.type === "terminal")
-          .map((tab) => tab.id),
-      ),
-    )
-    for (const [id, controller] of terminalControllers.current) {
-      if (live.has(id)) continue
-      controller.dispose()
-      terminalControllers.current.delete(id)
-    }
-  }, [layoutState])
-  useEffect(() => {
-    for (const controller of terminalControllers.current.values()) {
-      controller.setTheme(theme)
-    }
-  }, [theme])
-  useEffect(() => {
-    const controllers = terminalControllers.current
-    return () => {
-      for (const controller of controllers.values()) controller.dispose()
-      controllers.clear()
-    }
-  }, [])
+  const terminalTabs = useTerminals({
+    host: terminals,
+    layout: layoutState,
+    theme,
+  })
+  const [carriedViews] = useState(() => new CarriedViews())
 
   /** Whether the plugin `id` may run in this vault. */
   const pluginOn = (id: string) =>
@@ -531,6 +540,7 @@ export function App({
       tools: readonly RegisteredTool[],
       known: readonly PluginManifest[],
     ): void => {
+      if (!isMain) return
       const ids = new Set(
         known.flatMap(({ contributes }) =>
           (contributes.tools ?? []).map(({ id }) => id),
@@ -547,8 +557,12 @@ export function App({
       )
       dispatch({ type: "syncTools", tools, except })
     },
-    [dispatch],
+    [dispatch, isMain],
   )
+
+  // Goes up when the vault's content changes, or what search finds in it, so
+  // the tools that list it read it again.
+  const [contentRevision, setContentRevision] = useState(0)
 
   /**
    * Applies vault settings: a plugin just turned on gets its tools on their
@@ -557,6 +571,7 @@ export function App({
    */
   function settingsChanged(changed: WorkspaceSettings) {
     setSettings(changed)
+    setContentRevision((revision) => revision + 1)
     // Without the vault's leave, its plugins contribute nothing and lose
     // their tabs, whichever of them were on.
     const allowed = changed.allowThirdPartyPlugins === true
@@ -606,6 +621,7 @@ export function App({
   // The vault's third-party plugins are read when it allows them, and again
   // when it is opened (a switch toggled or a vault switched changes
   // `settings`). A plugin turned on already (a synced vault) gets its tools.
+  useSpellingLanguages(spelling, settings)
   // The workspace settings as they are now, for the stable link hosts.
   const settingsRef = useRef<WorkspaceSettings | undefined>(settings)
   useEffect(() => {
@@ -621,7 +637,7 @@ export function App({
       pdfRun.current.cancelled = true
       const run = { cancelled: false }
       pdfRun.current = run
-      if (!client || !current) return
+      if (!client || !current || !isMain) return
       const wanted =
         current["pdf.indexText"] === true &&
         pluginEnabled(current.enabledPlugins, "pdf") &&
@@ -638,7 +654,7 @@ export function App({
         console.warn(`PDF text could not be indexed: ${String(cause)}`)
       })
     },
-    [client, plugins, pdfLoader],
+    [client, plugins, pdfLoader, isMain],
   )
   useEffect(() => {
     syncPdfText(settings)
@@ -678,37 +694,37 @@ export function App({
   // `layoutBaseline` is the text last read from or written to the open vault's
   // layout file; it is undefined until that vault's layout has been restored,
   // so nothing is saved before then, and nothing is written for a vault whose
-  // layout has not changed since it was opened. `layoutPending` is a change
-  // waiting for its debounce.
+  // layout has not changed since it was opened. The main window writes those of
+  // the others along with its own.
   const layoutBaseline = useRef<string>(undefined)
-  const layoutPending = useRef<string>(undefined)
   const restoreRun = useRef(0)
+  const keepLayoutElsewhere = useLayoutElsewhere(peers, isMain)
+  const { now: recordsNow } = records
 
   const flushLayout = useCallback(async () => {
-    const text = layoutPending.current
-    layoutPending.current = undefined
-    if (text === undefined || text === layoutBaseline.current || !client) {
+    if (layoutBaseline.current === undefined || !client) return
+    const besides = recordsNow().map(({ window }) => window)
+    const text = serializeLayout(layoutRef.current, besides)
+    if (text === layoutBaseline.current) return
+    layoutBaseline.current = text
+    if (!isMain) {
+      keepLayoutElsewhere(text)
       return
     }
-    layoutBaseline.current = text
     try {
       await client.writeLayout(text)
     } catch (cause) {
       setNotice(`The layout could not be saved: ${String(cause)}`)
     }
-  }, [client])
+  }, [client, isMain, keepLayoutElsewhere, recordsNow, setNotice])
 
   useEffect(() => {
     if (layoutBaseline.current === undefined) return
-    const text = serializeLayout(layoutState)
-    if (text === layoutBaseline.current) {
-      layoutPending.current = undefined
+    if (serializeLayout(layoutState, records.saved) === layoutBaseline.current)
       return
-    }
-    layoutPending.current = text
     const timer = setTimeout(() => void flushLayout(), LAYOUT_SAVE_DELAY_MS)
     return () => clearTimeout(timer)
-  }, [layoutState, flushLayout])
+  }, [layoutState, records.saved, flushLayout])
 
   /**
    * Replaces the layout with the one the vault just opened was left with:
@@ -722,10 +738,9 @@ export function App({
     if (!client) return
     const run = ++restoreRun.current
     layoutBaseline.current = undefined
-    layoutPending.current = undefined
-    let text: string | null = null
+    let text: string | null = joined?.layout ?? null
     try {
-      text = await client.readLayout()
+      if (isMain) text = await client.readLayout()
     } catch {
       // An unreadable layout file gives the default layout, as a missing one.
     }
@@ -787,41 +802,52 @@ export function App({
       pluginEnabled: (id) =>
         pluginEnabled(enabledPlugins, id) &&
         restorePlugins.some((plugin) => plugin.id === id),
-      tools: buildRegistry(restorePlugins, enabledPlugins).tools,
+      tools: isMain ? buildRegistry(restorePlugins, enabledPlugins).tools : [],
     })
     const restoredText = serializeLayout(restored)
-    layoutBaseline.current = restoredText
-    // A layout equal to the one showing keeps it, so a vault without a layout
-    // file does not remount the tools (and the tree that opened the vault).
-    if (restoredText !== serializeLayout(layoutRef.current)) {
-      setLayoutState(restored)
-    }
+    const besides = savedWindows(text)
+    records.restored(besides)
+    layoutBaseline.current = serializeLayout(restored, besides)
+    // A window whose files are partly gone has another layout by now.
+    if (!isMain) keepLayoutElsewhere(restoredText)
+    // The sample note is for when no vault is open. A layout equal to the rest of
+    // the one showing keeps it, so a vault without a layout file does not remount
+    // the tools (and the tree that opened the vault).
+    const leaveSample = { type: "closeTab", tabId: SAMPLE_TAB_ID } as const
+    if (
+      restoredText === serializeLayout(layout(layoutRef.current, leaveSample))
+    )
+      dispatch(leaveSample)
+    else setLayoutState(restored)
   }
 
-  const tabDrag = useTabDrag({
+  const measureNow = () =>
+    windowBody.current
+      ? measureWindow(
+          windowBody.current,
+          narrow
+            ? { drawer: phone.drawer, shown: phone.shownPanelId }
+            : undefined,
+          !isMain,
+        )
+      : undefined
+  const treeDrop = useTreeDrop({
     state: layoutState,
     tools: shownTools,
-    measure: () =>
-      windowBody.current
-        ? measureWindow(
-            windowBody.current,
-            narrow
-              ? { drawer: phone.drawer, shown: phone.shownPanelId }
-              : undefined,
-          )
-        : undefined,
-    onDrop: (target, tab) => {
-      dropped.current = tab
-      // The drop's preview was already in the drawer's place.
-      if (narrow && target.drawer) phone.openDrawer(target.drawer, true)
-      else phone.close()
-      void Promise.resolve(layoutDispatch(target.action)).then((moved) => {
-        // Kept where it is, so there is nothing to focus.
-        if (!moved && dropped.current === tab) dropped.current = undefined
-      })
-    },
+    measure: measureNow,
+    opensInTab: (path) =>
+      opensHere(path) || (webPagesOn && isInternetShortcut(path)),
+    onDrop: (items, target) =>
+      void openDropped(items, target, {
+        openPath,
+        turn,
+        layoutDispatch,
+        focusAfter,
+        closeCover,
+        openDrawer: (edge) => phone.openDrawer(edge, true),
+        setNotice,
+      }),
   })
-  const draggedTabId = tabDrag.drag?.tab.id
 
   // A dropped tab takes the keyboard focus once it is in its new panel, which
   // for a drawing is only after its frame has saved.
@@ -837,20 +863,6 @@ export function App({
       ?.focus()
   }, [dropped, layoutState])
 
-  // Base UI closes the palette before React has rendered the new tool. Wait
-  // for that commit, then focus its tab without restoring the old trigger.
-  // `layoutState` is a trigger, not read: the effect reruns on every commit.
-  useEffect(() => {
-    if (commandsOpen || !extraToolCommand.current) return
-    extraToolCommand.current = false
-    document
-      .querySelector<HTMLElement>(
-        '[data-focused="true"] [role="tab"][aria-selected="true"]',
-      )
-      ?.focus()
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies
-  }, [commandsOpen, layoutState])
-
   // The focused note's path as it stands, for rendering: the sidebar's
   // backlinks tool reads it, so it follows the focused tab as it changes.
   const focusedPanel = layoutPanels(layoutState).find(
@@ -860,10 +872,25 @@ export function App({
     (tab) => tab.id === focusedPanel.activeTabId,
   )
   const focusedPath = (focusedTab ? notePathOf(focusedTab) : undefined) ?? ""
+  /** The view a plugin declares for one of its document types. */
+  const documentView = (pluginId: string, documentType: string) =>
+    plugins
+      .find((plugin) => plugin.id === pluginId)
+      ?.contributes.documentTypes.find(
+        (candidate) => candidate.id === documentType,
+      )?.view
   const focusedMarkdown =
     focusedTab?.content.type === "plugin-file" &&
     focusedTab.content.documentType === "markdown"
+  const focusedText =
+    (focusedTab?.content.type === "note" && focusedTab.id !== SAMPLE_TAB_ID) ||
+    (focusedTab?.content.type === "plugin-file" &&
+      focusedTab.content.documentType === "markdown" &&
+      !focusedTab.content.file.outside)
   const openFilePath = useOpenPath(layoutState)
+  useEffect(() => {
+    openPathNow.current = openFilePath
+  }, [openFilePath])
   // The note "Open note as source" would show raw: the focused panel's note,
   // not the built-in sample, which is no file in the vault.
   const sourceTarget: OpenedPluginFile | undefined =
@@ -960,8 +987,23 @@ export function App({
     frameLinkStates,
     vaultFor,
   } = useLinkPicker(clientRef, writes, setNotice)
+  const ownHiddenFiles = useHiddenFiles({
+    client,
+    vault: openVaultRef,
+    settings,
+    setSettings,
+    setNotice,
+  })
+  const hiddenFiles =
+    peers && !isMain
+      ? {
+          ...ownHiddenFiles,
+          toggle: () => peers.tell({ type: "toggle-hidden-files" }, MAIN),
+        }
+      : ownHiddenFiles
   const [embeds] = useState(sheetEmbeds)
   const [linkPickerHost] = useState<LinkPickerHost>(() => ({
+    isKey: (event) => asksForLink(event, keybindings.current),
     open: ({ selection, insert }) => {
       const from = focusedNotePath()
       openPicker({
@@ -980,13 +1022,14 @@ export function App({
   // link built the same way as one the picker chose. The host is stable, so
   // the editor reads the layout and the client as they are at the drop.
   const [linkDropHost] = useState<LinkDropHost>(() => ({
-    drop: (request) => {
-      void buildLinkText(
-        focusedNotePath(),
-        request.path,
-        request.selection,
+    drop: ({ paths, selection, view, insert }) => {
+      // The note it is dropped on, which need not be the focused one.
+      const from = views.current.pathOf(view) ?? focusedNotePath()
+      const text = paths.length === 1 ? selection : ""
+      void Promise.all(
+        paths.map((path) => buildLinkText(from, path, text)),
       ).then(
-        (text) => request.insert(text),
+        (links) => insert(links.join(" ")),
         (cause: unknown) =>
           setNotice(`The link could not be made: ${String(cause)}`),
       )
@@ -995,9 +1038,9 @@ export function App({
   const [linkPicker] = useState<LinkPickerController>(() =>
     linkPickerController(linkPickerHost),
   )
-  // The open notes' editor views, by vault path (issue #68): a save
-  // re-renders the open notes that use the saved one.
-  const views = useRef(new Map<string, EditorView>())
+  // The open notes' editor views (issue #68): a save re-renders the open notes
+  // that use the saved one.
+  const views = useRef(new OpenViews())
   // A heading link or a search result can open a note whose editor has not
   // mounted yet. Keep where to go in it until that editor reports its view
   // (issue #63).
@@ -1011,9 +1054,6 @@ export function App({
     path: string
     act: (view: EditorView) => void
   }>(undefined)
-  // Notes whose editor is there but out of sight, behind their drawing: what
-  // is asked of them is not kept for when it shows.
-  const coveredNotes = useRef(new Set<string>())
   const focusedTabId = focusedTab?.id
   useEffect(
     () => () => {
@@ -1030,11 +1070,14 @@ export function App({
     }, JUMP_AGAIN_MS)
   }, [])
   const reportView = useCallback(
-    (view: EditorView | null, path: string, covered = false) => {
-      if (covered) coveredNotes.current.add(path)
-      else coveredNotes.current.delete(path)
+    (
+      panelId: string,
+      view: EditorView | null,
+      path: string,
+      covered = false,
+    ) => {
+      views.current.report(panelId, path, view, covered)
       if (view) {
-        views.current.set(path, view)
         const pending = pendingJump.current
         // Markdown notes report the same view again with every edit.
         if (pending?.path === path && pending.view !== view)
@@ -1048,7 +1091,7 @@ export function App({
           awaitingEditor.current = undefined
           waiting.act(view)
         }
-      } else views.current.delete(path)
+      }
     },
     [visitNow],
   )
@@ -1064,7 +1107,7 @@ export function App({
         const readers = await engine.invalidate(paths.map((path) => "/" + path))
         // Another vault was opened, and none of its notes show yet.
         if (paths.includes("")) return
-        const shown = () => [...views.current.keys()]
+        const shown = () => views.current.paths()
         const stale = async () => {
           // After a sync or a checkout, rendering the few open notes again is
           // quicker than asking about each of thousands of files.
@@ -1077,7 +1120,8 @@ export function App({
           return openDependents([...dependents.flat(), ...readers], shown())
         }
         for (const p of await stale()) {
-          views.current.get(p)?.dispatch({ effects: recompileEffect.of(null) })
+          for (const view of views.current.all(p))
+            view.dispatch({ effects: recompileEffect.of(null) })
         }
       } catch (cause) {
         console.warn(`The dependents could not be refreshed: ${String(cause)}`)
@@ -1093,10 +1137,6 @@ export function App({
       ),
     [writes, refreshDependents],
   )
-
-  // Goes up when the vault's content changes, so the tools that list it read
-  // it again.
-  const [contentRevision, setContentRevision] = useState(0)
 
   // A tab saved `text`: another one with the same file takes the change, and
   // keeps the edits it has yet to save.
@@ -1165,18 +1205,24 @@ export function App({
   /** Has the tab of the note at `path`, if any, take its text as it is now. */
   const rereadNote = useCallback(
     async (path: string) => {
-      const text = await client?.readNote(path)
-      if (text === undefined) return
+      if (!client) return
+      const read = (at: string) => client.readNote(at)
+      const editors = [...saveSlots.values()].flatMap(({ current }) =>
+        current?.path() === path ? current : [],
+      )
+      // An editor keeps the edits it has yet to save.
+      const texts = await Promise.all(editors.map((one) => one.reread(read)))
+      const text = texts.at(-1) ?? (await read(path))
       updateOpenings(openings.current, path, text)
-      dispatch({ type: "updateNoteText", path, text })
+      dispatch({ type: "noteRewritten", path, text, of: "edits" })
     },
-    [client, dispatch],
+    [client, dispatch, saveSlots],
   )
 
   // The watcher's sweep (issue #60): an open note that changed outside
   // Rocky takes the new text; a note that was deleted closes, as trashed
   // ones do. The tree refreshes itself in `VaultSidebar`.
-  const watching = openVaultRef !== undefined || changing
+  const watching = openVaultRef !== undefined || changing || !isMain
   const catchUpRef = useRef<() => Promise<void>>(async () => {})
   useEffect(() => {
     // From before the vault is read, so that no change after that is missed.
@@ -1208,7 +1254,8 @@ export function App({
         const isOpen =
           layoutPanels(layoutRef.current).some((panel) =>
             panel.tabs.some(
-              (tab) => tab.id === path && tab.content.type === "note",
+              ({ content }) =>
+                content.type === "note" && content.note.path === path,
             ),
           ) ||
           // A Typst note on its way to a tab.
@@ -1265,8 +1312,18 @@ export function App({
    * stays mounted, on a phone too, so the last one mounted may be another.
    */
   function focusedView(): EditorView | undefined {
-    return views.current.get(focusedPath || SAMPLE_PATH)
+    return views.current.get(
+      focusedPath || SAMPLE_PATH,
+      layoutState.focusedPanelId,
+    )
   }
+
+  /**
+   * Whether the focused panel's note has its editor out of sight, behind its
+   * drawing: what is asked of it is not kept for when it shows.
+   */
+  const isCovered = () =>
+    views.current.covered(focusedPath, layoutState.focusedPanelId)
 
   /** Whether the focused panel shows a note to write in, or is about to. */
   const showsNote =
@@ -1277,7 +1334,7 @@ export function App({
   function withFocusedView(act: (view: EditorView) => void) {
     const view = focusedView()
     if (view) act(view)
-    else if (showsNote && !coveredNotes.current.has(focusedPath))
+    else if (showsNote && !isCovered())
       awaitingEditor.current = {
         tabId: focusedTabId,
         path: focusedPath || SAMPLE_PATH,
@@ -1294,7 +1351,6 @@ export function App({
 
   const showQuickOpen = useCallback(() => {
     if (!client) return
-    setCommandsOpen(false)
     closePicker()
     setCandidates(undefined)
     setNotice(undefined)
@@ -1316,60 +1372,14 @@ export function App({
       })
       setNotice(`The vault's notes could not be read: ${String(cause)}`)
     })
-  }, [client, openVaultRef, closePicker])
+  }, [client, openVaultRef, closePicker, setNotice, setQuickOpen])
 
-  const showCommands = useCallback(() => {
-    extraToolCommand.current = false
+  const closeOthers = useCallback(() => {
     setQuickOpen(undefined)
     closePicker()
     setCandidates(undefined)
-    fieldCommand.current = false
-    setCommandsOpen(true)
-  }, [closePicker])
-
-  // Keybindings the plugins contribute (ADR-0029; Rocky's own are the core
-  // plugin's: Ctrl+O quick open, Ctrl+P commands, Ctrl+B sidebar, with Cmd on
-  // macOS). Listening at the window means they also work while CodeMirror has
-  // focus; preventing a match's default keeps, for instance, the browser's
-  // Print dialog closed for Ctrl+P. Editor-scoped keys are the editor's own.
-  const runCommandRef = useRef<(runs: string, event?: KeyboardEvent) => void>(
-    () => {},
-  )
-  useEffect(() => {
-    runCommandRef.current = runCommand
-  })
-  useEffect(() => {
-    const bindings = registry.keybindings.filter(
-      (binding) => binding.scope === "app",
-    )
-    function onKeyDown(event: KeyboardEvent) {
-      if (changingNow.current) return
-      if (!(event.ctrlKey || event.metaKey)) return
-      // Behind the sign-in screen, the app is out of use.
-      if (windowBody.current?.closest("[inert]")) return
-      // A shell in a terminal owns Ctrl+P, Ctrl+B and the rest; only the
-      // Shift combinations (which shells don't use) reach the app.
-      if (
-        !event.shiftKey &&
-        event.target instanceof Element &&
-        event.target.closest("[data-terminal]")
-      ) {
-        return
-      }
-      const key = event.key.toLowerCase()
-      const binding = bindings.find((candidate) => {
-        const parts = candidate.key.toLowerCase().split("+")
-        return (
-          parts.at(-1) === key &&
-          parts.includes("shift") === event.shiftKey &&
-          parts.includes("alt") === event.altKey
-        )
-      })
-      if (binding) runCommandRef.current(binding.runs, event)
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [registry.keybindings, windowBody, changingNow])
+  }, [closePicker, setQuickOpen])
+  const focusAfter = useFocusAfter(layoutState)
 
   /** The save slot of `panelId`, made on first use. */
   const saves = useTabSaves({
@@ -1391,19 +1401,19 @@ export function App({
   const {
     anyUnsaved,
     enterFields,
-    flushPages,
-    flushFor,
-    keep,
     layoutDispatch,
     registerFrame,
     registerFrameSaves,
     registerSelectedFrame,
-    saveAll,
     saveSlot,
     settleSaves,
   } = saves
   const sheetPlaces = useSheetPlaces(openFrames, registerFrame)
-  const { whileMoving } = useVaultMoves({
+  const [openTexts] = useState(() => new OpenTexts())
+  const [openPages] = useState(() => new OpenPages())
+  const [fileTrees] = useState(() => new Set<() => void>())
+  const pdfPlaces = usePdfPlaces(layoutState)
+  const { whileMoving: whileMovingHere } = useVaultMoves({
     client,
     engine,
     layoutRef,
@@ -1427,30 +1437,113 @@ export function App({
     syncPdfText: () => syncPdfText(settingsRef.current),
     saves,
   })
-  const { activateTab, go, open, openPluginFile, openSource, turn } =
-    useOpening({
-      client,
-      layoutRef,
-      moving,
-      openings,
-      leavings,
-      trail,
-      setTrail,
-      saves,
-      closeCover,
-      closeVault,
-      clearMessages: () => {
-        setCandidates(undefined)
-        setNotice(undefined)
-      },
-      typeOf,
-      setNotice,
+  const closing = useClosing({ saves, flushLayout, appWindow, peers, isMain })
+  const { closeWindow, leave } = closing
+  const windowing = useWindows({
+    peers,
+    joined,
+    client,
+    writes,
+    records,
+    vault: openVaultRef,
+    settings,
+    theme,
+    moving,
+    saves,
+    whileMoving: whileMovingHere,
+    sidebarActions,
+    setTheme,
+    onSettings: settingsChanged,
+    onScriptCommands: () => scripts.readCommands(),
+    typeOf,
+    showTool,
+    newTool: (toolId) => void layoutDispatch({ type: "openExtraTool", toolId }),
+    toggleHiddenFiles: hiddenFiles.toggle,
+    saveForLeaving: async () =>
+      (await closing.saveWindow()).map(({ text }) => text),
+    onTabMove: (message, from) => tabMoves.answer(message, from),
+    onTabDrag: (message, from) => tabAcross.hear(message, from),
+    setNotice,
+  })
+  // What changes files has the tabs of every window save and follow.
+  const { flushFor, flushToCopy, flushPages } = windowing.everywhere
+  const whileMoving = windowing.whileAllMove
+  const opener = useOpening({
+    client,
+    layoutRef,
+    moving,
+    openings,
+    leavings,
+    trail,
+    setTrail,
+    saves,
+    closeCover,
+    closeVault,
+    clearMessages: () => {
+      setCandidates(undefined)
+      setNotice(undefined)
+    },
+    typeOf,
+    setNotice,
+  })
+
+  const { activateTab, go, open, openPluginFile, openSource, turn } = opener
+  const tabMoves = useTabMoves({
+    peers,
+    joined,
+    layoutRef,
+    tools: shownTools,
+    moving,
+    saves,
+    terminals: terminalTabs,
+    pdfPlaces,
+    views: carriedViews,
+    openMoved: opener.openMoved,
+    openWindow: windowing.openWindow,
+    focusAfter,
+    setNotice,
+  })
+  const onDropTab = (target: DropTarget, tab: Tab) => {
+    dropped.current = tab
+    // The drop's preview was already in the drawer's place.
+    if (narrow && target.drawer) phone.openDrawer(target.drawer, true)
+    else phone.close()
+    void Promise.resolve(layoutDispatch(target.action)).then((moved) => {
+      // Kept where it is, so there is nothing to focus.
+      if (!moved && dropped.current === tab) dropped.current = undefined
     })
+  }
+  const tabAcross = useTabAcross({
+    peers,
+    state: layoutState,
+    tools: shownTools,
+    zoom: appZoom?.zoom ?? 1,
+    measure: measureNow,
+    windowBody,
+    tabMoves,
+    onOwnDrop: onDropTab,
+    onArrive: (target, arrived) => {
+      if (!arrived) closeCover()
+      else if (target.drawer) phone.openDrawer(target.drawer, true)
+    },
+    setNotice,
+  })
+  const tabDrag = useTabDrag({
+    state: layoutState,
+    tools: shownTools,
+    measure: measureNow,
+    onDrop: onDropTab,
+    across: tabAcross.across,
+  })
+  const draggedTabId = tabDrag.drag?.tab.id
+
+  const { shortcut, chooseShortcutFolder, saveShortcut, dropShortcut } =
+    useWebShortcut({ client, sidebarActions, setNotice })
 
   const conversion = useDrawingConversion({
     client,
     moving,
-    saves,
+    saves: { ...saves, ...windowing.everywhere },
     whileMoving,
     async onConverted(from, to) {
       // First, so that it takes the panel of the original.
@@ -1470,6 +1563,9 @@ export function App({
     )
   }
 
+  /** Whether a tab can show the file at `path`. */
+  const opensHere = (path: string) => path.endsWith(".typ") || !!typeOf(path)
+
   /** Shows the picker instead of the vault Rocky is still starting on. */
   function leaveStart() {
     start.leave()
@@ -1479,14 +1575,19 @@ export function App({
     if (narrow) showTool("files")
   }
 
-  /** Leaves the open vault, whose tabs are saved, for the start page. */
-  async function closeVault() {
+  /**
+   * Leaves the open vault, whose tabs are saved, for the start page. False when
+   * the user would rather keep it, for what another window could not save.
+   */
+  async function closeVault(): Promise<boolean> {
+    if (!(await closing.othersMayClose())) return false
     // The closing vault keeps the layout it was left with; the next one
     // starts from the default until its own is restored.
     await flushLayout()
     restoreRun.current += 1
     layoutBaseline.current = undefined
-    setShortcut(undefined)
+    await windowing.closeOthers()
+    dropShortcut()
     setOpenVaultRef(undefined)
     setSettings(undefined)
     setSnippets([])
@@ -1495,64 +1596,11 @@ export function App({
     setToolsLeft([])
     setTrail({ paths: [], at: -1 })
     setLayoutState(initialLayout(buildRegistry(plugins, undefined).tools))
-  }
-
-  function chooseShortcutFolder(url: string) {
-    if (!client) return
-    const request = { url }
-    setShortcut(request)
-    setNotice(undefined)
-    void client.tree().then(
-      (tree) => {
-        const folders: CommandDialogEntry[] = []
-        function addFolder(node: TreeNode) {
-          if (node.kind !== "folder") return
-          folders.push({ id: node.path, label: node.path || "Vault root" })
-          node.children.forEach(addFolder)
-        }
-        addFolder(tree)
-        setShortcut((current) =>
-          current === request ? { url, folders } : current,
-        )
-      },
-      (cause: unknown) => {
-        setShortcut((current) => (current === request ? undefined : current))
-        setNotice(`The vault folders could not be read: ${String(cause)}`)
-      },
-    )
-  }
-
-  async function saveShortcut(folder: string, url: string) {
-    setShortcut(undefined)
-    if (!client) return
-    const contents = serializeInternetShortcut(url)
-    if (!contents) return
-    const host = new URL(url).hostname
-      .replace(/[^a-z0-9.-]/gi, "_")
-      .slice(0, 120)
-    const stem = `Web page - ${host}`
-    try {
-      for (let attempt = 1; attempt <= 100; attempt++) {
-        const suffix = attempt === 1 ? "" : ` ${attempt}`
-        try {
-          await client.createFile(folder, `${stem}${suffix}.url`, contents)
-        } catch (cause) {
-          if (cause instanceof ClientError && cause.code === "AlreadyExists") {
-            continue
-          }
-          throw cause
-        }
-        await sidebarActions.current?.refreshTree()
-        return
-      }
-      setNotice("No available filename for the web shortcut")
-    } catch (cause) {
-      setNotice(`The web shortcut could not be saved: ${String(cause)}`)
-    }
+    return true
   }
 
   /** Opens a vault shortcut from the tree, a path link or another tool. */
-  async function openShortcut(path: string) {
+  async function openShortcut(path: string, at?: TabPlace, shown?: () => void) {
     if (!client) return
     setCandidates(undefined)
     setNotice(undefined)
@@ -1565,7 +1613,7 @@ export function App({
       }
       if (webPagesOn) {
         closeCover()
-        layoutDispatch({ type: "openWebPage", url })
+        await layoutDispatch({ type: "openWebPage", url, at }, shown)
       } else if (openExternal) {
         await openExternal(url)
       } else {
@@ -1583,12 +1631,12 @@ export function App({
    */
   async function openPath(
     path: string,
-    newTab = false,
+    newTab: NewTab = false,
     own = turn(newTab),
   ): Promise<boolean> {
     if (!client) return false
     if (isInternetShortcut(path)) {
-      await openShortcut(path)
+      await openShortcut(path, placeIn(newTab), own.shown)
       return false
     }
     const documentType = typeOf(path)
@@ -1618,6 +1666,14 @@ export function App({
     return open({ path, name }, newTab, own)
   }
 
+  /** Has `jump` made in the note that is about to open. */
+  function waitForEditor(jump: Jump) {
+    pendingJump.current = jump
+    setTimeout(() => {
+      if (pendingJump.current === jump) pendingJump.current = undefined
+    }, JUMP_WAIT_MS)
+  }
+
   /** Opens the note at `path` and goes to a place in it, when given one. */
   async function openAt(
     path: string,
@@ -1642,7 +1698,7 @@ export function App({
     // An already-open editor does not report its view again, so jump now; a
     // newly opened one jumps in `reportView` once it has mounted. So does one
     // about to replace the open one, as the note is read again.
-    const view = views.current.get(path)
+    const view = views.current.get(path, layoutRef.current.focusedPanelId)
     if (view && jump.view !== view) visitNow(jump, view)
     setTimeout(drop, JUMP_WAIT_MS)
   }
@@ -1697,6 +1753,8 @@ export function App({
   function followRename(from: string, to: string) {
     if (!client) return
     setTrail((current) => withRename(current, from, to))
+    pdfPlaces.renamed(from, to)
+    tabMoves.renamed(from, to)
     dispatch({ type: "renamePath", from, to })
   }
 
@@ -1712,331 +1770,249 @@ export function App({
     }
   }
 
+  /** Whether the zone that has the tab can be seen. */
+  function zoneShows(tabId: string): boolean {
+    const edge = tabSidebarEdge(layoutRef.current, tabId)
+    if (!edge) return true
+    return narrow
+      ? phone.drawer === edge
+      : layoutRef.current.sidebars[edge]?.collapsed === false
+  }
+
   /**
    * Shows a sidebar tool, expanding the sidebar or drawer when necessary, and
    * then runs `then`: not when an edit that cannot be saved is in its place.
    */
-  function showTool(toolId: ToolId, then: () => void = nothing) {
+  function showTool(toolId: ToolId, then?: () => void) {
+    if (peers && !isMain) {
+      // What `then` does, the main window does with its tool.
+      if (then) then()
+      else peers.tell({ type: "tool", toolId, extra: false }, MAIN)
+      return
+    }
     const shown = layoutDispatch({ type: "activateSidebarTool", toolId })
-    if (shown === true) then()
-    else void shown.then((done) => done && then())
+    if (shown === true) then?.()
+    else void shown.then((done) => done && then?.())
     const edge = tabSidebarEdge(layoutRef.current, toolTabId(toolId)) ?? "left"
     if (narrow) phone.openDrawer(edge)
     else dispatch({ type: "setSidebarCollapsed", edge, collapsed: false })
   }
 
-  // The commands the plugins contribute (ADR-0029) name what each one runs;
-  // this is where Rocky's built-in actions are, by the name a manifest uses.
-  // Commands that need an open vault or a navigation destination stay visible
-  // but disabled, so the palette is a stable inventory of what Rocky can do.
   const terminalsOffered =
     terminals !== undefined &&
     client !== undefined &&
     openVaultRef !== undefined &&
     openVaultRef.kind !== "server"
-  const showToolPrefix = "show-tool:"
-  const newToolPrefix = "new-tool-instance:"
 
-  const currentWebUrl =
-    focusedTab?.content.type === "web-page" ? focusedTab.content.url : undefined
-
-  /**
-   * How the built-in command `runs` shows in the palette: whether it is
-   * disabled, a title that follows state, or hidden (the palette itself).
-   * Undefined for a command this version of Rocky cannot run.
-   */
-  function commandState(
-    runs: string,
-  ): { disabled?: boolean; title?: string; hidden?: boolean } | undefined {
-    if (runs.startsWith(showToolPrefix) || runs.startsWith(newToolPrefix)) {
-      return { disabled: !client }
-    }
-    const edge = sidebarCommandEdges.get(runs)
-    if (edge) {
-      const sidebar = layoutState.sidebars[edge]
-      const expanded = narrow
-        ? phone.drawer === edge
-        : sidebar && !sidebar.collapsed
-      return {
-        title: `${expanded ? "Collapse" : "Expand"} ${edge} sidebar`,
-        disabled: !client || !sidebar,
-      }
-    }
-    switch (runs) {
-      case "quick-open":
-      case "new-note":
-      case "new-typst-note":
-      case "new-markdown-note":
-      case "new-folder":
-      case "new-drawing":
-      case "new-spreadsheet":
-      case "insert-link":
-      case "workspace-settings":
-      case "trash":
-      case "switch-vault":
-        return { disabled: !client }
-      case "open-file-in-system-app":
-        return selectedFiles ? {} : undefined
-      case "open-web-page":
-        return webPagesOn ? {} : undefined
-      case "save-web-page-shortcut":
-        return webPagesOn
-          ? { disabled: !openVaultRef || !currentWebUrl }
-          : undefined
-      case "insert-table":
-        return { disabled: !client || !focusedMarkdown }
-      case "insert-formula":
-        return { disabled: !client || !isDrawingTab(focusedTab) }
-      case "command-palette":
-        return { hidden: true }
-      case "back":
-        return { disabled: trail.at < 1 }
-      case "forward":
-        return { disabled: trail.at >= trail.paths.length - 1 }
-      case "split-panel":
-        return {}
-      case "close-tab":
-        return { disabled: !focusedPanel?.activeTabId }
-      case "open-as-source":
-        return { disabled: !client || sourceTarget === undefined }
-      case "new-terminal":
-      case "new-terminal-beside":
-        // Never offered where there is no shell to run, nor on a server's
-        // vault (user story 37).
-        return terminalsOffered ? {} : undefined
-      case "export-vault":
-        return { disabled: !client?.exportVault }
-      case "toggle-theme":
-        return { title: `Switch to ${nextTheme} theme` }
-      default:
-        return undefined
-    }
+  const apps = useSystemApps({
+    client,
+    platform,
+    saveFile: flushToCopy,
+    visit: restoreRun,
+    setNotice,
+  })
+  const { scripts, scriptDialog } = useTemplateScripts({
+    client,
+    vault: openVaultRef,
+    settings,
+    plugins,
+    host: templateScripts,
+    saveFile: flushToCopy,
+    onCommandsSaved: () => peers?.tell({ type: "script-commands" }),
+  })
+  const templateInserter = useInsertTemplate({
+    scripts,
+    client,
+    plugins,
+    settings,
+    saveFile: flushToCopy,
+    setNotice,
+  })
+  /** Asks for a template to put in the focused note. */
+  function insertTemplate() {
+    if (isCovered()) setNotice("A template can't be inserted in a drawing.")
+    else
+      withFocusedView((view) =>
+        templateInserter.insertTemplate(view, focusedPath),
+      )
   }
-
-  const commandEntries: CommandDialogEntry[] = registry.commands.flatMap(
-    (command) => {
-      const state = commandState(command.runs)
-      if (!state || state.hidden) return []
-      return [
-        {
-          id: command.id,
-          // A command that aliases a built-in one keeps its own title.
-          label:
-            command.runs === command.id
-              ? (state.title ?? command.title)
-              : command.title,
-          keywords: command.keywords,
-          shortcut: command.shortcut,
-          disabled: state.disabled,
-        },
-      ]
-    },
-  )
-
-  /** Runs a built-in command, closing the palette before opening its destination. */
-  function runCommand(runs: string, event?: KeyboardEvent) {
-    const state = commandState(runs)
-    const edge = sidebarCommandEdges.get(runs)
-    if (event && edge && state?.disabled) return
-    event?.preventDefault()
-    if (edge && event?.repeat) return
-    extraToolCommand.current = runs.startsWith(newToolPrefix)
-    fieldCommand.current = FIELD_COMMANDS.has(runs)
-    setCommandsOpen(false)
-    if (!state || state.disabled) return
-    if (runs.startsWith(showToolPrefix)) {
-      showTool(runs.slice(showToolPrefix.length))
-      return
-    }
-    if (runs.startsWith(newToolPrefix)) {
-      closeCover()
-      layoutDispatch({
-        type: "openExtraTool",
-        toolId: runs.slice(newToolPrefix.length),
-      })
-      return
-    }
-    if (edge) {
-      toggleSidebar(edge)
-      return
-    }
-    switch (runs) {
-      case "open-file-in-system-app":
-        void (async () => {
-          if (!selectedFiles) return
-          const file = await selectedFiles.pick()
-          if (!file) return
-          if (isSelectedTypst(file.name)) {
-            await openPluginFile(
-              { path: file.id, name: file.name, outside: true },
-              "core",
-              "typst",
-            )
-            return
-          }
-          const type = documentTypeAt(plugins, file.name, (id) =>
-            pluginEnabled(settings?.enabledPlugins, id),
-          )
-          if (
-            !type ||
-            !["code", "markdown", "image", "pdf", FRAME_VIEW].includes(
-              type.view,
-            )
-          ) {
-            await selectedFiles.open(file.id)
-            return
-          }
-          await openPluginFile(
-            { path: file.id, name: file.name, outside: true },
-            type.pluginId,
-            type.id,
-          )
-        })().catch((cause) =>
-          setNotice(`File could not be opened: ${String(cause)}`),
-        )
-        break
-      case "quick-open":
-        showQuickOpen()
-        break
-      case "command-palette":
-        showCommands()
-        break
-      case "new-note":
-        showTool("files", () => sidebarActions.current?.newNote())
-        break
-      case "new-typst-note":
-        showTool("files", () => sidebarActions.current?.newFile("core/typst"))
-        break
-      case "new-markdown-note":
-        showTool("files", () =>
-          sidebarActions.current?.newFile("markdown/markdown"),
-        )
-        break
-      case "new-folder":
-        showTool("files", () => sidebarActions.current?.newFolder())
-        break
-      case "new-drawing":
-        showTool("files", () =>
-          sidebarActions.current?.newFile("excalidraw/drawing"),
-        )
-        break
-      case "new-spreadsheet":
-        showTool("files", () =>
-          sidebarActions.current?.newFile("spreadsheet/spreadsheet"),
-        )
-        break
-      case "open-web-page":
-        closeCover()
-        layoutDispatch({ type: "openWebPage" })
-        break
-      case "save-web-page-shortcut":
-        if (currentWebUrl) chooseShortcutFolder(currentWebUrl)
-        break
-      case "insert-link":
-        insertLink()
-        break
-      case "insert-table":
-        withFocusedView(insertTable)
-        break
-      case "insert-formula":
-        frameSaves.current.get(focusedTab?.id ?? "")?.insertFormula?.()
-        break
-      case "back":
-        void go(-1)
-        break
-      case "forward":
-        void go(1)
-        break
-      case "split-panel":
-        dispatch({ type: "splitPanel" })
-        break
-      case "new-terminal":
-      case "new-terminal-beside":
-        closeCover()
-        layoutDispatch({
-          type: "openTerminal",
-          // Made here, not in the reducer: React may run an updater twice,
-          // and a tab id names a shell.
-          tabId: newTerminalTabId(),
-          beside: runs === "new-terminal-beside",
-        })
-        break
-      case "close-tab":
-        if (focusedPanel?.activeTabId) {
-          layoutDispatch({ type: "closeTab", tabId: focusedPanel.activeTabId })
+  const templates = useRef<typeof templateInserter.insertTemplate>(undefined)
+  useEffect(() => {
+    templates.current = registry.commands.some(
+      ({ runs }) => runs === "insert-template",
+    )
+      ? templateInserter.insertTemplate
+      : undefined
+  })
+  const { writing, writingMenu } = useWriting({
+    clientRef,
+    settingsRef,
+    keybindings,
+    openPicker,
+    insertTemplate: templates,
+    setNotice,
+  })
+  const exportPdf = useExportPdf({
+    makePdf,
+    pagePrinter,
+    client,
+    embeds: { drawings, tables },
+    selectedFiles,
+    platform,
+    textOf: (tab) =>
+      saves.textOf(tab, async (path, name) => {
+        const { content } = tab
+        if (content.type === "plugin-file" && content.file.outside) {
+          if (!selectedFiles) throw new Error("it cannot be read")
+          return editableText(await selectedFiles.read(path), name)
         }
-        break
-      case "open-as-source":
-        if (sourceTarget) void openSource(sourceTarget)
-        break
-      case "workspace-settings":
-        closeCover()
-        sidebarActions.current?.showSettings()
-        break
-      case "trash":
-        closeCover()
-        sidebarActions.current?.showTrash()
-        break
-      case "export-vault":
-        sidebarActions.current?.exportVault?.()
-        break
-      case "switch-vault":
-        sidebarActions.current?.switchVault()
-        break
-      case "toggle-theme":
-        toggleTheme()
-        break
-    }
+        if (!client) throw new Error("no vault is open")
+        return readVaultText(client, path, name)
+      }),
+    visit: restoreRun,
+    setNotice,
+  })
+  const { iconDialog, ...icons } = useChangeIcon({
+    client,
+    typeOf,
+    saveFile: flushFor,
+    whileMoving,
+    rewritten: (path, of) => moving.current?.rewritten.set(path, of),
+    visit: restoreRun,
+    setNotice,
+  })
+  const tabSplits = useTabSplits({
+    layout: layoutState,
+    layoutRef,
+    tools: shownTools,
+    narrow,
+    moving,
+    saves,
+    views: carriedViews,
+    sharesFile: ({ content }) =>
+      content.type !== "plugin-file" ||
+      pluginFileView(content, documentView) !== FRAME_VIEW ||
+      BUILT_IN_PAGES.has(content.pluginId),
+    focusAfter,
+    setNotice,
+  })
+  const fileActions = useTabFiles({
+    layout: layoutState,
+    sidebarActions,
+    showTool,
+    activateTab,
+    adds: propertyAdds,
+  })
+  const fileMenu = fileMenuActions({
+    opensInTab: opensHere,
+    openPath,
+    turn,
+    focusAfter,
+    layout: layoutState,
+    narrow,
+    vault: openVaultRef,
+    platform,
+    apps,
+    icons,
+    exportPdf,
+    openInWindow: windowing.openInWindow,
+    setNotice,
+  })
+
+  /** Opens a New tab, in the focused panel unless told which. */
+  function openNewTab(panelId?: string) {
+    closeCover()
+    void layoutDispatch({ type: "openNewTab", panelId }, () =>
+      focusAfter("open"),
+    )
   }
+
+  const commands = useCommands({
+    client,
+    registry,
+    plugins,
+    settings,
+    layoutState,
+    trail,
+    openVaultRef,
+    openFilePath,
+    focusedPanel,
+    focusedTab,
+    focusedMarkdown,
+    sourceTarget,
+    narrow,
+    phone,
+    windowBody,
+    changingNow,
+    selectedFiles,
+    webPagesOn,
+    terminalsOffered,
+    appZoom,
+    fileMenu,
+    tabMoves: tabMoves.moves,
+    tabSplits,
+    tabFiles: fileActions,
+    hiddenFiles,
+    modeToggles,
+    sidebarActions,
+    frameSaves,
+    nextTheme,
+    toggleTheme,
+    dispatch,
+    layoutDispatch,
+    focusAfter,
+    closeCover,
+    closeOthers,
+    showTool,
+    showQuickOpen,
+    toggleSidebar,
+    openNewTab,
+    closeLastTab: isMain ? undefined : closeWindow,
+    newToolElsewhere:
+      peers && !isMain
+        ? (toolId) => peers.tell({ type: "tool", toolId, extra: true }, MAIN)
+        : undefined,
+    openPluginFile,
+    openSource,
+    go,
+    chooseShortcutFolder,
+    insertLink,
+    focusedText,
+    insertTemplate,
+    runWriting: (command) => {
+      if (isCovered()) setNotice("A drawing has no text to write in.")
+      else withFocusedView((view) => writing.run(command, view))
+    },
+    setNotice,
+  })
+  const { commandState, runCommand, showCommands } = commands
 
   const snippetStyleKey = snippets
     .filter((snippet) => settings?.snippets.includes(snippet.name))
     .map((snippet) => `${snippet.name}\0${snippet.css}`)
     .join("\0")
 
-  // Closing the window keeps to the rule for closing a tab: what cannot be
-  // saved, or not yet, keeps it open, unless the user would rather lose it.
-  const closingNow = useRef(false)
-  const leave = async (close: () => Promise<void>) => {
-    if (closingNow.current) return
-    closingNow.current = true
-    try {
-      const layoutSaved = flushLayout()
-      let stuck = await saveAll()
-      await inTime(layoutSaved, undefined)
-      // What was edited meanwhile, in a tab that was done sooner. A page that
-      // goes on saying it has edits, though it saved each time, is not heard.
-      for (let more = 0; more < 3; more++) {
-        enterFields()
-        if (stuck.length > 0 || !anyUnsaved()) break
-        stuck = await saveAll()
-      }
-      if (stuck.length > 0) {
-        keep(stuck)
-        const texts = stuck.map((tab) => keptText(tab))
-        const reasons = stuck.map(({ tabId }, at) => {
-          const text = texts[at]
-          const alike = texts.filter((one) => one === text).length > 1
-          return { tabId, text: alike ? `${text} (${tabId})` : text }
-        })
-        setClosing({ reasons, close })
-        return
-      }
-      await close()
-    } finally {
-      closingNow.current = false
-    }
-  }
-
-  const closeWindow = () => void leave(async () => appWindow?.close())
-  const closeWindowRef = useRef<() => void>(nothing)
-  useEffect(() => {
-    closeWindowRef.current = closeWindow
-  })
-  useEffect(
-    () => appWindow?.watchClose(() => closeWindowRef.current()),
-    [appWindow, closeWindowRef],
+  useLastTab(
+    layoutState,
+    () => layoutBaseline.current !== undefined,
+    isMain ? undefined : closeWindow,
   )
+  const join = useEffectEvent(async () => {
+    if (!joined) return
+    await restoreVaultLayout(joined.vault, joined.settings)
+    if (joined.settings) settingsChanged(joined.settings)
+    const { takes } = joined
+    // Opened for a tab that stays where it is, it has nothing to show.
+    if (takes && !(await tabMoves.takeFirst(takes))) return closeWindow()
+    setOpenVaultRef(joined.vault)
+  })
+  useEffect(() => {
+    let current = true
+    void Promise.resolve().then(() => (current ? join() : undefined))
+    return () => {
+      current = false
+    }
+  }, [])
   useLeavingPage({
     anyUnsaved,
     enterFields,
@@ -2062,6 +2038,7 @@ export function App({
             settingsPlugins={knownPlugins}
             installedPlugins={installed}
             platform={platform}
+            offersCommand={(runs) => commandState(runs) !== undefined}
             appWindow={
               appWindow && {
                 host: appWindow,
@@ -2070,6 +2047,8 @@ export function App({
             }
             // The permanent tree reads and changes them; the others follow.
             settings={tab.content.permanent ? undefined : settings}
+            showHidden={hiddenFiles.shown}
+            onToggleHidden={settings && hiddenFiles.toggle}
             onVaultOpening={
               tab.content.permanent ? vaultOpening.changed : undefined
             }
@@ -2095,6 +2074,10 @@ export function App({
               setOpenVaultRef(ref)
               listedVault.current = undefined
             }}
+            onOpenWebLink={(url, system) => {
+              openWebAnywhere(url, system)
+              closeCover()
+            }}
             activePath={openFilePath}
             root={tab.content.root ?? ""}
             onRootChange={(root) =>
@@ -2108,6 +2091,12 @@ export function App({
               createdNote.current = path
               setContentRevision((revision) => revision + 1)
             }}
+            onCursor={(path, offset) =>
+              waitForEditor({
+                path,
+                visit: (view) => putCursorAt(view, offset),
+              })
+            }
             onOpenInternetShortcut={openShortcut}
             onOpenPluginFile={(file, pluginId, documentType, newTab) =>
               void openPluginFile(file, pluginId, documentType, newTab)
@@ -2120,13 +2109,22 @@ export function App({
             onRewritten={(paths, of = "links") => {
               for (const path of paths) moving.current?.rewritten.set(path, of)
             }}
+            onBeforeCopy={flushToCopy}
+            onCopied={() => setContentRevision((revision) => revision + 1)}
+            onFolderChanged={() =>
+              setContentRevision((revision) => revision + 1)
+            }
             onBeforeTrash={flushFor}
+            onRestored={() => setContentRevision((revision) => revision + 1)}
             onTrashed={(path) => {
               setTrail((current) => withoutTrashed(current, path))
               dispatch({ type: "closePath", path })
               setContentRevision((revision) => revision + 1)
             }}
+            treeShown={() => active && zoneShows(tab.id)}
+            onProblem={setNotice}
             actionsRef={tab.content.permanent ? sidebarActions : undefined}
+            trees={fileTrees}
             onSettingsChanged={
               tab.content.permanent ? settingsChanged : undefined
             }
@@ -2177,10 +2175,12 @@ export function App({
             revision={contentRevision}
             currentPath={focusedPath}
             onOpen={(path, place, newTab) =>
-              void openAt(
-                path,
-                place && ((view) => showMatch(view, place)),
-                newTab,
+              void (
+                "page" in place
+                  ? pdfPlaces.openAt(path, place.page, () =>
+                      openPath(path, newTab),
+                    )
+                  : openAt(path, (view) => showMatch(view, place), newTab)
               ).catch((cause: unknown) => setNotice(String(cause)))
             }
           />
@@ -2205,6 +2205,18 @@ export function App({
           />
         )
       case "toc":
+        if (
+          focusedTab?.content.type === "plugin-file" &&
+          pluginFileView(focusedTab.content, documentView) === "pdf"
+        )
+          return (
+            <PdfOutline
+              file={focusedTab.content.file}
+              active={active}
+              onOpenWeb={openWebAnywhere}
+              onWent={closeCover}
+            />
+          )
         return (
           <TocPanel
             client={client}
@@ -2212,7 +2224,7 @@ export function App({
             active={active}
             revision={contentRevision}
             getCaret={() => {
-              const state = views.current.get(focusedPath)?.state
+              const state = focusedView()?.state
               return state && toFileOffset(state, state.selection.main.head)
             }}
             onJump={(offset) => {
@@ -2283,6 +2295,7 @@ export function App({
             key={tab.id}
             tabId={tab.id}
             path={file.name}
+            outside={file.path}
             register={registerSelectedFrame}
             plugin={plugin}
             client={selectedFrameClient(
@@ -2299,7 +2312,7 @@ export function App({
             onEdit={onEdit}
             // A file on its own has no vault to look for notes in.
             onOpenLink={
-              PAGES_WITH_LINKS.has(pluginId)
+              BUILT_IN_PAGES.has(pluginId)
                 ? (link) =>
                     openDrawingLink(link, {
                       follow: () => {},
@@ -2369,7 +2382,7 @@ export function App({
         styleKey={snippetStyleKey}
         onEdit={onEdit}
         onOpenLink={
-          PAGES_WITH_LINKS.has(pluginId)
+          BUILT_IN_PAGES.has(pluginId)
             ? (link) =>
                 openDrawingLink(link, {
                   follow: (target, place, newTab) =>
@@ -2382,21 +2395,20 @@ export function App({
     )
   }
 
-  /** A terminal tab: its controller is made on first render and kept. */
-  function renderTerminal(tab: Tab, active: boolean) {
-    if (!terminals || !terminalKit || tab.content.type !== "terminal") {
-      return null
+  /** Opens an address in the system's browser, and says so when it fails. */
+  async function openInBrowser(url: string) {
+    try {
+      await openExternal?.(url)
+    } catch (cause) {
+      setNotice(`${url} could not be opened: ${String(cause)}`)
     }
-    let controller = terminalControllers.current.get(tab.id)
-    if (!controller) {
-      controller = terminalKit.createTerminalController({
-        host: terminals,
-        cwd: tab.content.cwd,
-        theme,
-      })
-      terminalControllers.current.set(tab.id, controller)
-    }
-    return <terminalKit.TerminalTab controller={controller} active={active} />
+  }
+
+  /** Opens a web link of something that is no page's own link. */
+  function openWebAnywhere(url: string, system: boolean) {
+    if (openWebLink(url, system)) return
+    if (openExternal) void openInBrowser(url)
+    else window.open(url, "_blank", "noopener,noreferrer")
   }
 
   /**
@@ -2408,7 +2420,7 @@ export function App({
     if (!webPagesOn) return false
     if (system) {
       if (!openExternal) return false
-      void openExternal(url)
+      void openInBrowser(url)
       return true
     }
     closeCover()
@@ -2475,30 +2487,7 @@ export function App({
         const sidebar = layoutState.sidebars[edge]
         return client && sidebar ? [{ edge, collapsed: sidebar.collapsed }] : []
       })
-  const cornerEdge = (["top", "right"] as const).find(
-    (edge) => layoutState.sidebars[edge]?.collapsed === false,
-  )
-  const cornerPanelId = cornerPanel(
-    zoneTiling(
-      (cornerEdge && layoutState.sidebars[cornerEdge]) ?? layoutState.main,
-      cornerEdge ?? "main",
-    ),
-  )
-
-  // The panels whose tab strips are the window's top row.
-  const topZones = (
-    layoutState.sidebars.top?.collapsed === false
-      ? (["top"] as const)
-      : (["left", "main", "right"] as const)
-  ).filter(
-    (key) => key === "main" || layoutState.sidebars[key]?.collapsed === false,
-  )
-  const topPanelIds = new Set(
-    topZones.flatMap((key) => {
-      const zone = key === "main" ? layoutState.main : layoutState.sidebars[key]
-      return zone ? topPanels(zoneTiling(zone, key)) : []
-    }),
-  )
+  const { cornerPanelId, topPanelIds } = topRow(layoutState)
 
   const leftSidebar = client ? layoutState.sidebars.left : undefined
   const ribbon = (
@@ -2533,6 +2522,7 @@ export function App({
         <TabStrip
           key={panel.id}
           panel={panel}
+          mainPanels={layoutState.main.panels}
           edge="left"
           label={index === 0 ? "Tools" : `Tabs of ${panelLabel(index, "left")}`}
           tools={shownTools}
@@ -2564,19 +2554,14 @@ export function App({
         key={panel.id}
         panel={panel}
         index={index}
+        mainPanels={layoutState.main.panels}
         edge={edge}
         renderTool={renderTool}
-        renderTerminal={renderTerminal}
+        renderTerminal={terminalTabs.render}
         renderPluginFile={(tab) => renderPluginFile(tab, panel.id)}
         renderWebPage={renderWebPage}
         pdfLoader={pdfLoader}
-        documentView={(pluginId, documentType) =>
-          plugins
-            .find((plugin) => plugin.id === pluginId)
-            ?.contributes.documentTypes.find(
-              (candidate) => candidate.id === documentType,
-            )?.view
-        }
+        documentView={documentView}
         tools={shownTools}
         drawings={drawings}
         pasted={embeds.pasted}
@@ -2604,16 +2589,14 @@ export function App({
         onFollowLink={(target, chip, newTab, sourcePath) =>
           follow(panel.id, target, chip, newTab, sourcePath)
         }
-        onNewNote={() => runCommand("new-note")}
-        onSwitchVault={() => runCommand("switch-vault")}
-        onQuickOpen={showQuickOpen}
-        onCommandPalette={() => runCommand("command-palette")}
-        keybinds={{
-          newNote: keybindOf("new-note"),
-          quickOpen: keybindOf("quick-open"),
-          commandPalette: keybindOf("command-palette"),
-          switchVault: keybindOf("switch-vault"),
-        }}
+        onNewTab={openNewTab}
+        onRun={runCommand}
+        offersCommand={(id) =>
+          registry.commands.some((command) => command.id === id)
+        }
+        modeToggles={modeToggles}
+        carriedViews={carriedViews}
+        keybindOf={keybindOf}
         linkPicker={linkPicker}
         onPickLink={openPicker}
         linkDropHost={linkDropHost}
@@ -2683,7 +2666,26 @@ export function App({
   }
 
   return (
-    <NoteHistoryContext value={history}>
+    <AppContexts
+      zoom={appZoom}
+      history={history}
+      showInTree={fileActions.reveal}
+      fileMenu={fileMenu}
+      tabMoves={tabMoves.moves}
+      tabActions={{ splits: tabSplits, files: openVaultRef && fileActions }}
+      propertyAdds={propertyAdds}
+      templateScripts={scripts}
+      openTexts={openTexts}
+      openPages={openPages}
+      frameShortcuts={commands.frameShortcuts}
+      keybindings={registry.keybindings}
+      pdfPlaces={pdfPlaces}
+      spelling={spelling}
+      writing={writing}
+      client={client}
+      vault={openVaultRef}
+      revision={contentRevision}
+    >
       {/* Outside the shell, which is inert while a vault opens. */}
       {titleBar && (
         <TitleBar host={appWindow} title={windowTitle} onClose={closeWindow} />
@@ -2721,7 +2723,7 @@ export function App({
         aria-busy={outOfUse}
       >
         <SnippetStyles snippets={snippets} enabled={settings?.snippets ?? []} />
-        {!narrow && ribbon}
+        {!narrow && isMain && ribbon}
         <div
           ref={windowBody}
           data-window-body
@@ -2822,6 +2824,7 @@ export function App({
               >
                 {(panel, index) => renderPanel(panel, index)}
               </ZoneView>
+              <SpellingNotice />
               {(notice || lastVault.problem || keptShown.length > 0) && (
                 <output className="text-muted-foreground mx-auto max-w-3xl shrink-0 px-6 text-sm">
                   {notice && <p>{notice}</p>}
@@ -2879,29 +2882,14 @@ export function App({
               inputLabel="Filter folders"
               entries={shortcut.folders}
               emptyMessage="No folders match"
-              onOpenChange={(next) => !next && setShortcut(undefined)}
+              onOpenChange={(next) => !next && dropShortcut()}
               onPick={(entry) => void saveShortcut(entry.id, shortcut.url)}
             />
           )}
-          {commandsOpen && (
-            <CommandDialog
-              open
-              title="Command palette"
-              inputLabel="Filter commands"
-              entries={commandEntries}
-              emptyMessage="No commands match"
-              finalFocus={() =>
-                !extraToolCommand.current && !fieldCommand.current
-              }
-              onOpenChange={setCommandsOpen}
-              onPick={(entry) =>
-                runCommand(
-                  registry.commands.find((command) => command.id === entry.id)
-                    ?.runs ?? entry.id,
-                )
-              }
-            />
-          )}
+          {commands.palette}
+          {templateInserter.templateDialog}
+          {scriptDialog}
+          {writingMenu}
         </div>
         {narrow && (
           <TabSheet
@@ -2918,15 +2906,23 @@ export function App({
           />
         )}
       </div>
+      {iconDialog}
       <ConvertDrawingDialog {...conversion} />
-      <CloseWindowDialog
-        reasons={closing?.reasons}
-        onKeepOpen={() => setClosing(undefined)}
-        onClose={() => {
-          setClosing(undefined)
-          void closing?.close()
-        }}
-      />
+      {closing.dialog}
+      {treeDrop.result && (
+        <TabDragOverlay
+          drag={{ result: treeDrop.result }}
+          handle={treeDrop}
+          tools={shownTools}
+        />
+      )}
+      {tabAcross.drag && (
+        <TabDragOverlay
+          drag={tabAcross.drag}
+          handle={tabAcross}
+          tools={shownTools}
+        />
+      )}
       {tabDrag.drag && (
         <TabDragOverlay
           drag={tabDrag.drag}
@@ -2934,17 +2930,6 @@ export function App({
           tools={shownTools}
         />
       )}
-    </NoteHistoryContext>
+    </AppContexts>
   )
 }
-
-/** Commands that open a field: one in the file tree, or the box of a formula. */
-const FIELD_COMMANDS = new Set([
-  "new-note",
-  "new-typst-note",
-  "new-markdown-note",
-  "new-folder",
-  "new-drawing",
-  "new-spreadsheet",
-  "insert-formula",
-])

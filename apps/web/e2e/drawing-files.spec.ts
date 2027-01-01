@@ -531,7 +531,7 @@ test("renaming and moving the image keeps it connected, and it is a backlink", a
   await expect.poll(() => count(page)).toBe(1)
   const fileNow = async () => (await elements(page))[0]?.customData?.rocky?.file
 
-  await rowAction(page, "Rome.svg", "Rename")
+  await rowAction(page, "Rome.svg", "Rename…")
   await page.keyboard.press("ControlOrMeta+a")
   await page.keyboard.type("Roma")
   await page.keyboard.press("Enter")
@@ -606,25 +606,36 @@ test("a drawing of Obsidian's, which is only shown, takes no drops", async ({
   await drag(page, "Rome.svg", await at(page))
   await expect(page.locator("[data-file-drop-zone]")).toHaveCount(0)
   await page.mouse.up()
-  await page.waitForTimeout(1000)
-  expect(await colorIn(canvasOf(page), "red")).toBe(0)
-  expect(await readBrowserVault(page, "Old.md")).toBe(text)
+  // It opens there instead.
+  await expect(page.getByRole("tab", { name: "Rome.svg" })).toBeFocused()
   await expect(panels(page)).toHaveCount(1)
+  expect(await readBrowserVault(page, "Old.md")).toBe(text)
 })
 
-test("a file dragged over a drawing splits nothing, and a tab still does", async ({
+test("a file dragged to a drawing's edge opens beside it, and in its middle goes in it", async ({
   page,
 }) => {
-  await start(page, { "Ideas.md": "Some ideas\n" })
+  await start(page, { "Ideas.md": "Some ideas\n", "Other.md": "Other\n" })
   await openKept(page, "Ideas")
   await openDrawing(page)
   const area = (await canvasOf(page).boundingBox())!
   const right = { x: area.x + area.width - 24, y: area.y + area.height / 2 }
-  await drag(page, "Ideas.md", right)
-  await expect(page.locator("[data-file-drop-zone][data-over]")).toBeVisible()
-  await expect(dropLabel(page)).toHaveCount(0)
+  await drag(page, "Ideas.md", await at(page))
+  await expect(dropLabel(page)).toHaveText("Insert link")
   await page.mouse.up()
+  await expect(dropLabel(page)).toHaveCount(0)
   await expect.poll(() => count(page)).toBe(1)
+  await expect(panels(page)).toHaveCount(1)
+
+  await drag(page, "Other.md", right)
+  await expect(dropLabel(page)).toHaveText("Open to the right")
+  await page.mouse.up()
+  await expect(panels(page)).toHaveCount(2)
+  await expect(
+    panels(page).nth(1).getByRole("tab", { name: "Other" }),
+  ).toBeFocused()
+  expect(await count(page)).toBe(1)
+  await page.getByRole("button", { name: "Close Other" }).click()
   await expect(panels(page)).toHaveCount(1)
 
   await holdTab(page, page.getByRole("tab", { name: "Ideas" }), right)

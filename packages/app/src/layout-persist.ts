@@ -1,12 +1,16 @@
-import type { TreeNode } from "@rocky/client"
+import type { TreeNode, WindowPlace } from "@rocky/client"
 
 import {
+  freeCopyId,
   initialLayout,
   layoutPanels,
   newExtraToolTab,
+  newNewTab,
   newPanel,
+  newPanelWith,
   newTerminalTab,
   newWebPageTab,
+  onlyNewTab,
   permanentToolTab,
   pluginFileTabId,
   SIDEBAR_EDGES,
@@ -19,7 +23,7 @@ import {
   type Zone,
 } from "./layout.ts"
 import { readSize } from "./layout-size.ts"
-import { noteNameOf } from "./paths.ts"
+import { mapRenamedPath, noteNameOf } from "./paths.ts"
 import { TERMINAL_PLUGIN_ID, WEB_PAGE_PLUGIN_ID } from "./plugins.ts"
 import { type Tile, type ZoneKey, zoneTiling } from "./tiling.ts"
 import { isWebUrl } from "./web-address.ts"
@@ -33,7 +37,8 @@ import type { OpenedNote } from "./vault-sidebar.tsx"
  * error, and tabs whose file is gone are dropped.
  *
  * A note tab is saved by its path only; its text is read from the vault on
- * restore. The sample tab is never saved.
+ * restore. The sample tab is never saved. A vault with nothing open is saved as
+ * one empty panel, which shows a New tab.
  */
 
 /** The version of the saved shape; a different one is not restored. */
@@ -60,6 +65,7 @@ type SavedTab =
     }
   | { type: "web-page"; url: string }
   | { type: "terminal"; cwd: string }
+  | { type: "new-tab" }
 
 type SavedPanel = {
   tabs: SavedTab[]
@@ -102,6 +108,16 @@ type SavedLayout = {
   sidebars: Partial<Record<SidebarEdge, SavedSidebar>>
   /** The focused panel: its zone and its index in that zone. */
   focus?: { zone: FocusZone; panel: number }
+  /** The windows beside the main one; absent when there are none. */
+  windows?: SavedWindow[]
+}
+
+/** A window beside the main one (ADR-0046): a main zone and where it was. */
+export type SavedWindow = {
+  main: SavedZone
+  /** The index of the focused panel. */
+  focus?: number
+  place?: WindowPlace
 }
 
 /** What the vault has on restore, for tabs to be checked against. */
@@ -165,6 +181,8 @@ function savedTab(tab: Tab): SavedTab | undefined {
       return { type: "terminal", cwd: content.cwd }
     case "web-page":
       return { type: "web-page", url: content.url }
+    case "new-tab":
+      return { type: "new-tab" }
   }
 }
 
@@ -192,8 +210,14 @@ function savedZone(zone: Zone, key: ZoneKey): SavedZone {
   return { panels, tiling: save(zoneTiling(zone, key)) }
 }
 
-/** The text to keep in `.rocky/layout.json` for `state`. */
-export function serializeLayout(state: LayoutState): string {
+/**
+ * The text to keep in `.rocky/layout.json` for `state`, with the windows
+ * beside it.
+ */
+export function serializeLayout(
+  state: LayoutState,
+  windows: readonly SavedWindow[] = [],
+): string {
   const sidebars: SavedLayout["sidebars"] = {}
   for (const edge of SIDEBAR_EDGES) {
     const sidebar = state.sidebars[edge]
@@ -219,11 +243,87 @@ export function serializeLayout(state: LayoutState): string {
   }
   const saved: SavedLayout = {
     version: LAYOUT_VERSION,
-    main: savedZone(state.main, "main"),
+    main: onlyNewTab(state.main.panels)
+      ? { panels: [{ tabs: [] }] }
+      : savedZone(state.main, "main"),
     sidebars,
     ...(focus ? { focus } : {}),
+    ...(windows.length > 0 ? { windows: [...windows] } : {}),
   }
+  return textOf(saved)
+}
+
+function textOf(saved: SavedLayout): string {
   return `${JSON.stringify(saved, null, 2)}\n`
+}
+
+/** The windows beside the main one that the layout `text` has. */
+export function savedWindows(text: string | null): SavedWindow[] {
+  return parse(text)?.windows ?? []
+}
+
+/** What is saved of a window whose own layout is `text`. */
+export function windowOf(
+  text: string,
+  place: WindowPlace | undefined,
+): SavedWindow | undefined {
+  const saved = parse(text)
+  if (!saved) return undefined
+  const { main, focus } = saved
+  return {
+    main,
+    ...(focus?.zone === "main" ? { focus: focus.panel } : {}),
+    ...(place ? { place } : {}),
+  }
+}
+
+/** The layout of the window that was saved as `window`: `windowOf` undone. */
+export function windowLayout({ main, focus }: SavedWindow): string {
+  return textOf({
+    version: LAYOUT_VERSION,
+    main,
+    sidebars: {},
+    ...(focus === undefined ? {} : { focus: { zone: "main", panel: focus } }),
+  })
+}
+
+/** A window with nothing in it yet. */
+export function emptyWindow(place?: WindowPlace): SavedWindow {
+  return {
+    main: { panels: [{ tabs: [], active: 0 }] },
+    ...(place ? { place } : {}),
+  }
+}
+
+/** A window with the file at `path` alone: a note, or what a plugin opens. */
+export function fileWindow(
+  path: string,
+  type?: { pluginId: string; documentType: string },
+): SavedWindow {
+  const tab: SavedTab = type
+    ? { type: "plugin-file", ...type, path }
+    : { type: "note", path }
+  return { main: { panels: [{ tabs: [tab], active: 0 }] } }
+}
+
+type Renames = readonly { from: string; to: string }[]
+
+/** Where the file at `path` is after `renames`. */
+export const renamedPath = (path: string, renames: Renames): string =>
+  renames.reduce(
+    (at, { from, to }) => mapRenamedPath(at, from, to)?.path ?? at,
+    path,
+  )
+
+/** `window` after `renames`, with its files where they are then. */
+export function movedWindow(window: SavedWindow, renames: Renames) {
+  const panels = window.main.panels.map((panel) => ({
+    ...panel,
+    tabs: panel.tabs.map((tab) =>
+      "path" in tab ? { ...tab, path: renamedPath(tab.path, renames) } : tab,
+    ),
+  }))
+  return { ...window, main: { ...window.main, panels } }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -274,6 +374,7 @@ function readTab(value: unknown): SavedTab | undefined {
   if (value.type === "terminal" && typeof value.cwd === "string") {
     return { type: "terminal", cwd: value.cwd }
   }
+  if (value.type === "new-tab") return { type: "new-tab" }
   // A page address is kept only when it is a web one: the file is the
   // vault's, so it could name anything.
   if (value.type === "web-page" && typeof value.url === "string") {
@@ -340,6 +441,37 @@ function readZone(value: unknown): SavedZone | undefined {
   return tiling === undefined ? { panels } : { panels, tiling }
 }
 
+const isNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value)
+
+function readPlace(value: unknown): WindowPlace | undefined {
+  if (!isRecord(value)) return undefined
+  const { width, height, x, y } = value
+  if (!isNumber(width) || !isNumber(height)) return undefined
+  return {
+    width,
+    height,
+    ...(isNumber(x) && isNumber(y) ? { x, y } : {}),
+    maximized: value.maximized === true,
+  }
+}
+
+function readWindows(value: unknown): SavedWindow[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((window: unknown) => {
+    const main = isRecord(window) ? readZone(window.main) : undefined
+    if (!main || !isRecord(window)) return []
+    const place = readPlace(window.place)
+    return [
+      {
+        main,
+        ...(typeof window.focus === "number" ? { focus: window.focus } : {}),
+        ...(place ? { place } : {}),
+      },
+    ]
+  })
+}
+
 function parse(text: string | null): SavedLayout | undefined {
   if (!text) return undefined
   let value: unknown
@@ -364,6 +496,7 @@ function parse(text: string | null): SavedLayout | undefined {
     }
   }
   const focus = value.focus
+  const windows = readWindows(value.windows)
   return {
     version: LAYOUT_VERSION,
     main,
@@ -378,6 +511,7 @@ function parse(text: string | null): SavedLayout | undefined {
           },
         }
       : {}),
+    ...(windows.length > 0 ? { windows } : {}),
   }
 }
 
@@ -430,7 +564,7 @@ export function savedPaths(text: string | null): {
 
 /**
  * Rebuilds a panel from its saved tabs, dropping what `context` no longer
- * has. `placed` collects tab ids so no tab appears twice.
+ * has. `placed` collects tab ids so no two tabs have the same one.
  */
 function restorePanel(
   saved: SavedPanel,
@@ -461,6 +595,11 @@ function restorePanel(
   return panel
 }
 
+/** The id of a file's tab: one of its own when the file has a tab already. */
+function freeId(id: string, placed: ReadonlySet<string>): string {
+  return placed.has(id) ? freeCopyId(id, placed) : id
+}
+
 function restoreTab(
   tab: SavedTab,
   context: RestoreContext,
@@ -469,9 +608,9 @@ function restoreTab(
   switch (tab.type) {
     case "note": {
       const note = context.notes.get(tab.path)
-      if (!note || placed.has(tab.path)) return undefined
+      if (!note) return undefined
       return {
-        id: tab.path,
+        id: freeId(tab.path, placed),
         ...temporarily(tab.temporary),
         content: {
           type: "note",
@@ -483,13 +622,12 @@ function restoreTab(
       const id = pluginFileTabId(tab.path, tab.source)
       if (
         !context.files.has(tab.path) ||
-        !context.pluginEnabled(tab.pluginId) ||
-        placed.has(id)
+        !context.pluginEnabled(tab.pluginId)
       ) {
         return undefined
       }
       return {
-        id,
+        id: freeId(id, placed),
         ...temporarily(tab.temporary),
         content: {
           type: "plugin-file",
@@ -512,6 +650,8 @@ function restoreTab(
       return context.pluginEnabled(WEB_PAGE_PLUGIN_ID)
         ? newWebPageTab(tab.url)
         : undefined
+    case "new-tab":
+      return newNewTab()
     case "tool": {
       // A tool whose plugin is off (or gone) loses its tabs.
       const tool = context.tools.find(
@@ -557,7 +697,8 @@ function restoreTiling(
 /**
  * The layout for a vault whose saved layout is `text` (null when it has
  * none): the saved zones and panels, minus tabs `context` no longer has;
- * else the default layout, each tool on its default edge. A tool missing
+ * else the default layout, each tool on its default edge. A main zone without
+ * tabs gets a New tab. A tool missing
  * from the saved layout gets its permanent instance on its default edge, so
  * no tool is ever lost (ADR-0028).
  */
@@ -567,7 +708,7 @@ export function restoreLayout(
 ): LayoutState {
   const { tools } = context
   const saved = parse(text)
-  if (!saved) return initialLayout(tools)
+  if (!saved) return initialLayout(tools, newNewTab())
 
   const placed = new Set<string>()
   const main: Panel[] = []
@@ -618,7 +759,7 @@ export function restoreLayout(
     }
   }
 
-  const mainPanels = main.length > 0 ? main : [newPanel()]
+  const mainPanels = main.length > 0 ? main : [newPanelWith(newNewTab())]
   const state: LayoutState = {
     main: {
       panels: mainPanels,

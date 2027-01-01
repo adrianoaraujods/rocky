@@ -1,6 +1,7 @@
+import type { EditorView } from "@codemirror/view"
 import type { SelectedFilesHost } from "@rocky/client"
 import type { Engine } from "@rocky/engine"
-import { type RefObject, useEffect, useState } from "react"
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 
 import type { OpenedPluginFile } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
@@ -8,14 +9,12 @@ import { writeSelectedText } from "./selected-text.ts"
 import { messageOf, TabError, TabLoading } from "./tab-state.tsx"
 import type { Theme } from "./theme.ts"
 import { type OpenEditor, useAutosave, useOpenEditor } from "./use-autosave.ts"
+import { useTaking } from "./use-taking.ts"
 import { editableText } from "./vault-text.ts"
 
 export function isSelectedTypst(name: string): boolean {
   return /.+\.typ$/i.test(name)
 }
-
-/** Rocky changes the links of a vault's notes only. */
-const untouched = () => {}
 
 export function SelectedTypstTab({
   selected,
@@ -45,10 +44,11 @@ export function SelectedTypstTab({
   const [attempt, setAttempt] = useState(0)
   const save = useAutosave({
     path: file.path,
+    outside: true,
     write: (id, value) => writeSelectedText(selected, id, value),
     onEdit,
   })
-  const { opened: fileOpened } = save
+  const { opened: fileOpened, joined } = save
   useEffect(() => {
     let current = true
     selected
@@ -67,7 +67,16 @@ export function SelectedTypstTab({
       current = false
     }
   }, [selected, file.path, file.name, attempt, fileOpened])
-  useOpenEditor(saveRef, file.name, save, untouched)
+  const view = useRef<EditorView | null>(null)
+  const readAgain = useCallback(() => setAttempt((count) => count + 1), [])
+  useOpenEditor(saveRef, file.name, save, useTaking(view, save, readAgain))
+  const reportView = useCallback(
+    (next: EditorView | null) => {
+      view.current = next
+      if (next) joined()
+    },
+    [joined],
+  )
   const { text, error } =
     opened?.path === file.path && opened.attempt === attempt ? opened : {}
   if (error !== undefined)
@@ -88,6 +97,7 @@ export function SelectedTypstTab({
       theme={theme}
       onChange={save.edit}
       save={save}
+      onView={reportView}
       file={file}
       links={{
         resolve: async () => "missing",

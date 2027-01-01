@@ -8,6 +8,8 @@ import {
   pluginAvailability,
   pluginEnabled,
   validatePluginManifest,
+  type PluginPlatform,
+  withKeysOf,
 } from "./plugins.ts"
 import imageManifest from "./plugins/image/rocky-plugin.json"
 
@@ -45,6 +47,8 @@ describe("plugin manifests (ADR-0029)", () => {
       "markdown",
       "excalidraw",
       "spreadsheet",
+      "templates",
+      "template-scripts",
       "terminal",
       "web-page",
     ])
@@ -268,6 +272,12 @@ describe("plugin manifests (ADR-0029)", () => {
                 { value: "b", label: "B" },
               ],
             },
+            {
+              key: "demo.place",
+              type: "text",
+              title: "Place",
+              default: "Here",
+            },
           ],
         }),
       )
@@ -275,7 +285,32 @@ describe("plugin manifests (ADR-0029)", () => {
         { id: "demo.go", title: "Go", keywords: ["jump"], runs: "quick-open" },
       ])
       expect(parsed.contributes.keybindings).toHaveLength(2)
-      expect(parsed.contributes.settings).toHaveLength(2)
+      expect(parsed.contributes.settings).toHaveLength(3)
+    })
+
+    it("gives each platform only the keys that count there", () => {
+      const parsed = validatePluginManifest(
+        manifest({
+          keybindings: [
+            { command: "demo.go", key: "Mod+G" },
+            { command: "demo.go", key: "Mod+J", platforms: ["desktop"] },
+          ],
+        }),
+      )
+      const keysOn = (platform: PluginPlatform) =>
+        withKeysOf(parsed, platform).contributes.keybindings?.map(
+          ({ key }) => key,
+        )
+      expect(keysOn("desktop")).toEqual(["Mod+G", "Mod+J"])
+      expect(keysOn("web")).toEqual(["Mod+G"])
+      for (const platforms of [[], ["mac"]])
+        expect(() =>
+          validatePluginManifest(
+            manifest({
+              keybindings: [{ command: "demo.go", key: "Mod+J", platforms }],
+            }),
+          ),
+        ).toThrow(/contributes\.keybindings\[0\]\.platforms/)
     })
 
     it("rejects malformed commands, keybindings and settings", () => {

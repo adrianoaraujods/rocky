@@ -242,7 +242,7 @@ async_test! {
         assert_eq!(vault.read_note(&path("Ideas.typ")).await.unwrap(), "= Ideas");
     }
 
-    async fn only_notes_and_folders_the_vault_shows_can_be_renamed() {
+    async fn only_what_the_vault_shows_can_be_renamed() {
         let mut vault = Vault::open(storage(&[
             ("plan.pdf", "%PDF"),
             (".rocky/trash/Old.typ", ""),
@@ -252,7 +252,7 @@ async_test! {
 
         assert_eq!(
             vault.rename(&path("plan.pdf"), "Plan").await,
-            Err(Error::NotANote(path("plan.pdf")))
+            Ok(path("Plan.pdf"))
         );
         assert_eq!(
             vault.rename(&path(".rocky/trash/Old.typ"), "New").await,

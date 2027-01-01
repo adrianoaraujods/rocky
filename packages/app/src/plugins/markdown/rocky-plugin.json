@@ -30,9 +30,19 @@
         "keywords": ["create"]
       },
       {
-        "id": "insert-table",
-        "title": "Insert table",
-        "keywords": ["grid", "rows", "columns"]
+        "id": "add-external-link",
+        "title": "Add external link",
+        "keywords": ["insert", "url", "web"]
+      },
+      {
+        "id": "paragraph-task-list",
+        "title": "Task list",
+        "keywords": ["paragraph", "checkbox", "to-do"]
+      },
+      {
+        "id": "insert-callout",
+        "title": "Insert callout",
+        "keywords": ["admonition", "note"]
       }
     ],
     "keybindings": [],

@@ -5,8 +5,19 @@ import imageManifest from "./plugins/image/rocky-plugin.json"
 import markdownManifest from "./plugins/markdown/rocky-plugin.json"
 import pdfManifest from "./plugins/pdf/rocky-plugin.json"
 import spreadsheetManifest from "./plugins/spreadsheet/rocky-plugin.json"
+import templatesManifest from "./plugins/templates/rocky-plugin.json" with {
+  type: "json",
+}
+import templateScriptsManifest from "./plugins/template-scripts/rocky-plugin.json" with {
+  type: "json",
+}
 import terminalManifest from "./plugins/terminal/rocky-plugin.json"
 import webPageManifest from "./plugins/web-page/rocky-plugin.json"
+import {
+  isShortcut,
+  SHORTCUT_SCOPES,
+  type ShortcutScope,
+} from "./shortcut-keys.ts"
 
 /** The plugin API version this version of Rocky implements. */
 export const PLUGIN_API_VERSION = 1
@@ -23,7 +34,12 @@ export const TERMINAL_PLUGIN_ID = "terminal"
 export const WEB_PAGE_PLUGIN_ID = "web-page"
 
 /** Plugins enabled when a vault has no `enabledPlugins` setting yet. */
-export const DEFAULT_ENABLED_PLUGINS = ["image", "code", "pdf"] as const
+export const DEFAULT_ENABLED_PLUGINS = [
+  "image",
+  "code",
+  "pdf",
+  "templates",
+] as const
 
 export type PluginTier =
   | "data"
@@ -80,13 +96,16 @@ export type PluginCommand = {
 
 /**
  * A key combination for a command, written `Mod+Shift+Alt+key`, where `Mod`
- * is Ctrl (Cmd on macOS). `editor` keys are handled by the note editor; they
- * are listed in the palette but not by the app-wide listener.
+ * is Ctrl (only Cmd on macOS). Alt alone is enough, and a function key needs
+ * neither. `editor` and `tree` keys are heard by the note editor and the file
+ * tree, not by the app-wide listener; only the tree's can be Delete.
  */
 export type PluginKeybinding = {
   command: string
   key: string
-  scope?: "app" | "editor"
+  scope?: ShortcutScope
+  /** Where the key counts, when not on all of the plugin's platforms. */
+  platforms?: PluginPlatform[]
 }
 
 type SettingBase = { key: string; title: string }
@@ -94,6 +113,8 @@ type SettingBase = { key: string; title: string }
 /** A setting kept in the vault's `settings.json` under `key`. */
 export type PluginSetting =
   | (SettingBase & { type: "boolean"; default: boolean })
+  /** One line of text, which is `default` when the user leaves it blank. */
+  | (SettingBase & { type: "text"; default: string })
   | (SettingBase & {
       type: "choice"
       default: string
@@ -175,20 +196,13 @@ const TOOL_KEYS = new Set([
   "extra",
 ])
 const COMMAND_KEYS = new Set(["id", "title", "description", "keywords", "runs"])
-const KEYBINDING_KEYS = new Set(["command", "key", "scope"])
+const KEYBINDING_KEYS = new Set(["command", "key", "scope", "platforms"])
 const SETTING_KEYS = new Set(["key", "type", "title", "default", "options"])
 /** The one view a `sandboxed-ui` plugin's tools and document types show. */
 export const FRAME_VIEW = "frame"
 /** A `network:` permission's hosts: comma-separated, `*.` wildcards, ports. */
 const NETWORK_HOST_PATTERN =
   /^(?:\*\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/
-const KEY_PATTERN =
-  /^Mod\+(?:Shift\+)?(?:Alt\+)?(?:[A-Za-z0-9]|[,./;'[\]\\`=-])$/
-
-export function isPluginShortcut(key: unknown): key is string {
-  return typeof key === "string" && KEY_PATTERN.test(key)
-}
-
 function problem(source: string, path: string, message: string): never {
   throw new Error(`${source}: ${path} ${message}`)
 }
@@ -245,6 +259,20 @@ function strings(
   return result
 }
 
+function platformList(
+  value: unknown,
+  source: string,
+  path: string,
+): PluginPlatform[] {
+  const platforms = strings(value, source, path, (item, itemPath) => {
+    if (!PLATFORMS.includes(item as PluginPlatform)) {
+      problem(source, itemPath, `must be one of ${PLATFORMS.join(", ")}`)
+    }
+  }) as PluginPlatform[]
+  if (platforms.length === 0) problem(source, path, "must not be empty")
+  return platforms
+}
+
 /** Validates one parsed `rocky-plugin.json` before any contribution is used. */
 export function validatePluginManifest(
   input: unknown,
@@ -260,17 +288,7 @@ export function validatePluginManifest(
   ) {
     problem(source, "apiVersion", "must be a positive integer")
   }
-  const platforms = strings(
-    manifest.platforms,
-    source,
-    "platforms",
-    (item, path) => {
-      if (!PLATFORMS.includes(item as PluginPlatform)) {
-        problem(source, path, `must be one of ${PLATFORMS.join(", ")}`)
-      }
-    },
-  ) as PluginPlatform[]
-  if (platforms.length === 0) problem(source, "platforms", "must not be empty")
+  const platforms = platformList(manifest.platforms, source, "platforms")
   const tier = string(manifest.tier, source, "tier")
   if (!TIERS.includes(tier as PluginTier)) {
     problem(source, "tier", `must be one of ${TIERS.join(", ")}`)
@@ -459,21 +477,34 @@ export function validatePluginManifest(
     const path = `contributes.keybindings[${index}]`
     const keybinding = object(item, source, path, KEYBINDING_KEYS)
     const key = string(keybinding.key, source, `${path}.key`)
-    if (!isPluginShortcut(key)) {
+    const scope = keybinding.scope as ShortcutScope | undefined
+    if (scope !== undefined && !SHORTCUT_SCOPES.includes(scope)) {
+      problem(
+        source,
+        `${path}.scope`,
+        `must be one of ${SHORTCUT_SCOPES.join(", ")}`,
+      )
+    }
+    if (!isShortcut(key, scope)) {
       problem(
         source,
         `${path}.key`,
-        "must look like Mod+Shift+Alt+key, with Mod and one key",
+        "must look like Mod+Shift+Alt+key, with Mod or Alt unless it is a function key",
       )
-    }
-    const scope = keybinding.scope
-    if (scope !== undefined && scope !== "app" && scope !== "editor") {
-      problem(source, `${path}.scope`, "must be app or editor")
     }
     return {
       command: string(keybinding.command, source, `${path}.command`),
       key,
       ...(scope !== undefined ? { scope } : {}),
+      ...(keybinding.platforms !== undefined
+        ? {
+            platforms: platformList(
+              keybinding.platforms,
+              source,
+              `${path}.platforms`,
+            ),
+          }
+        : {}),
     }
   })
   const settings = optionalArray(contributes.settings, source, "settings")?.map(
@@ -492,8 +523,12 @@ export function validatePluginManifest(
         }
         return { key, title, type, default: setting.default }
       }
+      if (type === "text") {
+        const fallback = string(setting.default, source, `${path}.default`)
+        return { key, title, type, default: fallback }
+      }
       if (type !== "choice") {
-        problem(source, `${path}.type`, "must be one of boolean, choice")
+        problem(source, `${path}.type`, "must be one of boolean, text, choice")
       }
       if (!Array.isArray(setting.options) || setting.options.length === 0) {
         problem(source, `${path}.options`, "must be a non-empty array")
@@ -640,6 +675,8 @@ export const BUILT_IN_PLUGINS: readonly PluginManifest[] = [
   validatePluginManifest(markdownManifest),
   validatePluginManifest(excalidrawManifest),
   validatePluginManifest(spreadsheetManifest),
+  validatePluginManifest(templatesManifest),
+  validatePluginManifest(templateScriptsManifest),
   validatePluginManifest(terminalManifest),
   validatePluginManifest(webPageManifest),
 ]
@@ -653,6 +690,25 @@ export function pluginEnabled(
     pluginId === CORE_PLUGIN_ID ||
     (enabledPlugins ?? DEFAULT_ENABLED_PLUGINS).includes(pluginId)
   )
+}
+
+/** `plugin` with only the keys that count on `platform`. */
+export function withKeysOf(
+  plugin: PluginManifest,
+  platform: PluginPlatform,
+): PluginManifest {
+  const { contributes } = plugin
+  const { keybindings } = contributes
+  if (!keybindings?.some(({ platforms }) => platforms)) return plugin
+  return {
+    ...plugin,
+    contributes: {
+      ...contributes,
+      keybindings: keybindings.filter(
+        ({ platforms }) => platforms?.includes(platform) ?? true,
+      ),
+    },
+  }
 }
 
 /** Whether a plugin can be turned on, or why it cannot. */

@@ -3,9 +3,9 @@
 //! a folder picked with the File System Access API (ADR-0019).
 //!
 //! Errors reach JS as `Error`s whose `name` is the `rocky_core::Error`
-//! variant (`NotFound`, `NotANote`, `InvalidPath`, `InvalidProperties`,
+//! variant (`NotFound`, `NotANote`, `InvalidPath`, `InvalidProperties`, `InvalidWord`,
 //! `Storage`, `InvalidName`, `AlreadyExists`, `DuplicateName`,
-//! `UnknownNoteType`, `LinksNotUpdated`).
+//! `UnknownNoteType`, `InvalidTemplate`, `LinksNotUpdated`).
 //!
 //! [`read_properties`] and [`write_properties`] read and write a note's
 //! properties (ADR-0020) in text the editor holds, without a vault.
@@ -16,7 +16,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use js_sys::Promise;
-use rocky_core::{DocumentType, HeaderFormat, NoteHeader, Properties, Value, VaultPath};
+use rocky_core::{
+    DocumentType, FolderChanges, HeaderFormat, NoteHeader, NoteInEditor, Properties,
+    TemplateValues, Value, VaultPath,
+};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
@@ -39,9 +42,12 @@ export interface TreeNode {
   path?: string
   /** Absent for a file. */
   kind?: "folder" | "note"
-  /** True for an extra position from `parents`; absent or false at home. */
+  /**
+   * True for an extra position, from the settings of the folder that lists it;
+   * absent or false at home. A folder's comes without what is in it.
+   */
   clone?: boolean
-  /** The exact folder or note holding this clone; absent at home. */
+  /** The exact folder holding this clone; absent at home. */
   cloneParent?: string
   /**
    * Why the name of this note or folder breaks the note-name rules (it was
@@ -54,15 +60,26 @@ export interface TreeNode {
    */
   folderNote?: string
   /**
+   * Whether the folder's settings choose it: the two are not renamed or moved
+   * together then.
+   */
+  folderNoteChosen?: boolean
+  /** What to show instead of a folder's name, from its settings (ADR-0043). */
+  title?: string
+  /** Whether a folder starts open, from its settings. */
+  open?: boolean
+  /**
+   * The `icon` property of this note, when it is text, or this folder's own
+   * icon, from its settings.
+   */
+  icon?: string
+  /** The `icon` property of `folderNote`, when it is text. */
+  folderNoteIcon?: string
+  /**
    * Other notes with this note's name (ignoring case), at most 10, so links to
    * that name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
-  /**
-   * There are more clones under this note than `children` lists: some would be
-   * a clone of a clone too many times over.
-   */
-  cutShort?: boolean
   /** Folders first, then files, each by name ignoring case; absent for none. */
   children?: TreeNode[]
 }
@@ -83,6 +100,52 @@ export interface ChildNote {
   path: string
   parent: string
   rewrites: LinkRewrite[]
+  cursor?: number
+}
+
+/** A file made by `createFromTemplate`. */
+export interface MadeFile {
+  path: string
+  cursor?: number
+}
+
+/** A note as its editor has it, for `insertTemplate`. */
+export interface NoteInEditor {
+  name: string
+  text: string
+  from: number
+  to: number
+}
+
+/** What puts a template in a note. */
+export interface TemplateInsertion {
+  changes: { from: number; to: number; insert: string }[]
+  cursor: number
+}
+
+/** The settings of a folder, in its `.rocky.json` (ADR-0043). */
+export interface FolderSettings {
+  title?: string
+  icon?: string
+  index?: string
+  open?: boolean
+  templates: Record<string, string | false>
+}
+
+/** What `changeFolderSettings` changes; `null` takes a choice back. */
+export interface FolderChanges {
+  title?: string | null
+  icon?: string | null
+  index?: string | null
+  open?: boolean | null
+  templates?: Record<string, string | false | null>
+}
+
+/** A folder's settings and what it has from the folders around it. */
+export interface FolderDetails {
+  settings: FolderSettings
+  inherited: Record<string, { template: string | false; folder: string }>
+  problem?: string
 }
 
 /** What `convertDrawing` would do, from `drawingConversion`. */
@@ -131,6 +194,12 @@ export interface WorkspaceSettings {
   allowThirdPartyPlugins?: boolean
   /** The syntax the link picker writes in a Markdown note (ADR-0031). */
   "markdown.links"?: "wikilink" | "markdown"
+  /** Whether the file tree lists hidden files. */
+  showHiddenFiles?: boolean
+  /** Whether search, quick open and the link picker offer hidden files. */
+  includeHiddenInSearch?: boolean
+  /** The folder whose files new ones can be made from. */
+  "templates.folder"?: string
   /** Keys Rocky does not know are kept as they are. */
   [key: string]: unknown
 }
@@ -201,13 +270,6 @@ export interface Heading {
   label: string | null
 }
 
-/** What an entry of `parents` leads to (ADR-0025). */
-export type ParentResolution =
-  | { status: "resolved"; path: string }
-  | { status: "folder"; path: string }
-  | { status: "missing" }
-  | { status: "ambiguous"; candidates: string[] }
-
 /** What a link target points at (ADR-0021). */
 export type LinkResolution =
   | { status: "resolved"; path: string; heading: Heading | null }
@@ -266,6 +328,45 @@ export interface NoteSummary {
   /** Its `title` property; null when it has none. */
   title: string | null
   aliases: string[]
+}
+
+/** A property key that notes use. */
+export interface PropertyUse {
+  key: string
+  /** How many notes have it, whatever it holds. */
+  notes: number
+  /** Its values and the items of its lists, as text, the most used first. */
+  values: { value: string; notes: number }[]
+}
+
+/** What a property key holds in the whole vault. */
+export type PropertyType =
+  | "checkbox"
+  | "date"
+  | "datetime"
+  | "list"
+  | "number"
+  | "text"
+
+/** When a property is hidden: always, or while it is empty. */
+export type PropertyHiding = "always" | "empty"
+
+/**
+ * What is known of a property key: its type and when it is hidden. The first there is of `chosen`,
+ * `obsidian` and `used` is the key's.
+ */
+export interface PropertyTypes {
+  key: string
+  /** How many notes have the key, whatever it holds. */
+  notes: number
+  /** The one the user chose. */
+  chosen?: PropertyType
+  /** The one it has in Obsidian. */
+  obsidian?: PropertyType
+  /** The one most notes use. None when all they hold is empty or nested. */
+  used?: PropertyType
+  /** When the user hides it. None when it always shows. */
+  hidden?: PropertyHiding
 }
 
 /** A cell of a spreadsheet with a link. */
@@ -378,6 +479,8 @@ struct ChildNoteDto {
     path: String,
     parent: String,
     rewrites: Vec<LinkRewriteDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cursor: Option<usize>,
 }
 
 impl From<rocky_core::ChildNote> for ChildNoteDto {
@@ -386,6 +489,7 @@ impl From<rocky_core::ChildNote> for ChildNoteDto {
             path: child.path.to_string(),
             parent: child.parent.to_string(),
             rewrites: child.rewrites.iter().map(LinkRewriteDto::out).collect(),
+            cursor: child.cursor,
         }
     }
 }
@@ -519,7 +623,7 @@ impl Vault {
     /// since the revision `since`, or all of it.
     #[wasm_bindgen(unchecked_return_type = "TreeChanges")]
     pub fn tree(&self, since: Option<String>) -> Result<JsValue, JsValue> {
-        let mut vault = self.inner.try_borrow_mut().map_err(|_| busy())?;
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
         serde_wasm_bindgen::to_value(&vault.tree_since(since.as_deref())).map_err(JsValue::from)
     }
 
@@ -692,6 +796,117 @@ impl Vault {
         })
     }
 
+    /// Copies the note or file at `path` next to it, under the first free
+    /// numbered name; resolves to the copy's path.
+    #[wasm_bindgen(js_name = copyFile, unchecked_return_type = "Promise<string>")]
+    pub fn copy_file(&self, path: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let copy = vault.copy_file(&path).await.map_err(to_js)?;
+            Ok(JsValue::from_str(copy.as_str()))
+        })
+    }
+
+    /// Creates a file named `name` (without its extension) in `folder` from
+    /// the file `template`, its `{{ name }}` marks filled in; `now` is the
+    /// user's local time, `2026-12-24T14:30:05`. Resolves to its path and
+    /// where the cursor goes.
+    #[wasm_bindgen(js_name = createFromTemplate, unchecked_return_type = "Promise<MadeFile>")]
+    pub fn create_from_template(
+        &self,
+        template: String,
+        folder: String,
+        name: String,
+        now: String,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let template = VaultPath::new(&template).map_err(to_js)?;
+            let folder = VaultPath::new(&folder).map_err(to_js)?;
+            let values = TemplateValues::at(&now).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let made = vault.create_from_template(&template, &folder, &name, &values);
+            let made = made.await.map_err(to_js)?;
+            serde_wasm_bindgen::to_value(&made).map_err(JsValue::from)
+        })
+    }
+
+    /// What puts the note `template` in `note`, which is being edited; `now` as
+    /// for `createFromTemplate`. It changes nothing.
+    #[wasm_bindgen(js_name = insertTemplate, unchecked_return_type = "Promise<TemplateInsertion>")]
+    pub fn insert_template(
+        &self,
+        template: String,
+        #[wasm_bindgen(unchecked_param_type = "NoteInEditor")] note: JsValue,
+        now: String,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let template = VaultPath::new(&template).map_err(to_js)?;
+            let note: NoteInEditor = serde_wasm_bindgen::from_value(note)?;
+            let values = TemplateValues::at(&now).map_err(to_js)?;
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            let insertion = vault.insert_template(&template, &note, &values).await;
+            serde_wasm_bindgen::to_value(&insertion.map_err(to_js)?).map_err(JsValue::from)
+        })
+    }
+
+    /// The template for a new note of `document_type`, or of the vault's default
+    /// type, in the folder at `place` or inside the note there, by the folders'
+    /// settings (ADR-0043); resolves to null when there is none.
+    #[wasm_bindgen(js_name = newNoteTemplate, unchecked_return_type = "Promise<string | null>")]
+    pub fn new_note_template(&self, place: String, document_type: Option<String>) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let place = VaultPath::new(&place).map_err(to_js)?;
+            let of = document_type.map(DocumentType::new);
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            let template = vault.new_note_template(&place, of.as_ref()).await;
+            Ok(match template.map_err(to_js)? {
+                Some(template) => JsValue::from_str(template.as_str()),
+                None => JsValue::NULL,
+            })
+        })
+    }
+
+    /// The settings of `folder` (ADR-0043), as its file is now.
+    #[wasm_bindgen(js_name = folderSettings, unchecked_return_type = "Promise<FolderDetails>")]
+    pub fn folder_settings(&self, folder: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let folder = VaultPath::new(&folder).map_err(to_js)?;
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            let details = vault.folder_settings(&folder).await.map_err(to_js)?;
+            details
+                .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+                .map_err(JsValue::from)
+        })
+    }
+
+    /// Changes the settings of `folder` and leaves the rest of its file as it
+    /// is.
+    #[wasm_bindgen(js_name = changeFolderSettings, unchecked_return_type = "Promise<void>")]
+    pub fn change_folder_settings(
+        &self,
+        folder: String,
+        #[wasm_bindgen(unchecked_param_type = "FolderChanges")] changes: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let folder = VaultPath::new(&folder).map_err(to_js)?;
+            let changes: FolderChanges =
+                serde_wasm_bindgen::from_value(changes).map_err(|error| {
+                    named_error("Storage", &format!("not a folder's settings: {error}"))
+                })?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let changed = vault.change_folder_settings(&folder, &changes);
+            changed.await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     /// Creates an empty note named `name` (without its extension) in
     /// `folder`, of the note type with id `document_type` or the vault's
     /// default; resolves to its path.
@@ -732,8 +947,8 @@ impl Vault {
         })
     }
 
-    /// Renames a note, folder or Internet Shortcut, returning its new path.
-    /// Notes and shortcuts take a name without their extension.
+    /// Renames a note, file or folder, returning its new path. Notes and files
+    /// take a name without their extension.
     #[wasm_bindgen(unchecked_return_type = "Promise<string>")]
     pub fn rename(&self, path: String, name: String) -> Promise {
         let inner = Rc::clone(&self.inner);
@@ -762,15 +977,30 @@ impl Vault {
     /// Creates an empty note named `name` as a child of `parent`, a folder
     /// or any note (a plain note `X.typ` first becomes `X/X.typ`); resolves
     /// to the new note, where the parent is now and the link rewrites its
-    /// move calls for.
+    /// move calls for. With `template`, the note is made from that as
+    /// `createFromTemplate` does with `now`.
     #[wasm_bindgen(js_name = createChildNote, unchecked_return_type = "Promise<ChildNote>")]
-    pub fn create_child_note(&self, parent: String, name: String) -> Promise {
+    pub fn create_child_note(
+        &self,
+        parent: String,
+        name: String,
+        template: Option<String>,
+        now: Option<String>,
+    ) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             let parent = VaultPath::new(&parent).map_err(to_js)?;
+            let template = match template {
+                Some(template) => Some((
+                    VaultPath::new(&template).map_err(to_js)?,
+                    TemplateValues::at(&now.unwrap_or_default()).map_err(to_js)?,
+                )),
+                None => None,
+            };
+            let template = template.as_ref().map(|(path, values)| (path, values));
             let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
             let child = vault
-                .create_child_note(&parent, &name)
+                .create_child_note_from(&parent, &name, template)
                 .await
                 .map_err(to_js)?;
             serde_wasm_bindgen::to_value(&ChildNoteDto::from(child)).map_err(JsValue::from)
@@ -822,8 +1052,22 @@ impl Vault {
         })
     }
 
-    /// Removes the note's clone position under `parent` by editing only its
-    /// `parents` property; the file and its other positions stay.
+    /// Shows what is at `path` in the folder or note at `place` too. A plain note
+    /// becomes a folder note first: see [`ChildNote`].
+    #[wasm_bindgen(js_name = addClone, unchecked_return_type = "Promise<ChildNote>")]
+    pub fn add_clone(&self, path: String, place: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let place = VaultPath::new(&place).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let child = vault.add_clone(&path, &place).await.map_err(to_js)?;
+            serde_wasm_bindgen::to_value(&ChildNoteDto::from(child)).map_err(JsValue::from)
+        })
+    }
+
+    /// Removes the clone position of what is at `path` under `parent`, from that
+    /// folder's settings; the file and its other positions stay.
     #[wasm_bindgen(js_name = removeClone, unchecked_return_type = "Promise<void>")]
     pub fn remove_clone(&self, path: String, parent: String) -> Promise {
         let inner = Rc::clone(&self.inner);
@@ -914,17 +1158,6 @@ impl Vault {
             .map_err(JsValue::from)
     }
 
-    /// What `target`, an entry of `parents` in the note at `from`, leads to.
-    #[wasm_bindgen(js_name = resolveParent, unchecked_return_type = "ParentResolution")]
-    pub fn resolve_parent(&self, from: String, target: String) -> Result<JsValue, JsValue> {
-        let from = VaultPath::new(&from).map_err(to_js)?;
-        let vault = self.inner.try_borrow().map_err(|_| busy())?;
-        vault
-            .resolve_parent_link(&from, &target)
-            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-            .map_err(JsValue::from)
-    }
-
     /// The target a new link to `path`, written in the note at `from`, should
     /// carry, in the workspace setting's style (ADR-0021).
     #[wasm_bindgen(js_name = linkTarget)]
@@ -1010,6 +1243,114 @@ impl Vault {
             .list_notes()
             .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
             .map_err(JsValue::from)
+    }
+
+    /// Each property key with its values and how many notes use them, the most
+    /// used first, from the index.
+    #[wasm_bindgen(js_name = listProperties, unchecked_return_type = "PropertyUse[]")]
+    pub fn list_properties(&self) -> Result<JsValue, JsValue> {
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        vault
+            .list_properties()
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(JsValue::from)
+    }
+
+    /// The type of each property key that a note uses or that has one, but for
+    /// reserved keys, and when each is hidden.
+    #[wasm_bindgen(js_name = propertyTypes, unchecked_return_type = "Promise<PropertyTypes[]>")]
+    pub fn property_types(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            vault
+                .property_types()
+                .await
+                .map_err(to_js)?
+                .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+                .map_err(JsValue::from)
+        })
+    }
+
+    /// Chooses the type of the property `key` for every note; `null` leaves it
+    /// to what the notes use.
+    #[wasm_bindgen(js_name = setPropertyType, unchecked_return_type = "Promise<void>")]
+    pub fn set_property_type(
+        &self,
+        key: String,
+        #[wasm_bindgen(js_name = type, unchecked_param_type = "PropertyType | null")]
+        chosen: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let chosen = serde_wasm_bindgen::from_value(chosen).map_err(|error| {
+                named_error(
+                    "InvalidProperties",
+                    &format!("not a property type: {error}"),
+                )
+            })?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.set_property_type(&key, chosen).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Hides the property `key` in every note; `null` shows it.
+    #[wasm_bindgen(js_name = setPropertyHidden, unchecked_return_type = "Promise<void>")]
+    pub fn set_property_hidden(
+        &self,
+        key: String,
+        #[wasm_bindgen(unchecked_param_type = "PropertyHiding | null")] hidden: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let hidden = serde_wasm_bindgen::from_value(hidden).map_err(|error| {
+                named_error(
+                    "InvalidProperties",
+                    &format!("not a way to hide a property: {error}"),
+                )
+            })?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault
+                .set_property_hidden(&key, hidden)
+                .await
+                .map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// The words the user added to the vault's spelling (issue #163), from
+    /// `.rocky/dictionary.txt`.
+    #[wasm_bindgen(js_name = readDictionary, unchecked_return_type = "Promise<string[]>")]
+    pub fn read_dictionary(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let words = vault.read_dictionary().await.map_err(to_js)?;
+            Ok(serde_wasm_bindgen::to_value(&words)?)
+        })
+    }
+
+    /// Adds `word` to them.
+    #[wasm_bindgen(js_name = addWord, unchecked_return_type = "Promise<void>")]
+    pub fn add_word(&self, word: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.add_word(&word).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Takes `word` out of them.
+    #[wasm_bindgen(js_name = removeWord, unchecked_return_type = "Promise<void>")]
+    pub fn remove_word(&self, word: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.remove_word(&word).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
     }
 
     /// The notes that link to the note at `path`, sorted by path (issue
@@ -1173,12 +1514,14 @@ fn to_js(error: rocky_core::Error) -> JsValue {
         rocky_core::Error::InvalidPath(_) => "InvalidPath",
         rocky_core::Error::NotFound(_) => "NotFound",
         rocky_core::Error::NotANote(_) => "NotANote",
+        rocky_core::Error::InvalidWord(_) => "InvalidWord",
         rocky_core::Error::InvalidProperties(_) => "InvalidProperties",
         rocky_core::Error::Storage(_) => "Storage",
         rocky_core::Error::InvalidName { .. } => "InvalidName",
         rocky_core::Error::AlreadyExists(_) => "AlreadyExists",
         rocky_core::Error::DuplicateName { .. } => "DuplicateName",
         rocky_core::Error::UnknownNoteType(_) => "UnknownNoteType",
+        rocky_core::Error::InvalidTemplate { .. } => "InvalidTemplate",
         rocky_core::Error::LinksNotUpdated { .. } => "LinksNotUpdated",
     };
     named_error(name, &error.to_string())

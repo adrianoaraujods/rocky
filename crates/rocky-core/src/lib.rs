@@ -21,7 +21,12 @@
 //!   including its `#heading` fragment (issue #63).
 //! - [`extract_headings`] reads a note's headings, and [`match_heading`]
 //!   finds the heading a `#fragment` points at: label first, then text.
+//! - [`Vault::create_from_template`] makes a file from another whose
+//!   `{{ name }}` marks [`TemplateValues`] fill in, and
+//!   [`Vault::insert_template`] puts one in a note that is being edited.
 //! - [`Settings`] are the workspace settings, in `.rocky/settings.json`.
+//! - [`FolderSettings`] are what the user chose for a folder, in its
+//!   `.rocky.json` (ADR-0043).
 //! - [`Turn`] tells which calls a vault that is only listed can answer.
 //! - The window layout is kept as text in `.rocky/layout.json`
 //!   ([`Vault::read_layout`], [`Vault::write_layout`]).
@@ -33,9 +38,12 @@ mod drawing;
 mod error;
 #[cfg(not(target_arch = "wasm32"))]
 mod folder;
+mod folder_items;
+mod folder_settings;
 mod headings;
 mod ignore;
 mod index;
+mod json_edit;
 mod layout;
 mod links;
 mod look_ahead;
@@ -47,6 +55,7 @@ mod path;
 mod plugins;
 mod properties;
 mod property_links;
+mod property_type;
 mod search;
 mod search_text;
 mod settings;
@@ -54,6 +63,7 @@ mod snippets;
 mod source;
 mod spreadsheet;
 mod storage;
+mod template;
 mod text;
 mod trash;
 mod tree;
@@ -66,8 +76,10 @@ pub use document::{DocumentType, DocumentTypes};
 pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use folder::FolderStorage;
+pub use folder_items::{FolderItem, ItemsChange, TreeExtra};
+pub use folder_settings::{FolderChanges, FolderSettings, FolderTemplate};
 pub use headings::{Heading, extract_headings, match_heading};
-pub use links::{Link, LinkSyntax, ParentResolution, Resolution, ResolvedLink, extract_links};
+pub use links::{Link, LinkSyntax, Resolution, ResolvedLink, extract_links};
 pub use markdown::{extract_markdown_headings, extract_markdown_links, match_markdown_heading};
 pub use memory::MemoryStorage;
 pub use name::NameProblem;
@@ -77,14 +89,17 @@ pub use properties::{
     HeaderFormat, NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
 pub use property_links::YamlQuote;
+pub use property_type::{PropertyHiding, PropertyType};
 pub use search::{SearchMatch, SearchResult};
 pub use settings::{LinkTargetStyle, MarkdownLinks, NameCollisions, Settings};
 pub use snippets::Snippet;
 pub use storage::{Changed, Changes, DirEntry, EntryKind, FileVersion, Stat, Storage};
+pub use template::{NoteInEditor, TemplateInsertion, TemplateValues, TextChange};
 pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeChanges, TreeNode};
 pub use turn::Turn;
 pub use vault::{
-    ChildNote, DrawingConversion, IndexDelta, LinkRewrite, NoteSummary, PartLink, SheetBacklink,
-    SweepStep, UnreadLinks, Unreadable, Vault, sweep_pause,
+    ChildNote, DrawingConversion, FolderDetails, IndexDelta, InheritedTemplate, LinkRewrite,
+    MadeFile, NoteSummary, PartLink, PropertyTypes, PropertyUse, ScriptNote, SheetBacklink,
+    SweepStep, UnreadLinks, Unreadable, ValueUse, Vault, sweep_pause,
 };

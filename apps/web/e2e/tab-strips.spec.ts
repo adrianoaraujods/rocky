@@ -119,8 +119,8 @@ test("the keyboard moves among tabs, reorders them and closes them", async ({
   await expect(tab(strip, "Gamma")).toBeFocused()
   await page.keyboard.press("Delete")
   await page.keyboard.press("Delete")
-  await expect(strip.getByText("No note is open.")).toBeVisible()
-  await expect(strip).toBeFocused()
+  await expect(strip.getByRole("tab")).toHaveText(["New tab"])
+  await expect(tab(strip, "New tab")).toBeFocused()
 })
 
 test("a tab's menu opens from the pointer and from the keyboard", async ({
@@ -130,13 +130,6 @@ test("a tab's menu opens from the pointer and from the keyboard", async ({
   const strip = panel(page, 1)
   await tab(strip, "Alpha").click({ button: "right" })
   const menu = page.getByRole("menu", { name: "Alpha tab" })
-  await expect(menu.getByRole("menuitem", { name: "Move left" })).toBeDisabled()
-  await menu.getByRole("menuitem", { name: "Move right" }).click()
-  await expect(strip.getByRole("tab")).toHaveText(["Beta", "Alpha"])
-  await expect(menu).toHaveCount(0)
-  await expect(tab(strip, "Alpha")).toBeFocused()
-
-  await page.keyboard.press("Shift+F10")
   await expect(menu).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(menu).toHaveCount(0)
@@ -146,7 +139,8 @@ test("a tab's menu opens from the pointer and from the keyboard", async ({
   await expect(
     page.locator('[role="menu"]:focus, [role="menu"] :focus'),
   ).toHaveCount(1)
-  await page.keyboard.press("End")
+  await page.keyboard.press("Home")
+  await expect(menu.getByRole("menuitem", { name: "Close" })).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(strip.getByRole("tab")).toHaveText(["Beta"])
   await expect(tab(strip, "Beta")).toBeFocused()
@@ -410,7 +404,7 @@ test("files with one name show their folder", async ({ page }) => {
   ).toBe(true)
 })
 
-test("the empty main zone's shortcuts show the keybinds as they are set", async ({
+test("a New tab shows the keybinds of what it offers as they are set", async ({
   page,
 }) => {
   await page.goto("/")
@@ -419,17 +413,16 @@ test("the empty main zone's shortcuts show the keybinds as they are set", async 
     "Alpha.typ": "= Alpha\n",
   })
   await openBrowserVault(page)
-  await page.getByRole("button", { name: "Close Welcome to Rocky" }).click()
-  const empty = panel(page, 1)
-  const quickOpen = empty.getByRole("button", { name: "Quick open" })
+  const newTab = panel(page, 1)
+  const quickOpen = newTab.getByRole("button", { name: "Quick open" })
   await expect(quickOpen).toContainText("Ctrl+O")
   await expect(
-    empty.getByRole("button", { name: "Command palette" }),
+    newTab.getByRole("button", { name: "Command palette" }),
   ).toContainText("Ctrl+P")
   await quickOpen.click()
   await expect(page.getByRole("dialog", { name: "Quick open" })).toBeVisible()
   await page.keyboard.press("Escape")
-  await empty.getByRole("button", { name: "Command palette" }).click()
+  await newTab.getByRole("button", { name: "Command palette" }).click()
   await expect(
     page.getByRole("dialog", { name: "Command palette" }),
   ).toBeVisible()

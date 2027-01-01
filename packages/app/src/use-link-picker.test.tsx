@@ -1,5 +1,5 @@
 // The link picker of the window, over a vault that says its files late.
-import type { Client, TreeNode } from "@rocky/client"
+import type { Client, TreeNode, WorkspaceSettings } from "@rocky/client"
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useRef } from "react"
@@ -40,6 +40,7 @@ function setup() {
   function Host() {
     const client = useRef({
       tree: () => files.promise,
+      readSettings: async () => ({}) as WorkspaceSettings,
       linkTarget: async (_from: string, path: string) => path,
     } as Partial<Client> as Client)
     picker = useLinkPicker(client, writes, setNotice)
@@ -111,18 +112,23 @@ it("puts no link in place when it was closed while the link was made", async () 
 })
 
 it("moves through the files with keys that come all at once", async () => {
-  const { files, picker } = setup()
-  files.resolve(tree)
-  let picked: unknown
-  await act(async () => {
-    const { signal } = new AbortController()
-    void picker()
-      .pickFrameLink("Plan.csv", signal, (press) =>
-        setTimeout(() => ["ArrowDown", "Enter"].forEach(press)),
-      )
-      .then((link) => (picked = link))
-  })
-  await waitFor(() => expect(picked).toMatchObject({ path: "Ideas.typ" }))
+  for (const isListed of [true, false]) {
+    const { files, picker } = setup()
+    if (isListed) files.resolve(tree)
+    let press!: (key: string) => void
+    let picked: unknown
+    await act(async () => {
+      const { signal } = new AbortController()
+      void picker()
+        .pickFrameLink("Plan.csv", signal, (given) => (press = given))
+        .then((link) => (picked = link))
+    })
+    expect(screen.queryAllByRole("listitem")).toHaveLength(isListed ? 2 : 0)
+    act(() => ["ArrowDown", "Enter"].forEach((key) => press(key)))
+    await act(async () => files.resolve(tree))
+    await waitFor(() => expect(picked).toMatchObject({ path: "Ideas.typ" }))
+    cleanup()
+  }
 })
 
 it("takes the keys a page heard before it, and none once it is closed", async () => {
@@ -173,9 +179,12 @@ it("answers a page that takes them with a web address that was typed", async () 
   expect(await typed("https://example.com/a", false)).toBe("nothing")
 })
 
-it("offers only the images where one is asked for", async () => {
+it("offers only the files asked for", async () => {
   const { files, picker, open } = setup()
-  await open({ images: true, pick: async () => () => {} })
+  await open({
+    offers: (path) => /\.(png|svg)$/i.test(path),
+    pick: async () => () => {},
+  })
   files.resolve({
     ...tree,
     children: ["Ideas.typ", "Rome.PNG", "Costs.xlsx", "Rome.svg"].map(

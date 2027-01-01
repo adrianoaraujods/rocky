@@ -9,11 +9,12 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use crate::contain::contained;
 use crate::dependencies::resolve_dependency;
 use crate::drawing::Drawing;
+use crate::folder_settings::{FOLDER_FILE, FolderSettings};
 use crate::headings::Heading;
 use crate::links::Link;
 use crate::markdown::{extract_markdown_headings, extract_markdown_links};
-use crate::properties::header_span;
-use crate::property_links::{header_links, parent_links};
+use crate::properties::IndexedProperty;
+use crate::property_links::header_links;
 use crate::source::read_source;
 use crate::spreadsheet::{LARGEST_FILE, SheetLinks, TOO_LARGE};
 use crate::storage::FileVersion;
@@ -28,10 +29,10 @@ pub(crate) struct NoteIndex {
     pub title: Option<String>,
     /// The `aliases` property: names links resolve to besides the note name.
     pub aliases: Vec<String>,
-    /// The `parents` targets. They resolve against the current index
-    /// whenever the tree is built, so moves and newly-created parents cannot
-    /// leave a resolved clone edge stale (issue #69).
-    pub parents: Vec<Link>,
+    /// The `icon` property: a name, an emoji or characters.
+    pub icon: Option<String>,
+    /// Every property, in order.
+    pub properties: Vec<IndexedProperty>,
     /// What a link's `#heading` fragment is matched against (issue #63).
     pub headings: Vec<Heading>,
     /// The files it imports, includes or reads (`image()`, `csv()`…), resolved
@@ -136,9 +137,8 @@ impl NoteIndex {
         Self {
             title: properties.title().map(str::to_owned),
             aliases: owned(properties.aliases()),
-            parents: header_span(text, format)
-                .map(|span| parent_links(text, span.yaml, properties))
-                .unwrap_or_default(),
+            icon: properties.icon().map(str::to_owned),
+            properties: properties.indexed(),
             headings,
             dependencies,
             links,
@@ -164,10 +164,8 @@ impl NoteIndex {
         Self {
             title: properties.title().map(str::to_owned),
             aliases: aliases.into_iter().map(str::to_owned).collect(),
-            parents: drawing
-                .header()
-                .map(|span| parent_links(text, span.yaml, properties))
-                .unwrap_or_default(),
+            icon: properties.icon().map(str::to_owned),
+            properties: properties.indexed(),
             links: drawing.links(),
             text: Some(drawing.searched_text().into()),
             drawing: Some(DrawingKind::Excalidraw),
@@ -175,10 +173,10 @@ impl NoteIndex {
         }
     }
 
-    /// Everything in it that follows a rename or move: its links, the
-    /// files it names by path and its `parents`.
+    /// Everything in it that follows a rename or move: its links and
+    /// the files it names by path.
     pub fn targets(&self) -> impl Iterator<Item = &Link> {
-        self.links.iter().chain(&self.paths).chain(&self.parents)
+        self.links.iter().chain(&self.paths)
     }
 
     /// The bytes of text it holds.
@@ -212,6 +210,8 @@ pub(crate) struct Index {
     notes: BTreeMap<VaultPath, NoteIndex>,
     /// The links in spreadsheets, of those that have any or cannot be read.
     sheets: BTreeMap<VaultPath, SheetLinks>,
+    /// What the settings of each folder say, of those that say anything.
+    folders: BTreeMap<VaultPath, FolderSettings>,
     contents: BTreeMap<VaultPath, Content>,
     /// Built on first use after the names in the vault change.
     names: OnceLock<Names>,
@@ -227,8 +227,9 @@ pub(crate) struct Index {
     placed: Placed,
 }
 
-/// The last paths that something else is at than before: they came, went or
-/// became another kind. What the tree is made of, besides `parents`.
+/// The last paths that something else is at than before: they came, went,
+/// became another kind, got another icon or are a folder's settings that say
+/// something else. What the tree is made of.
 #[derive(Default)]
 struct Placed {
     paths: VecDeque<VaultPath>,
@@ -257,6 +258,7 @@ impl Default for Index {
             file_types: BTreeMap::new(),
             notes: BTreeMap::new(),
             sheets: BTreeMap::new(),
+            folders: BTreeMap::new(),
             contents: BTreeMap::new(),
             names: OnceLock::new(),
             led: Mutex::default(),
@@ -528,6 +530,41 @@ impl Index {
         }
     }
 
+    pub fn folders(&self) -> &BTreeMap<VaultPath, FolderSettings> {
+        &self.folders
+    }
+
+    /// Whether the folder of the note at `path`, or the one around that, chose a
+    /// name that the tree shows for something in it, or any folder one for a
+    /// clone of the note.
+    fn is_shown_as(&self, path: &VaultPath) -> bool {
+        let folder = path.parent();
+        let around = folder.as_ref().and_then(VaultPath::parent);
+        self.folders.iter().any(|(at, settings)| {
+            let near = Some(at) == folder.as_ref() || Some(at) == around.as_ref();
+            let mut items = settings.items.iter().filter(|item| item.is_shown_as());
+            items.any(|item| match item.clone_of() {
+                None => near,
+                Some(target) => target == *path || Some(&target) == folder.as_ref(),
+            })
+        })
+    }
+
+    /// Records what the settings at `path`, a folder's file, say.
+    pub fn set_folder(&mut self, path: &VaultPath, settings: FolderSettings) {
+        let Some(folder) = path.parent() else {
+            return;
+        };
+        let new = (settings != FolderSettings::default()).then_some(settings);
+        let old = match new.clone() {
+            Some(settings) => self.folders.insert(folder, settings),
+            None => self.folders.remove(&folder),
+        };
+        if old != new {
+            self.touch(path);
+        }
+    }
+
     pub fn content(&self, path: &VaultPath) -> Content {
         self.contents.get(path).copied().unwrap_or_default()
     }
@@ -624,6 +661,16 @@ impl Index {
         if drawing(note.as_ref()) != drawing(self.notes.get(&path)) {
             self.forget_known();
         }
+        let icon = |note: Option<&NoteIndex>| note.and_then(|note| note.icon.clone());
+        if icon(note.as_ref()) != icon(self.notes.get(&path)) {
+            self.touch(&path);
+        }
+        // The tree may show it by a name that it has or had.
+        let known = self.notes.get(&path);
+        let names = |note: &NoteIndex| (note.title.clone(), note.aliases.clone());
+        if note.as_ref().map(names) != known.map(names) && self.is_shown_as(&path) {
+            self.touch(&path);
+        }
         self.set_aliases(
             &path,
             note.as_ref().map_or(&[], |note| note.aliases.as_slice()),
@@ -670,6 +717,9 @@ impl Index {
         }
         self.contents.remove(path);
         self.sheets.remove(path);
+        if path.name() == FOLDER_FILE {
+            self.set_folder(path, FolderSettings::default());
+        }
     }
 
     /// `path` and everything inside it, in order.
@@ -706,6 +756,12 @@ impl Index {
         }
         if let Some(sheet) = self.sheets.remove(from) {
             self.sheets.insert(to.clone(), sheet);
+        }
+        if from.name() == FOLDER_FILE
+            && let Some(settings) = from.parent().and_then(|at| self.folders.remove(&at))
+            && to.name() == FOLDER_FILE
+        {
+            self.set_folder(&to, settings);
         }
         if let Some(Content { hash, .. }) = self.contents.remove(from) {
             self.contents.insert(
@@ -749,6 +805,22 @@ impl Index {
                             ..NoteIndex::default()
                         },
                     )
+                })
+                .collect(),
+            // Which note is the folder's tells where a parent is.
+            folders: self
+                .folders
+                .iter()
+                .filter_map(|(folder, settings)| {
+                    let note = map(&folder.join(settings.index.as_ref()?).ok()?);
+                    let folder = map(folder);
+                    let index =
+                        (note.parent().as_ref() == Some(&folder)).then(|| note.name().to_owned());
+                    let settings = FolderSettings {
+                        index,
+                        ..FolderSettings::default()
+                    };
+                    Some((folder, settings))
                 })
                 .collect(),
             ..Self::default()

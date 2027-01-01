@@ -132,7 +132,8 @@ test("the tree works from the keyboard, and focus stays with the entry", async (
   await seedBrowserVault(page, {
     "Archive/Old.typ": "= Old\n",
     "Work/Ideas.typ": "= Ideas\n",
-    "Work/Shared.typ": "/*---\nparents:\n  - /Archive\n---*/\n= Shared\n",
+    "Work/Shared.typ": "= Shared\n",
+    "Archive/.rocky.json": '{ "items": ["Old.typ", "/Work/Shared.typ"] }',
   })
   await openBrowserVault(page)
   await expandTree(page)

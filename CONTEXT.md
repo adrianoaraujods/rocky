@@ -27,7 +27,7 @@ An Excalidraw drawing, kept as an `.excalidraw` file. It is a note: it has a not
 _Avoid_: Sketch, canvas, whiteboard
 
 **Clone**:
-A note that appears in more than one place in the tree: its home plus zero or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay; a note declares them in its `parents` property, whose entries follow a rename or move as links do. Any note can be a parent, not only folders and folder notes. A folder and its folder note are one parent, whichever of the two an entry names.
+A file or folder that appears in more than one place in the tree: its home plus one or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay, and are recorded in the settings of the folder that shows them, where they follow a rename or move as links do. A folder is never shown inside itself. Any note can hold clones: a plain one becomes a folder note first ([ADR-0043](docs/adr/0043-folder-settings-in-the-folder.md)).
 _Avoid_: Symlink, copy, duplicate
 
 **Tree overlay**:
@@ -35,7 +35,7 @@ The app's view of the vault: the real folder tree with clone edges injected as e
 _Avoid_: Virtual tree
 
 **Vault index**:
-A derived, rebuildable catalog in `.rocky/`: every file keyed by vault-relative path with its document type, plus what Rocky reads from inside notes (names, properties, links, dependencies). Of a spreadsheet (`.xlsx`, `.csv`) it reads only which cells link into the vault, again when the file changes, so that they are listed with a note's backlinks and follow renames and moves; a spreadsheet is no note for that. Other files are listed but not read, unless their plugin opts in to make them searchable: it extracts the file's text (the PDF plugin does, page by page) and the index keeps it in `.rocky/search-text.json`, keyed by the file's content so an edit makes it stale. In memory it also holds the text of the notes (up to 64 MB of it; the rest is read when searched), so full-text search does not read the vault again. On the web and in the desktop and Android app a vault opens as soon as its files are listed: its notes are read right after, on every opening, and what needs to know what they say (search, links, backlinks, the titles and aliases in quick open, clone positions in the tree) waits for that. Until then quick open lists the notes by name and path. The filesystem stays the source of truth; the index can be regenerated at any time.
+A derived, rebuildable catalog in `.rocky/`: every file keyed by vault-relative path with its document type, plus what Rocky reads from inside notes (names, properties, links, dependencies). Of a spreadsheet (`.xlsx`, `.csv`) it reads only which cells link into the vault, again when the file changes, so that they are listed with a note's backlinks and follow renames and moves; a spreadsheet is no note for that. Other files are listed but not read, unless their plugin opts in to make them searchable: it extracts the file's text (the PDF plugin does, page by page) and the index keeps it in `.rocky/search-text.json`, keyed by the file's content so an edit makes it stale. In memory it also holds the text of the notes (up to 64 MB of it; the rest is read when searched), so full-text search does not read the vault again. On the web and in the desktop and Android app a vault opens as soon as its files are listed: its notes are read right after, on every opening, and what needs to know what they say (search, links, backlinks, the titles and aliases in quick open, clone positions, the notes' own icons in the tree and the properties suggested) waits for that. Until then quick open lists the notes by name and path, a note shows its document type's icon, and only reserved properties are suggested. The filesystem stays the source of truth; the index can be regenerated at any time.
 _Avoid_: Database, store, cache
 
 **Kind**:
@@ -55,8 +55,12 @@ The page of a `sandboxed-ui` plugin, shown in an iframe on its own origin (`sand
 _Avoid_: Frame on its own (a frame is the rendered output of a note block), widget, webview
 
 **Tab**:
-One open item in a panel: a file (in the vault), a web page, a terminal or a tool. A tab never holds an app screen; settings and the Trash are dialogs.
+One open item in a panel: a file (in the vault), a web page, a terminal or a tool. A file has one tab in a window, until "Split right" or "Split down" gives it another; what is typed in one shows in both. A tab never holds an app screen; settings and the Trash are dialogs.
 _Avoid_: Document
+
+**New tab**:
+A tab that holds nothing yet and offers what to open. The next thing opened in its panel takes its place. The last tab of the main window gives way to one.
+_Avoid_: Empty panel, empty page, welcome tab
 
 **Temporary tab**:
 A tab whose file has not been edited since it opened: the next file opened in its panel takes its place. Its title is in italics. Editing the file or double-clicking the tab keeps it, for good. Only tabs of files can be temporary.
@@ -75,7 +79,7 @@ A region of a zone with its own tabs. Every panel works the same way: any tab ca
 _Avoid_: Pane, split (a split is the act of dividing a panel), tool panel, sidebar panel
 
 **Zone**:
-A tiled area of the window where panels are split, resized and dragged. The window has one main zone in the middle and up to four sidebars around it.
+A tiled area of the window where panels are split, resized and dragged. The window has one main zone in the middle and up to four sidebars around it; an extra window has only the main zone.
 _Avoid_: Workspace, layout, canvas
 
 **Main zone**:
@@ -90,12 +94,24 @@ _Avoid_: Sidebar panel, pinned panel, dock, drawer (a drawer is how a sidebar sh
 The strip of icons down the window's left side: the left sidebar's toggle, the tabs of its panels, and the actions on the whole app (command palette, Trash, theme, workspace settings, Switch vault). It stays when the sidebar collapses; on a phone it is in the left sidebar's drawer (ADR-0032).
 _Avoid_: Activity bar, toolbar, rail
 
+**Main window**:
+The window with the ribbon and the sidebars, which opens the vault. Closing it closes Rocky.
+_Avoid_: Parent window, first window
+
+**Extra window**:
+A desktop window beside the main one, on the same vault, with only a main zone. "Open in new window" makes one, and so does dragging a tab out of every window or its "Move to new window". It is kept in the vault's layout and closes with its last tab, or with the main window (ADR-0046).
+_Avoid_: Pop-out, popup, child window, secondary window
+
 **Window frame**:
 Who draws the desktop window's title bar and its minimise, maximise and close buttons: hidden (the buttons are at the end of the row of tabs), Rocky's own title bar, or the desktop's. Each device has its own choice, which takes effect when Rocky restarts (ADR-0033).
 _Avoid_: Frame on its own (a frame is the rendered output of a note block), chrome, decorations
 
+**Zoom**:
+The scale of the whole desktop app, web pages included, from 50% to 300%. Each device has its own, the same in every vault. A browser and Android have a zoom of their own, so there is none there (ADR-0033). A PDF or a drawing also has a zoom, of what it shows only.
+_Avoid_: UI scale, font size
+
 **Tool**:
-An app feature that works on the vault or on the open content, such as the file tree, backlinks, the table of contents or search. A tool opens in a tab like content does.
+An app feature that works on the vault or on the open content, such as the file tree, backlinks, the outline or search. A tool opens in a tab like content does.
 _Avoid_: Widget, view
 
 **Ignore pattern**:
@@ -131,16 +147,19 @@ A CSS class a note declares in its own properties. It is applied only while that
 _Avoid_: cssclass (the Obsidian key name), tag
 
 **Properties**:
-A note's YAML header, written at the very top of the file between `/*---` and `---*/` so the file stays valid Typst. The app shows it as a properties panel, not as source.
+A note's YAML header, written at the very top of the file between `/*---` and `---*/` so the file stays valid Typst. The app shows it as a properties panel, or as text where the source shows, never both. In the panel an icon before each key says its property type, or that the property is a reserved one. A click on that icon opens the property's menu; dragging it, or Alt+Up and Alt+Down on it, moves the property in the panel and in the file. That menu can also hide the property in every note's panel, always or only while it is empty (no value, an empty text or an empty list); it is kept in `.rocky/properties.json` and changes no note. A line at the panel's end, as "2 hidden", shows the hidden ones dimmed until the note is left. One that is being edited or has an error is not hidden. While a key or value is typed there, those that other notes have are suggested, the most used first; hidden notes do not count.
 _Avoid_: Frontmatter (implies bare `---`, which is not valid Typst), metadata
 
 **Reserved property**:
-A property key Rocky gives meaning to: `title`, `aliases`, `parents`, `cssclasses`, `tags`. Every other key is a free-form attribute.
+A property key Rocky gives meaning to: `title`, `aliases`, `icon`, `cssclasses`, `tags`. Every other key is a free-form attribute.
 _Avoid_: System property
 
 **Title**:
-Display text for a note, from its `title` property; the note name when absent.
+Display text for a note, from its `title` property; the note name when absent. A folder can have one too, in its folder settings: the file tree and the location above an open file show it, and everything else goes by the folder's real name.
 _Avoid_: Name (the name is the identity)
+
+**Icon**:
+What stands for a note wherever Rocky lists it (file tree, tabs, quick open, search, backlinks), from its `icon` property; its document type's icon when that is absent, empty or not text. One or two characters or one emoji show as they are. Else it is the name of a [Lucide](https://lucide.dev/icons) icon, in any case, as `book-open` or `BookOpen`; `lucide:x` is always the icon. Else the first letters of two words, or the first character. Only what is shown is shortened, never the value. A folder shows the icon of its folder settings, or else that of its folder note. **Change icon**, in the menu of a file or folder, asks for one of the Lucide icons and writes its name in the property, or in the folder settings; a file that is not a note has no icon of its own.
 
 **Alias**:
 An extra name, from the `aliases` property, that note links also resolve to when no note or file has it as its name.
@@ -178,8 +197,48 @@ _Avoid_: Transclusion
 Where deleted files go: the operating system's trash where one exists, otherwise `.rocky/trash/` in the vault. Rocky never destroys files.
 
 **Folder note**:
-A note that belongs to a folder and shares its name, stored inside it: `Projects/Projects.typ`. In the tree, the folder's name is underlined and opens this note; the rest of its row opens and closes the folder.
+A note that belongs to a folder and shares its name, stored inside it: `Projects/Projects.typ`. In the tree, the folder's name is underlined and opens this note; the rest of its row opens and closes the folder. A folder can name another note in it as its folder note, in its folder settings or with **Use as folder note** in that note's menu; that note keeps its own name when the folder is renamed, and moves without it.
 _Avoid_: Index note, main file
+
+**Folder settings**:
+What the user chose for one folder, such as its display title, its icon, its folder note, whether it starts open, the templates of new notes, and the order of what is in it with its clones, kept in the folder as `.rocky.json`. A template there, by type of note, is what every new note in the folder starts from, and in the folders inside it that do not choose their own; None is a choice too. The vault itself has only templates and an order. It goes where the folder goes, and exists only once something was chosen.
+_Avoid_: Metadata file, meta file, workspace setting (that is the whole vault's)
+
+**Item**:
+One of the things a folder lists in its settings, in their order: a file or folder, a separator (a line, with or without a label) or a web link. What the settings do not list comes after, folders first, then by name. A note can be shown as its title or an alias, for as long as it has that, and a folder can show its contents in its own place, without its row. **Reorder items…** changes them; dragging in the tree only ever moves files. An item follows its file when that is renamed in Rocky, and goes when that is moved away or deleted.
+_Avoid_: Entry (in the interface), child
+
+**Outline**:
+The tool that lists the headings of the focused note, or a PDF's own table of contents.
+_Avoid_: Contents, summary, table of contents (as the tool's name)
+
+**Hidden file**:
+A file or folder whose name starts with a dot, or that is inside such a folder. It is in the vault index, but the tree and search leave it out unless the user asks for it, with one choice for the tree (and the folders a file can be moved to) and another for search, quick open and the link picker.
+_Avoid_: Ignored file (an ignore pattern takes a file out of the index)
+
+**Writing menu**:
+The menu of a note's text, from a right click, a long press or the keyboard's menu key: links, formats, kinds of paragraph, things to insert and the clipboard. It writes the note's own syntax, and leaves out what that syntax lacks: a Typst note has no external link, task list or callout there, and all that is written in it compiles in plain Typst (ADR-0024). Each item is also a command. In a table's cell its items come after those of the row and column.
+_Avoid_: Context menu (every menu from a right click is one), formatting toolbar
+
+**Template**:
+Any file in the vault's templates folder (`Templates`, unless the workspace settings name another), used to start a new file or to fill in part of a note. Its marks, `{{ title }}`, `{{ today }}` and `{{ now }}`, are filled in for the new file or the note it is inserted in, and the first `{{ cursor }}` in a note's text is where the cursor goes; `{{ today("DD/MM/YYYY") }}` gives a date another form, and `\{{` is a plain `{{`. **Insert template…** puts one in the open note, of the same type: its text at the cursor, and its properties merged, where the note's own values win and lists are combined. It stays what it is: a template that is a note is still a note, opened, searched and linked to, but its properties are not suggested for other notes, and an alias with a mark is no name. Templates are a built-in plugin, on by default.
+_Avoid_: Profile, Typst template (a Typst file that notes import)
+
+**Template script**:
+A program next to a template, with its name (`Meeting.py` for `Meeting.md`), that works out values for it: it reads the new file's details as JSON and prints a JSON object, whose keys are more names for the template's marks. While it runs, it can ask the user questions and read notes, over a local API with a key of that run ([docs/template-scripts.md](docs/template-scripts.md)); cancelling a question stops it. It runs on the desktop only, once the user has approved its text on that device, and is asked about again whenever that changes. The device's settings say which program runs each extension. A template has one script at most, and one with a script makes nothing where that cannot run. A script is not listed as a template. Template scripts are a built-in plugin, off by default ([ADR-0042](docs/adr/0042-template-scripts-are-programs-of-the-device.md)).
+_Avoid_: Macro, plugin
+
+**Spelling language**:
+A language the vault's notes are checked in, chosen in its workspace settings; none at first. A word is misspelled when no chosen language has it, in the prose of a note only. Each device downloads the language's dictionary once and keeps it in its own data, never in the vault ([ADR-0044](docs/adr/0044-spelling-with-hunspell-dictionaries-in-a-worker.md)).
+_Avoid_: Dictionary (the downloaded files, or the user's own words)
+
+**Own words**:
+The words the user added to the vault's spelling, with **Add to dictionary** in a note's menu or in the workspace settings. They are right in every spelling language: one in lower case with a capital too, one with capitals only as it is written. They are kept in `.rocky/dictionary.txt`, one per line and sorted, so that they follow the vault; another program may edit it.
+_Avoid_: Custom dictionary
+
+**Property type**:
+What a property key holds in the whole vault: checkbox, date, date and time, list, number or text. It is worked out from the notes unless the user chose it, and it never changes what is in a note. The user chooses it in the menu of a property's icon, and it is kept in `.rocky/properties.json`. Without that it is the key's type in Obsidian (`.obsidian/types.json`, which Rocky only reads), else the one most notes use; hidden notes do not count. A value that does not fit is edited as text, with a warning. A reserved property has none.
+_Avoid_: Kind, format
 
 ## Architecture
 

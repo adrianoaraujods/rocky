@@ -13,12 +13,13 @@ export type LinkFile = { path: string; name: string }
 
 /**
  * Flattens the vault's tree into the files the picker lists: every note and
- * every other file. The sidebar hides files that are not notes, but they can
- * be linked to, so the picker lists them all (issue #62).
+ * every other file. The sidebar leaves out files that nothing can show, but they
+ * can be linked to, so the picker lists them (issue #62).
  */
 export function flattenFiles(tree: TreeNode): LinkFile[] {
   const files: LinkFile[] = []
   function walk(node: TreeNode): void {
+    if (node.clone) return
     // A folder's folder note is a note like any other: listed, linkable.
     if (node.folderNote) {
       files.push({ path: node.folderNote, name: fileName(node.folderNote) })

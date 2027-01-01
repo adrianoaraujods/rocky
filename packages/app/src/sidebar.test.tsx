@@ -105,18 +105,35 @@ function fakeClient(): Client {
       return path
     },
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -213,7 +230,7 @@ describe("the sidebar's tools", () => {
     ).toBe("false")
     expect(
       within(rail)
-        .getByRole("tab", { name: "Contents" })
+        .getByRole("tab", { name: "Outline" })
         .getAttribute("aria-selected"),
     ).toBe("false")
     expect(within(rail).getAllByRole("tab")).toHaveLength(4)
@@ -361,7 +378,7 @@ describe("the sidebar on a narrow screen", () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVaultFromDrawer(user)
-    for (const name of ["Search", "Backlinks", "Contents", "Files"]) {
+    for (const name of ["Search", "Backlinks", "Outline", "Files"]) {
       if (!screen.queryByRole("tab", { name })) {
         await user.click(screen.getByRole("button", { name: "Open sidebar" }))
       }
@@ -371,7 +388,10 @@ describe("the sidebar on a narrow screen", () => {
     }
     expect(screen.queryByRole("button", { name: "Open sidebar" })).toBeNull()
 
-    await user.click(screen.getByRole("button", { name: "Command palette" }))
+    // Before the New tab's.
+    await user.click(
+      screen.getAllByRole("button", { name: "Command palette" })[0],
+    )
     await user.click(
       screen.getByRole("button", { name: /^Workspace settings/ }),
     )
@@ -382,7 +402,7 @@ describe("the sidebar on a narrow screen", () => {
     await user.keyboard("{Escape}")
 
     await user.click(
-      await screen.findByRole("button", { name: "Command palette" }),
+      (await screen.findAllByRole("button", { name: "Command palette" }))[0],
     )
     await user.click(screen.getByRole("button", { name: /^Switch vault/ }))
     await waitFor(() =>
@@ -496,7 +516,7 @@ describe("the sidebar on a narrow screen", () => {
     expect(within(sheet).getAllByRole("listitem")).toHaveLength(1)
     await user.click(within(sheet).getByRole("button", { name: "Close Ideas" }))
     expect(screen.queryByRole("dialog", { name: "Open tabs" })).toBeNull()
-    expect(screen.getByText("No note is open.")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "New tab" })).toBeTruthy()
   })
 
   it("keeps the main panel shown while a note in a drawer has the focus", async () => {

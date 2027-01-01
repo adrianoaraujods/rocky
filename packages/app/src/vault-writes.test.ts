@@ -108,7 +108,7 @@ describe("vaultWrites", () => {
       throw new Error("broken view")
     })
     await client.removeClone("A.typ", "Work")
-    expect(told).toEqual([delta({ changed: ["A.typ"] })])
+    expect(told).toEqual([delta({ changed: ["Work/.rocky.json"] })])
     expect(warn).toHaveBeenCalledOnce()
     warn.mockRestore()
   })

@@ -3,6 +3,7 @@ import type {
   TerminalHost,
   TerminalOptions,
   VaultRef,
+  WindowHost,
   WorkspaceSettings,
 } from "@rocky/client"
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
@@ -17,6 +18,9 @@ vi.mock("@xterm/xterm", async () => ({
 }))
 vi.mock("@xterm/addon-fit", async () => ({
   FitAddon: (await import("./test-xterm.ts")).FakeFitAddon,
+}))
+vi.mock("@xterm/addon-serialize", async () => ({
+  SerializeAddon: (await import("./test-xterm.ts")).FakeSerializeAddon,
 }))
 
 const { App } = await import("./index.ts")
@@ -87,18 +91,35 @@ function fakeClient(initial: WorkspaceSettings = settings) {
     readFile: unused,
     createNote: unused,
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     restore: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -130,15 +151,18 @@ function fakeHost() {
       const shell = { options, written: [] as string[], closed: 0 }
       shells.push(shell)
       return {
+        id: shells.length,
         write: async (data) => {
           shell.written.push(data)
         },
         resize: async () => {},
+        release: async () => {},
         close: async () => {
           shell.closed += 1
         },
       }
     },
+    take: unused,
   }
   return { host, shells }
 }
@@ -163,6 +187,7 @@ type Options = {
   host?: TerminalHost
   vault?: VaultRef
   client?: Client
+  appWindow?: WindowHost
 }
 
 function renderApp({
@@ -170,12 +195,14 @@ function renderApp({
   host,
   vault = folder,
   client = fakeClient(),
+  appWindow,
 }: Options = {}) {
   return render(
     <App
       client={client}
       platform={platform}
       terminals={host}
+      appWindow={appWindow}
       pickVault={async () => vault}
     />,
   )
@@ -278,16 +305,44 @@ describe("terminal tabs in the app (issue #99)", () => {
 
     const terminalArea = document.querySelector("[data-terminal]")
     expect(terminalArea).toBeTruthy()
-    const press = new KeyboardEvent("keydown", {
-      key: "p",
-      ctrlKey: true,
-      bubbles: true,
-      cancelable: true,
-    })
-    terminalArea?.dispatchEvent(press)
-
-    expect(press.defaultPrevented).toBe(false)
+    for (const key of ["p", "e", "t", "w", "h"]) {
+      const press = new KeyboardEvent("keydown", {
+        key,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+      terminalArea?.dispatchEvent(press)
+      expect(press.defaultPrevented).toBe(false)
+    }
     expect(screen.queryByRole("dialog", { name: /command/i })).toBeNull()
+  })
+
+  it("lets the zoom's keys through to the app", async () => {
+    const { host, shells } = fakeHost()
+    const user = userEvent.setup()
+    const setZoom = vi.fn<WindowHost["setZoom"]>(async () => {})
+    const appWindow = {
+      frame: "native",
+      zoom: 1,
+      setZoom,
+      watchZoom: () => () => {},
+      watchClose: () => () => {},
+    } as Partial<WindowHost> as WindowHost
+    renderApp({ host, appWindow })
+    await openVault(user)
+    await runCommand(user, /New terminal(?! beside)/)
+    await waitFor(() => expect(shells).toHaveLength(1))
+
+    document.querySelector("[data-terminal]")?.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "-",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    await waitFor(() => expect(setZoom).toHaveBeenCalledWith(0.9))
   })
 
   describe("where terminals are not offered", () => {

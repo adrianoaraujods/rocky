@@ -1,4 +1,5 @@
-//! The links in a `.csv` file: cells that are `[[Ideas]]` and nothing else.
+//! The links in a `.csv` file: cells that are `[[Ideas]]` and nothing else; and
+//! its cells filled in, when it is a template.
 //! Fields are told apart as the spreadsheet plugin does it
 //! (`packages/spreadsheet-frame/src/csv.ts`); both run the cases in
 //! `tests/support/csv-links.json`.
@@ -9,9 +10,10 @@ use std::ops::Range;
 use memchr::memmem;
 
 use super::package::{DAMAGED, Read};
-use super::{Changed, SheetCell, SheetLink, edited};
+use super::{Changed, SheetCell, SheetLink, edited, unreadable};
 use crate::links::{Link, LinkSyntax};
 use crate::markdown::wikilink;
+use crate::template::{Problem, TemplateValues, line_number};
 
 const NOT_TEXT: &str = "is not in UTF-8";
 const MARK: &[u8] = "\u{feff}".as_bytes();
@@ -63,9 +65,17 @@ pub(super) fn rewrite(bytes: &[u8], targets: &BTreeMap<&str, &str>) -> Read<Chan
         }
         values.push((found.field, value));
     }
+    let written = with_values(text, separator, &values)?;
+    let mark = bytes.get(..bytes.len() - text.len()).ok_or(DAMAGED)?;
+    Ok(([mark, written.as_bytes()].concat(), kept))
+}
+
+/// `text` with other values for some of its fields. They are told apart as
+/// before.
+fn with_values(text: &str, separator: u8, values: &[(Range<usize>, String)]) -> Read<String> {
     let with_quotes_for = |marks: &[char]| {
         let mut edits = BTreeMap::new();
-        for (field, value) in &values {
+        for (field, value) in values {
             // A field keeps its quotes, and gets them when it needs them now.
             let quoted = text.get(field.clone())?.starts_with('"')
                 || value.contains(['"', '\n', '\r'])
@@ -79,15 +89,51 @@ pub(super) fn rewrite(bytes: &[u8], targets: &BTreeMap<&str, &str>) -> Read<Chan
         edited(text, &edits)
     };
     let mut written = with_quotes_for(&[char::from(separator)]).ok_or(DAMAGED)?;
-    // The name may have what other files separate their fields with.
+    // A value may have what other files separate their fields with.
     if separator_of(&written) != separator {
         written = with_quotes_for(&[',', ';', '\t']).ok_or(DAMAGED)?;
     }
     if separator_of(&written) != separator {
-        return Err("would be read another way with the new name in it");
+        return Err("would be read another way with the new text in it");
     }
-    let mark = bytes.get(..bytes.len() - text.len()).ok_or(DAMAGED)?;
-    Ok(([mark, written.as_bytes()].concat(), kept))
+    Ok(written)
+}
+
+/// The file with the marks in its fields filled in; `None` when it has none.
+pub(super) fn fill(bytes: &[u8], values: &TemplateValues) -> Result<Option<Vec<u8>>, Problem> {
+    let has = |braces: &[u8]| memmem::find(bytes, braces).is_some();
+    if has(b"{\0{\0") || has(b"\0{\0{") {
+        return Err(unreadable(NOT_TEXT));
+    }
+    if !has(b"{{") {
+        return Ok(None);
+    }
+    let text = bytes.strip_prefix(MARK).unwrap_or(bytes);
+    let text = std::str::from_utf8(text).map_err(|_| unreadable(NOT_TEXT))?;
+    let separator = separator_of(text);
+    let mut filled = Vec::new();
+    let mut problem = None;
+    scan(text, separator, |field| {
+        let source = text.get(field.range.clone()).unwrap_or_default();
+        if problem.is_some() || !source.contains("{{") {
+            return;
+        }
+        match values.fill(&read_field(source)) {
+            Ok(Some(value)) => filled.push((field.range, value)),
+            Ok(None) => {}
+            Err(found) => {
+                let line = line_number(text, field.range.start);
+                let cell = format!("{}{}", letters(field.column), field.row + 1);
+                problem = Some(found.within(format!("line {line}, cell {cell}")));
+            }
+        }
+    });
+    if let Some(problem) = problem {
+        return Err(problem);
+    }
+    let written = with_values(text, separator, &filled).map_err(unreadable)?;
+    let mark = &bytes[..bytes.len() - text.len()];
+    Ok(Some([mark, written.as_bytes()].concat()))
 }
 
 /// The text of the file, without a byte order mark, when there may be links in

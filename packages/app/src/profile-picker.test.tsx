@@ -91,6 +91,20 @@ function fakeClient(initial: WorkspaceSettings, hasSaved: boolean) {
     async listSnippets() {
       return []
     },
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: async () => [],
     async readProperties() {
       return { properties: [], title: null, header: null, error: null }
@@ -100,6 +114,9 @@ function fakeClient(initial: WorkspaceSettings, hasSaved: boolean) {
     readLayout: async () => null,
     writeLayout: unused,
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
@@ -108,9 +125,9 @@ function fakeClient(initial: WorkspaceSettings, hasSaved: boolean) {
     trash: unused,
     trashed: async () => ({ system: false, entries: [] }),
     restore: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: async () => [],
     writeProperties: unused,
@@ -186,7 +203,14 @@ describe("choosing a profile when a vault is first opened", () => {
     await waitFor(() => expect(saved).toHaveLength(1))
     expect(saved[0]).toMatchObject({
       defaultNoteType: "markdown",
-      enabledPlugins: ["image", "code", "pdf", "markdown", "terminal"],
+      enabledPlugins: [
+        "image",
+        "code",
+        "pdf",
+        "templates",
+        "markdown",
+        "terminal",
+      ],
     })
     expect(
       screen.queryByRole("dialog", { name: "Choose a profile" }),
@@ -206,7 +230,7 @@ describe("choosing a profile when a vault is first opened", () => {
     await waitFor(() => expect(saved).toHaveLength(1))
     expect(saved[0]).toMatchObject({
       defaultNoteType: "typst",
-      enabledPlugins: ["image", "code", "pdf"],
+      enabledPlugins: ["image", "code", "pdf", "templates"],
     })
   })
 

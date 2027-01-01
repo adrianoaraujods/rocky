@@ -82,6 +82,12 @@ impl VaultPath {
         self.0.split('/').filter(|segment| !segment.is_empty())
     }
 
+    /// Whether this is a hidden file: its name starts with a dot, or that of a
+    /// folder it is in does.
+    pub fn is_hidden(&self) -> bool {
+        self.segments().any(|segment| segment.starts_with('.'))
+    }
+
     /// Whether `self` is `other` or inside it.
     pub fn starts_with(&self, other: &Self) -> bool {
         other.is_root()

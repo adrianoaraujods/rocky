@@ -12,7 +12,7 @@ Put top-level `.css` files in the vault's `.rocky/snippets/` folder. Enable them
 }
 ```
 
-Enabled snippets are read in filename order and injected as unlayered `<style data-rocky-snippet="…">` elements at the end of `document.head`, after the app's layered Tailwind CSS. At equal specificity they therefore override app styles without `!important`. Toggling a snippet adds or removes its style immediately. Other files and nested folders are not snippets.
+Enabled snippets are read in filename order and injected as unlayered `<style data-rocky-snippet="…">` elements at the end of `document.head`, after the app's layered Tailwind CSS. At equal specificity they therefore override app styles without `!important`. Toggling a snippet adds or removes its style immediately. Other files and nested folders are not snippets. Enabled snippets also style a Markdown note exported to PDF, which is in an element of class `rocky-page` and always has the light theme.
 
 For example, `.rocky/snippets/accent.css` can contain:
 

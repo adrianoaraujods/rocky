@@ -20,6 +20,7 @@ import { createSaver, parseDrawing, type SceneData } from "./drawing.ts"
 import { serveLinks } from "./element-links.ts"
 import { servePictures } from "./export.ts"
 import { openFormula, serveFormulas } from "./formulas.ts"
+import { serveMeasuring } from "./measure.ts"
 import { pickPicture, serveVaultPictures } from "./vault-pictures.ts"
 import {
   announceFlushable,
@@ -233,6 +234,10 @@ function Drawing({
   const [hasVault, setHasVault] = useState(false)
   useEffect(
     () => (api && !readOnly ? serveFormulas(api) : undefined),
+    [api, readOnly],
+  )
+  useEffect(
+    () => (api && !readOnly ? serveMeasuring(api) : undefined),
     [api, readOnly],
   )
   useEffect(

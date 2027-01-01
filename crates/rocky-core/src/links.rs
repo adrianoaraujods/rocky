@@ -18,10 +18,9 @@ use crate::source::walk;
 
 /// How a link is written in a note: a Typst `#link("…")` string, a Markdown
 /// link `[text](…)`, a wikilink `[[…]]`, a wikilink in a property of a note
-/// (ADR-0031, ADR-0037), or a plain name or path in any note's `parents` property,
-/// which places the note in the tree (ADR-0025) and is not a backlink. A path in
-/// a Typst note's `#import`, `#include`, `image("…")` or the like (ADR-0024) is
-/// no link either, but follows a rename or move as they do. `Html` is the
+/// (ADR-0031, ADR-0037). A path in a Typst note's `#import`, `#include`,
+/// `image("…")` or the like (ADR-0024) is no link, but follows a rename or move
+/// as they do. `Html` is the
 /// `href` or `src` of a tag in a Markdown note (ADR-0035), always a path from
 /// the note. The link of an element of a drawing (ADR-0038) is a wikilink
 /// (`ElementWikilink`) or a path, as in a Markdown link (`ElementPath`), in a
@@ -35,7 +34,6 @@ pub enum LinkSyntax {
     Wikilink,
     Html,
     Property(YamlQuote),
-    Parent(YamlQuote),
     TypstPath,
     ElementWikilink,
     ElementPath,
@@ -190,22 +188,6 @@ pub enum Resolution {
 pub struct ResolvedLink {
     pub resolution: Resolution,
     pub heading: Option<Heading>,
-}
-
-/// What an entry of the `parents` property leads to (ADR-0025). Serialized as
-/// `@rocky/client`'s `ParentResolution`: its name as `status`, with the `path`
-/// or the `candidates` it has.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(tag = "status", rename_all = "lowercase")]
-pub enum ParentResolution {
-    /// A note, which is the folder note when the entry names a folder with one.
-    Resolved { path: VaultPath },
-    /// A folder without a folder note: a parent with nothing to open.
-    Folder { path: VaultPath },
-    /// No note or folder.
-    Missing,
-    /// Several notes or folders, sorted by path.
-    Ambiguous { candidates: Vec<VaultPath> },
 }
 
 /// `path`, written relative to `folder` with `./` and `../` segments, as a

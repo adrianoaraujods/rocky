@@ -5,11 +5,14 @@
 use std::path::PathBuf;
 
 use rocky_core::{
-    Heading, IndexDelta, NodeKind, NoteSummary, ParentResolution, PluginFolder, ResolvedLink,
-    SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, UnreadLinks, Unreadable, VaultPath,
+    FolderChanges, FolderDetails, FolderStorage, Heading, IndexDelta, MadeFile, NodeKind,
+    NoteInEditor, NoteSummary, PluginFolder, PropertyHiding, PropertyType, PropertyTypes,
+    PropertyUse, ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TemplateInsertion,
+    TemplateValues, TrashEntry, UnreadLinks, Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
+#[cfg(mobile)]
 use tauri_plugin_opener::OpenerExt as _;
 
 use crate::open_vault::{OpenVault, Tell};
@@ -31,6 +34,9 @@ pub enum VaultRef {
 pub struct CommandError {
     code: &'static str,
     message: String,
+    /// What the file holds, for a save refused as it changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
 }
 
 impl CommandError {
@@ -38,7 +44,13 @@ impl CommandError {
         Self {
             code,
             message: message.into(),
+            text: None,
         }
+    }
+
+    #[cfg(desktop)]
+    pub fn code(&self) -> &'static str {
+        self.code
     }
 }
 
@@ -56,11 +68,13 @@ impl From<rocky_core::Error> for CommandError {
             Error::NotFound(_) => "NotFound",
             Error::NotANote(_) => "NotANote",
             Error::InvalidProperties(_) => "InvalidProperties",
+            Error::InvalidWord(_) => "InvalidWord",
             Error::Storage(_) => "Storage",
             Error::InvalidName { .. } => "InvalidName",
             Error::AlreadyExists(_) => "AlreadyExists",
             Error::DuplicateName { .. } => "DuplicateName",
             Error::UnknownNoteType(_) => "UnknownNoteType",
+            Error::InvalidTemplate { .. } => "InvalidTemplate",
             Error::LinksNotUpdated { .. } => "LinksNotUpdated",
         };
         Self::new(code, error.to_string())
@@ -113,46 +127,104 @@ pub async fn read_note(open: tauri::State<'_, OpenVault>, path: String) -> Resul
     Ok(vault.read_note(&VaultPath::new(&path)?).await?)
 }
 
-/// Saves `text` as the note at `path`, creating it when needed.
+/// Fails when the file at `path` no longer has the text `base` that a save was
+/// made on, and gives the text it has: another window, or another program, saved
+/// it. A file that is gone has nothing to be written over.
+async fn still_on(
+    vault: &Vault<FolderStorage>,
+    path: &VaultPath,
+    base: Option<&str>,
+) -> Result<()> {
+    let Some(base) = base else { return Ok(()) };
+    let Some(bytes) = vault.read_file(path).await? else {
+        return Ok(());
+    };
+    // As the app reads it: a byte order mark is no part of the text.
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    if text == base.as_bytes() {
+        return Ok(());
+    }
+    let text = std::str::from_utf8(text)
+        .map_err(|_| CommandError::new("Storage", format!("\"{path}\" is no longer UTF-8 text")))?;
+    Err(CommandError {
+        text: Some(text.to_owned()),
+        ..changed(path)
+    })
+}
+
+/// Fails when the file at `path` no longer has the bytes `base` that a save was
+/// made on, as [`still_on`] does for a text.
+async fn still_has(
+    vault: &Vault<FolderStorage>,
+    path: &VaultPath,
+    base: Option<&[u8]>,
+) -> Result<()> {
+    let Some(base) = base else { return Ok(()) };
+    match vault.read_file(path).await? {
+        Some(bytes) if bytes != base => Err(changed(path)),
+        _ => Ok(()),
+    }
+}
+
+fn changed(path: &VaultPath) -> CommandError {
+    CommandError::new("Changed", format!("\"{path}\" changed since it was read"))
+}
+
+/// Saves `text` as the note at `path`, creating it when needed. With `base`, only
+/// over that text.
 #[tauri::command]
 pub async fn write_note(
     open: tauri::State<'_, OpenVault>,
     path: String,
     text: String,
+    base: Option<String>,
 ) -> Result<()> {
     let mut vault = open.turn("writeNote").await?;
-    Ok(vault.write_note(&VaultPath::new(&path)?, &text).await?)
+    let path = VaultPath::new(&path)?;
+    still_on(&vault, &path, base.as_deref()).await?;
+    Ok(vault.write_note(&path, &text).await?)
 }
 
 /// Saves `text` as the existing file at `path` (issue #92): code and other
-/// text files. Never creates the file.
+/// text files. Never creates the file. With `base`, only over that text.
 #[tauri::command]
 pub async fn write_file(
     open: tauri::State<'_, OpenVault>,
     path: String,
     text: String,
+    base: Option<String>,
 ) -> Result<()> {
     let mut vault = open.turn("writeFile").await?;
-    Ok(vault.write_text(&VaultPath::new(&path)?, &text).await?)
+    let path = VaultPath::new(&path)?;
+    still_on(&vault, &path, base.as_deref()).await?;
+    Ok(vault.write_text(&path, &text).await?)
 }
 
 /// Saves `bytes` (base64: Tauri's raw request bodies do not reach Android) as
 /// the existing file at `path`: a plugin's binary file, such as a
-/// spreadsheet's `.xlsx`. Never creates the file.
+/// spreadsheet's `.xlsx`. Never creates the file. With `base` (base64 too), only
+/// over those bytes.
 #[tauri::command]
 pub async fn write_file_bytes(
     open: tauri::State<'_, OpenVault>,
     path: String,
     bytes: String,
+    base: Option<String>,
 ) -> Result<()> {
     use base64::Engine as _;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(bytes)
-        .map_err(|error| {
-            CommandError::new("Unknown", format!("The bytes are not base64: {error}"))
-        })?;
+    let decoded = |text: String| {
+        base64::engine::general_purpose::STANDARD
+            .decode(text)
+            .map_err(|error| {
+                CommandError::new("Unknown", format!("The bytes are not base64: {error}"))
+            })
+    };
+    let bytes = decoded(bytes)?;
+    let base = base.map(decoded).transpose()?;
     let mut vault = open.turn("writeFileBytes").await?;
-    Ok(vault.write_file(&VaultPath::new(&path)?, &bytes).await?)
+    let path = VaultPath::new(&path)?;
+    still_has(&vault, &path, base.as_deref()).await?;
+    Ok(vault.write_file(&path, &bytes).await?)
 }
 
 /// Creates the file `name` (with its extension) in `folder` holding `text`,
@@ -169,6 +241,110 @@ pub async fn create_file(
         .create_file(&VaultPath::new(&folder)?, &name, text.as_bytes())
         .await?;
     Ok(path.as_str().to_owned())
+}
+
+/// Copies the note or file at `path` next to it, under the first free numbered
+/// name; resolves to the copy's path.
+#[tauri::command]
+pub async fn copy_file(open: tauri::State<'_, OpenVault>, path: String) -> Result<String> {
+    let mut vault = open.turn("copyFile").await?;
+    let copy = vault.copy_file(&VaultPath::new(&path)?).await?;
+    Ok(copy.as_str().to_owned())
+}
+
+/// Creates a file named `name` (without its extension) in `folder` from the
+/// file `template`, its `{{ name }}` marks filled in; `now` is the user's local
+/// time, `2026-12-24T14:30:05`, and `values` the JSON object that the template's
+/// script printed. Resolves to its path and where the cursor goes.
+#[tauri::command]
+pub async fn create_from_template(
+    open: tauri::State<'_, OpenVault>,
+    template: String,
+    folder: String,
+    name: String,
+    now: String,
+    values: Option<String>,
+) -> Result<MadeFile> {
+    let mut vault = open.turn("createFromTemplate").await?;
+    let (template, folder) = (VaultPath::new(&template)?, VaultPath::new(&folder)?);
+    let values = template_values(&now, values.as_deref())?;
+    let made = vault.create_from_template(&template, &folder, &name, &values);
+    Ok(made.await?)
+}
+
+/// Fails as making the file `name` from `template` in `place`, a folder or a
+/// note, would for its name: before the template's script asks anything.
+#[tauri::command]
+pub async fn check_from_template(
+    open: tauri::State<'_, OpenVault>,
+    template: String,
+    place: String,
+    name: String,
+) -> Result<()> {
+    let vault = open.turn("checkFromTemplate").await?;
+    let (template, place) = (VaultPath::new(&template)?, VaultPath::new(&place)?);
+    Ok(vault.check_from_template(&template, &place, &name).await?)
+}
+
+fn template_values(now: &str, printed: Option<&str>) -> Result<TemplateValues> {
+    let values = TemplateValues::at(now)?;
+    Ok(match printed {
+        Some(json) => values.with_json(json)?,
+        None => values,
+    })
+}
+
+/// What puts the note `template` in `note`, which is being edited; `now` and
+/// `values` as for [`create_from_template`]. It changes nothing.
+#[tauri::command]
+pub async fn insert_template(
+    open: tauri::State<'_, OpenVault>,
+    template: String,
+    note: NoteInEditor,
+    now: String,
+    values: Option<String>,
+) -> Result<TemplateInsertion> {
+    let vault = open.turn("insertTemplate").await?;
+    let template = VaultPath::new(&template)?;
+    let values = template_values(&now, values.as_deref())?;
+    Ok(vault.insert_template(&template, &note, &values).await?)
+}
+
+/// The template that a new note in the folder at `place`, or inside the note
+/// there, starts from, by the folders' settings (ADR-0043).
+#[tauri::command]
+pub async fn new_note_template(
+    open: tauri::State<'_, OpenVault>,
+    place: String,
+    document_type: Option<String>,
+) -> Result<Option<String>> {
+    let vault = open.turn("newNoteTemplate").await?;
+    let of = document_type.map(rocky_core::DocumentType::new);
+    let place = VaultPath::new(&place)?;
+    let template = vault.new_note_template(&place, of.as_ref()).await?;
+    Ok(template.map(|path| path.as_str().to_owned()))
+}
+
+/// The settings of `folder` (ADR-0043), as its file is now.
+#[tauri::command]
+pub async fn folder_settings(
+    open: tauri::State<'_, OpenVault>,
+    folder: String,
+) -> Result<FolderDetails> {
+    let vault = open.turn("folderSettings").await?;
+    Ok(vault.folder_settings(&VaultPath::new(&folder)?).await?)
+}
+
+/// Changes the settings of `folder` and leaves the rest of its file as it is.
+#[tauri::command]
+pub async fn change_folder_settings(
+    open: tauri::State<'_, OpenVault>,
+    folder: String,
+    changes: FolderChanges,
+) -> Result<()> {
+    let mut vault = open.turn("changeFolderSettings").await?;
+    let folder = VaultPath::new(&folder)?;
+    Ok(vault.change_folder_settings(&folder, &changes).await?)
 }
 
 /// Creates an empty note named `name` (without its extension) in `folder`,
@@ -208,8 +384,8 @@ pub async fn create_folder(
     Ok(path.as_str().to_owned())
 }
 
-/// Renames a note, folder or Internet Shortcut, returning its new path.
-/// Notes and shortcuts take a name without their extension.
+/// Renames a note, file or folder, returning its new path. Notes and files take
+/// a name without their extension.
 #[tauri::command]
 pub async fn rename(
     open: tauri::State<'_, OpenVault>,
@@ -243,7 +419,21 @@ pub async fn trash(open: tauri::State<'_, OpenVault>, path: String) -> Result<()
     Ok(vault.trash(&VaultPath::new(&path)?).await?)
 }
 
-/// Removes a clone position by editing only the note's `parents` property.
+/// Shows a file or folder in another folder or note too (ADR-0043).
+#[tauri::command]
+pub async fn add_clone(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    place: String,
+) -> Result<ChildNoteDto> {
+    let mut vault = open.turn("addClone").await?;
+    Ok(vault
+        .add_clone(&VaultPath::new(&path)?, &VaultPath::new(&place)?)
+        .await?
+        .into())
+}
+
+/// Removes a clone position: its entry in the folder's settings.
 #[tauri::command]
 pub async fn remove_clone(
     open: tauri::State<'_, OpenVault>,
@@ -293,18 +483,6 @@ pub async fn resolve_link(
 ) -> Result<ResolvedLink> {
     let vault = open.turn("resolveLink").await?;
     Ok(vault.resolve_link(&VaultPath::new(&from)?, &target))
-}
-
-/// What `target`, an entry of `parents` in the note at `from`, leads to
-/// (ADR-0025).
-#[tauri::command]
-pub async fn resolve_parent(
-    open: tauri::State<'_, OpenVault>,
-    from: String,
-    target: String,
-) -> Result<ParentResolution> {
-    let vault = open.turn("resolveParent").await?;
-    Ok(vault.resolve_parent_link(&VaultPath::new(&from)?, &target))
 }
 
 /// The target a new link to `path`, written in the note at `from`, should
@@ -388,6 +566,58 @@ pub async fn list_notes(open: tauri::State<'_, OpenVault>) -> Result<Vec<NoteSum
     Ok(open.turn("listNotes").await?.list_notes())
 }
 
+/// Each property key with its values and how many notes use them.
+#[tauri::command]
+pub async fn list_properties(open: tauri::State<'_, OpenVault>) -> Result<Vec<PropertyUse>> {
+    Ok(open.turn("listProperties").await?.list_properties())
+}
+
+/// The type of each property key in the vault (issue #155), and when it is hidden.
+#[tauri::command]
+pub async fn property_types(open: tauri::State<'_, OpenVault>) -> Result<Vec<PropertyTypes>> {
+    Ok(open.turn("propertyTypes").await?.property_types().await?)
+}
+
+/// Chooses the type of a property for every note.
+#[tauri::command]
+pub async fn set_property_type(
+    open: tauri::State<'_, OpenVault>,
+    key: String,
+    r#type: Option<PropertyType>,
+) -> Result<()> {
+    let mut vault = open.turn("setPropertyType").await?;
+    Ok(vault.set_property_type(&key, r#type).await?)
+}
+
+/// Hides a property in every note, or shows it (issue #156).
+#[tauri::command]
+pub async fn set_property_hidden(
+    open: tauri::State<'_, OpenVault>,
+    key: String,
+    hidden: Option<PropertyHiding>,
+) -> Result<()> {
+    let mut vault = open.turn("setPropertyHidden").await?;
+    Ok(vault.set_property_hidden(&key, hidden).await?)
+}
+
+/// The words the user added to the vault's spelling (issue #163).
+#[tauri::command]
+pub async fn read_dictionary(open: tauri::State<'_, OpenVault>) -> Result<Vec<String>> {
+    Ok(open.turn("readDictionary").await?.read_dictionary().await?)
+}
+
+/// Adds a word to them.
+#[tauri::command]
+pub async fn add_word(open: tauri::State<'_, OpenVault>, word: String) -> Result<()> {
+    Ok(open.turn("addWord").await?.add_word(&word).await?)
+}
+
+/// Takes a word out of them.
+#[tauri::command]
+pub async fn remove_word(open: tauri::State<'_, OpenVault>, word: String) -> Result<()> {
+    Ok(open.turn("removeWord").await?.remove_word(&word).await?)
+}
+
 /// The notes that link to the note at `path`, sorted by path (issue #65):
 /// every note whose links resolve to it.
 #[tauri::command]
@@ -456,9 +686,7 @@ pub async fn read_file(
     }
 }
 
-/// Opens an indexed non-note file in its system application (issue #78).
-/// Resolving the path through the open vault keeps ignored paths and paths
-/// outside the vault from reaching the opener.
+/// Opens an indexed note or file in its system application (issues #78, #144).
 #[tauri::command]
 pub async fn open_file(
     app: tauri::AppHandle,
@@ -468,20 +696,58 @@ pub async fn open_file(
     let path = VaultPath::new(&path)?;
     let full = {
         let vault = open.turn("openFile").await?;
-        if vault.kind(&path) != Some(NodeKind::File) {
+        if vault.kind(&path) == Some(NodeKind::Folder) {
             return Err(CommandError::new(
                 "NotFound",
-                format!("\"{path}\" is not an indexed non-note file"),
+                format!("\"{path}\" is a folder"),
             ));
         }
-        path.segments()
-            .fold(vault.storage().root().to_path_buf(), |full, segment| {
-                full.join(segment)
-            })
+        on_device(&vault, &path)?
     };
-    app.opener()
+    #[cfg(mobile)]
+    return app
+        .opener()
         .open_path(full.to_string_lossy().into_owned(), None::<&str>)
-        .map_err(|error| CommandError::new("Storage", format!("\"{path}\": {error}")))
+        .map_err(|error| CommandError::new("Storage", format!("\"{path}\": {error}")));
+    #[cfg(desktop)]
+    {
+        let _ = app;
+        off_thread(move || crate::system_apps::open(&full)).await
+    }
+}
+
+/// Shows an indexed note, file or folder in the system's file manager (issue
+/// #144).
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn show_in_explorer(open: tauri::State<'_, OpenVault>, path: String) -> Result<()> {
+    let path = VaultPath::new(&path)?;
+    let full = on_device(&*open.turn("showInExplorer").await?, &path)?;
+    off_thread(move || crate::system_apps::show(&full)).await
+}
+
+/// Where what is at `path` is on the device. Only what the open vault lists:
+/// ignored paths and paths outside the vault never reach the system's programs.
+pub fn on_device(vault: &Vault<FolderStorage>, path: &VaultPath) -> Result<PathBuf> {
+    if vault.kind(path).is_none() {
+        return Err(CommandError::new(
+            "NotFound",
+            format!("\"{path}\" is not in the vault"),
+        ));
+    }
+    let root = vault.storage().root().to_path_buf();
+    Ok(path.segments().fold(root, |full, name| full.join(name)))
+}
+
+/// Runs `ask`, which waits for the system, where nothing else waits for it.
+#[cfg(desktop)]
+async fn off_thread(
+    ask: impl FnOnce() -> std::result::Result<(), String> + Send + 'static,
+) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(ask)
+        .await
+        .map_err(|error| CommandError::new("Unknown", error.to_string()))?
+        .map_err(|message| CommandError::new("Storage", message))
 }
 
 /// A [`rocky_core::LinkRewrite`] over the wire (issue #67): camelCase, with
@@ -527,6 +793,8 @@ pub struct ChildNoteDto {
     path: String,
     parent: String,
     rewrites: Vec<RewriteDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cursor: Option<usize>,
 }
 
 impl From<rocky_core::ChildNote> for ChildNoteDto {
@@ -535,6 +803,7 @@ impl From<rocky_core::ChildNote> for ChildNoteDto {
             path: child.path.to_string(),
             parent: child.parent.to_string(),
             rewrites: child.rewrites.iter().map(RewriteDto::from).collect(),
+            cursor: child.cursor,
         }
     }
 }
@@ -607,15 +876,28 @@ pub async fn apply_link_rewrites(
 /// Creates an empty note named `name` as a child of `parent`, a folder or
 /// any note (a plain note `X.typ` first becomes `X/X.typ`); resolves to the
 /// new note, where the parent is now and the link rewrites its move calls for.
+/// With `template`, the note is made from that, as `create_from_template` does.
 #[tauri::command]
 pub async fn create_child_note(
     open: tauri::State<'_, OpenVault>,
     parent: String,
     name: String,
+    template: Option<String>,
+    now: Option<String>,
+    values: Option<String>,
 ) -> Result<ChildNoteDto> {
     let mut vault = open.turn("createChildNote").await?;
+    let parent = VaultPath::new(&parent)?;
+    let template = match template {
+        Some(template) => Some((
+            VaultPath::new(&template)?,
+            template_values(&now.unwrap_or_default(), values.as_deref())?,
+        )),
+        None => None,
+    };
+    let template = template.as_ref().map(|(path, values)| (path, values));
     Ok(vault
-        .create_child_note(&VaultPath::new(&parent)?, &name)
+        .create_child_note_from(&parent, &name, template)
         .await?
         .into())
 }
@@ -812,9 +1094,9 @@ pub fn no_vault() -> CommandError {
 
 #[cfg(test)]
 mod tests {
-    use rocky_core::{Error, NameProblem, VaultPath};
+    use rocky_core::{Error, FolderStorage, NameProblem, Vault, VaultPath};
 
-    use super::{CommandError, pick_error_code};
+    use super::{CommandError, on_device, pick_error_code, still_has, still_on};
 
     fn code(error: Error) -> &'static str {
         CommandError::from(error).code
@@ -839,6 +1121,71 @@ mod tests {
     }
 
     #[test]
+    fn the_systems_programs_get_only_what_the_vault_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Work/.git")).unwrap();
+        for file in ["Work/Ideas.typ", "Work/Budget.pdf", "Work/.git/config"] {
+            std::fs::write(dir.path().join(file), "").unwrap();
+        }
+        let vault =
+            tauri::async_runtime::block_on(Vault::open(FolderStorage::new(dir.path()).unwrap()))
+                .unwrap();
+        let at = |path: &str| on_device(&vault, &VaultPath::new(path).unwrap());
+
+        for path in ["Work", "Work/Ideas.typ", "Work/Budget.pdf"] {
+            assert_eq!(at(path).unwrap(), dir.path().join(path));
+        }
+        for path in ["Work/.git/config", ".rocky", "Gone.pdf"] {
+            assert_eq!(at(path).unwrap_err().code, "NotFound", "{path}");
+        }
+        assert!(VaultPath::new("../outside.pdf").is_err());
+    }
+
+    #[test]
+    fn a_save_made_on_an_older_text_is_refused_with_the_newer_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Ideas.typ"), "\u{feff}one\r\n").unwrap();
+        tauri::async_runtime::block_on(async {
+            let vault = Vault::open(FolderStorage::new(dir.path()).unwrap())
+                .await
+                .unwrap();
+            let ideas = VaultPath::new("Ideas.typ").unwrap();
+            // As it was read, byte order mark aside.
+            assert!(still_on(&vault, &ideas, Some("one\r\n")).await.is_ok());
+            // Whoever does not say what it was made on writes all the same.
+            assert!(still_on(&vault, &ideas, None).await.is_ok());
+
+            std::fs::write(dir.path().join("Ideas.typ"), "two").unwrap();
+            let refused = still_on(&vault, &ideas, Some("one\r\n")).await.unwrap_err();
+            assert_eq!(
+                (refused.code, refused.text.as_deref()),
+                ("Changed", Some("two"))
+            );
+
+            std::fs::remove_file(dir.path().join("Ideas.typ")).unwrap();
+            assert!(still_on(&vault, &ideas, Some("one")).await.is_ok());
+        });
+    }
+
+    #[test]
+    fn a_save_made_on_older_bytes_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Budget.xlsx"), b"PK\xFF").unwrap();
+        tauri::async_runtime::block_on(async {
+            let vault = Vault::open(FolderStorage::new(dir.path()).unwrap())
+                .await
+                .unwrap();
+            let budget = VaultPath::new("Budget.xlsx").unwrap();
+            assert!(still_has(&vault, &budget, Some(b"PK\xFF")).await.is_ok());
+            assert!(still_has(&vault, &budget, None).await.is_ok());
+            let refused = still_has(&vault, &budget, Some(b"PK\xFE"))
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code, "Changed");
+        });
+    }
+
+    #[test]
     fn every_core_error_reaches_the_webview_as_its_client_code() {
         let path = VaultPath::new("Ideas.typ").unwrap();
         assert_eq!(code(Error::InvalidPath("/".into())), "InvalidPath");
@@ -849,6 +1196,13 @@ mod tests {
             "InvalidProperties"
         );
         assert_eq!(code(Error::Storage("x".into())), "Storage");
+        assert_eq!(
+            code(Error::InvalidTemplate {
+                template: path.clone(),
+                problem: "line 1".into()
+            }),
+            "InvalidTemplate"
+        );
         let problem = NameProblem::of("a/b").unwrap();
         assert_eq!(
             code(Error::InvalidName {

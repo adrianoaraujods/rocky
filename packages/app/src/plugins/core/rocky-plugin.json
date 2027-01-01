@@ -35,7 +35,7 @@
       },
       {
         "id": "toc",
-        "name": "Contents",
+        "name": "Outline",
         "icon": "heading",
         "defaultEdge": "left",
         "view": "toc"
@@ -48,9 +48,277 @@
       { "id": "new-note", "title": "New note", "keywords": ["create"] },
       { "id": "new-folder", "title": "New folder", "keywords": ["create"] },
       { "id": "insert-link", "title": "Insert link" },
+      { "id": "add-link", "title": "Add link", "keywords": ["insert", "url"] },
+      {
+        "id": "format-bold",
+        "title": "Bold",
+        "keywords": ["format", "strong"]
+      },
+      {
+        "id": "format-italic",
+        "title": "Italic",
+        "keywords": ["format", "emphasis"]
+      },
+      {
+        "id": "format-strikethrough",
+        "title": "Strikethrough",
+        "keywords": ["format", "strike"]
+      },
+      {
+        "id": "format-highlight",
+        "title": "Highlight",
+        "keywords": ["format", "mark"]
+      },
+      {
+        "id": "highlight-red",
+        "title": "Highlight in red",
+        "keywords": ["format", "mark", "colour", "color"]
+      },
+      {
+        "id": "highlight-orange",
+        "title": "Highlight in orange",
+        "keywords": ["format", "mark", "colour", "color"]
+      },
+      {
+        "id": "highlight-yellow",
+        "title": "Highlight in yellow",
+        "keywords": ["format", "mark", "colour", "color"]
+      },
+      {
+        "id": "highlight-green",
+        "title": "Highlight in green",
+        "keywords": ["format", "mark", "colour", "color"]
+      },
+      {
+        "id": "highlight-blue",
+        "title": "Highlight in blue",
+        "keywords": ["format", "mark", "colour", "color"]
+      },
+      {
+        "id": "highlight-purple",
+        "title": "Highlight in purple",
+        "keywords": ["format", "mark", "colour", "color"]
+      },
+      {
+        "id": "format-code",
+        "title": "Code",
+        "keywords": ["format", "monospace"]
+      },
+      {
+        "id": "format-math",
+        "title": "Math",
+        "keywords": ["format", "formula", "equation"]
+      },
+      {
+        "id": "format-comment",
+        "title": "Comment",
+        "keywords": ["format", "hide"]
+      },
+      {
+        "id": "clear-formatting",
+        "title": "Clear formatting",
+        "keywords": ["remove", "plain"]
+      },
+      {
+        "id": "paragraph-bullet-list",
+        "title": "Bullet list",
+        "keywords": ["paragraph"]
+      },
+      {
+        "id": "paragraph-numbered-list",
+        "title": "Numbered list",
+        "keywords": ["paragraph", "ordered"]
+      },
+      {
+        "id": "paragraph-heading-1",
+        "title": "Heading 1",
+        "keywords": ["paragraph", "title"]
+      },
+      {
+        "id": "paragraph-heading-2",
+        "title": "Heading 2",
+        "keywords": ["paragraph", "title"]
+      },
+      {
+        "id": "paragraph-heading-3",
+        "title": "Heading 3",
+        "keywords": ["paragraph", "title"]
+      },
+      {
+        "id": "paragraph-heading-4",
+        "title": "Heading 4",
+        "keywords": ["paragraph", "title"]
+      },
+      {
+        "id": "paragraph-heading-5",
+        "title": "Heading 5",
+        "keywords": ["paragraph", "title"]
+      },
+      {
+        "id": "paragraph-heading-6",
+        "title": "Heading 6",
+        "keywords": ["paragraph", "title"]
+      },
+      {
+        "id": "paragraph-body",
+        "title": "Body",
+        "keywords": ["paragraph", "text", "plain"]
+      },
+      {
+        "id": "paragraph-quote",
+        "title": "Quote",
+        "keywords": ["paragraph", "blockquote"]
+      },
+      {
+        "id": "insert-footnote",
+        "title": "Insert footnote",
+        "keywords": ["note"]
+      },
+      {
+        "id": "insert-table",
+        "title": "Insert table",
+        "keywords": ["grid", "rows", "columns"]
+      },
+      {
+        "id": "insert-horizontal-line",
+        "title": "Insert horizontal line",
+        "keywords": ["rule", "divider", "separator"]
+      },
+      {
+        "id": "insert-code-block",
+        "title": "Insert code block",
+        "keywords": ["fence"]
+      },
+      {
+        "id": "insert-math-block",
+        "title": "Insert math block",
+        "keywords": ["formula", "equation"]
+      },
+      {
+        "id": "embed-file",
+        "title": "Embed other file…",
+        "keywords": ["insert", "image", "picture"]
+      },
+      { "id": "select-all", "title": "Select all", "keywords": ["text"] },
+      { "id": "cut", "title": "Cut", "keywords": ["clipboard"] },
+      { "id": "copy", "title": "Copy", "keywords": ["clipboard"] },
+      { "id": "paste", "title": "Paste", "keywords": ["clipboard"] },
+      {
+        "id": "paste-plain-text",
+        "title": "Paste as plain text",
+        "keywords": ["clipboard"]
+      },
+      { "id": "rename-file", "title": "Rename in the file tree" },
+      {
+        "id": "copy-file",
+        "title": "Make a copy of the open file",
+        "keywords": ["duplicate"]
+      },
+      {
+        "id": "move-file",
+        "title": "Move the open file to…",
+        "keywords": ["folder"]
+      },
+      {
+        "id": "reveal-file",
+        "title": "Reveal the open file in Files",
+        "keywords": ["show", "tree", "find"]
+      },
+      {
+        "id": "add-property",
+        "title": "Add a property to the open file",
+        "keywords": ["metadata", "header", "frontmatter"]
+      },
+      {
+        "id": "show-also-in",
+        "title": "Show the open file also in…",
+        "keywords": ["clone", "folder", "place"]
+      },
+      {
+        "id": "change-icon",
+        "title": "Change the open file's icon",
+        "keywords": ["note", "picture"]
+      },
+      {
+        "id": "use-as-folder-note",
+        "title": "Use the open note as its folder note",
+        "keywords": ["index"]
+      },
+      {
+        "id": "folder-settings",
+        "title": "Settings of the open file's folder…",
+        "keywords": ["title", "icon", "template", "directory"]
+      },
+      {
+        "id": "reorder-items",
+        "title": "Reorder the items of the open file's folder…",
+        "keywords": ["order", "sort", "separator", "link", "directory"]
+      },
+      {
+        "id": "copy-vault-path",
+        "title": "Copy the open file's path from the vault folder",
+        "keywords": ["clipboard"]
+      },
+      {
+        "id": "copy-system-path",
+        "title": "Copy the open file's path from the system root",
+        "keywords": ["clipboard", "absolute", "full"]
+      },
+      {
+        "id": "open-in-new-window",
+        "title": "Open the open file in a new window",
+        "keywords": ["pop out", "separate", "detach"]
+      },
+      {
+        "id": "move-to-new-window",
+        "title": "Move the tab to a new window",
+        "keywords": ["pop out", "separate", "detach"]
+      },
+      {
+        "id": "move-to-main-window",
+        "title": "Move the tab to the main window",
+        "keywords": ["dock", "attach", "back"]
+      },
+      {
+        "id": "open-in-app",
+        "title": "Open the open file in its default app",
+        "keywords": ["system", "external", "program"]
+      },
+      {
+        "id": "show-in-explorer",
+        "title": "Show the open file in the system explorer",
+        "keywords": ["file manager", "folder", "reveal"]
+      },
+      {
+        "id": "export-pdf",
+        "title": "Export to PDF…",
+        "keywords": ["save", "print", "typst", "markdown"]
+      },
+      { "id": "delete-file", "title": "Delete in the file tree" },
+      {
+        "id": "toggle-source",
+        "title": "Switch between live preview and source",
+        "keywords": ["mode", "view", "edit"]
+      },
+      {
+        "id": "toggle-hidden-files",
+        "title": "Show or hide hidden files",
+        "keywords": ["dot", "files", "tree"]
+      },
       { "id": "back", "title": "Back" },
       { "id": "forward", "title": "Forward" },
       { "id": "split-panel", "title": "Split panel" },
+      {
+        "id": "split-right",
+        "title": "Split the tab to the right",
+        "keywords": ["beside", "twice", "panel"]
+      },
+      {
+        "id": "split-down",
+        "title": "Split the tab down",
+        "keywords": ["below", "twice", "panel"]
+      },
+      { "id": "new-tab", "title": "New tab", "keywords": ["open"] },
       { "id": "close-tab", "title": "Close current tab" },
       { "id": "toggle-sidebar", "title": "Toggle left sidebar" },
       { "id": "toggle-right-sidebar", "title": "Toggle right sidebar" },
@@ -60,16 +328,42 @@
       { "id": "trash", "title": "Open Trash" },
       { "id": "export-vault", "title": "Export vault" },
       { "id": "switch-vault", "title": "Switch vault" },
-      { "id": "toggle-theme", "title": "Switch theme" }
+      { "id": "toggle-theme", "title": "Switch theme" },
+      { "id": "zoom-in", "title": "Zoom in", "keywords": ["bigger", "scale"] },
+      {
+        "id": "zoom-out",
+        "title": "Zoom out",
+        "keywords": ["smaller", "scale"]
+      },
+      { "id": "reset-zoom", "title": "Reset zoom", "keywords": ["scale"] }
     ],
     "keybindings": [
       { "command": "quick-open", "key": "Mod+O" },
       { "command": "command-palette", "key": "Mod+P" },
       { "command": "insert-link", "key": "Mod+K", "scope": "editor" },
+      { "command": "format-italic", "key": "Mod+I", "scope": "editor" },
+      { "command": "rename-file", "key": "F2", "scope": "tree" },
+      { "command": "delete-file", "key": "Delete", "scope": "tree" },
+      { "command": "toggle-source", "key": "Mod+E" },
+      { "command": "toggle-hidden-files", "key": "Mod+H" },
+      {
+        "command": "new-tab",
+        "key": "Mod+T",
+        "platforms": ["desktop", "android"]
+      },
+      {
+        "command": "close-tab",
+        "key": "Mod+W",
+        "platforms": ["desktop", "android"]
+      },
       { "command": "toggle-sidebar", "key": "Mod+B" },
       { "command": "toggle-right-sidebar", "key": "Mod+Shift+Alt+R" },
       { "command": "toggle-top-sidebar", "key": "Mod+Shift+Alt+T" },
-      { "command": "toggle-bottom-sidebar", "key": "Mod+Shift+Alt+B" }
+      { "command": "toggle-bottom-sidebar", "key": "Mod+Shift+Alt+B" },
+      { "command": "zoom-in", "key": "Mod+=", "platforms": ["desktop"] },
+      { "command": "zoom-in", "key": "Mod+Shift+=", "platforms": ["desktop"] },
+      { "command": "zoom-out", "key": "Mod+-", "platforms": ["desktop"] },
+      { "command": "reset-zoom", "key": "Mod+0", "platforms": ["desktop"] }
     ],
     "settings": [
       {
@@ -107,6 +401,12 @@
         "key": "doubleBracket",
         "type": "boolean",
         "title": "Typing [[ opens the link picker",
+        "default": false
+      },
+      {
+        "key": "includeHiddenInSearch",
+        "type": "boolean",
+        "title": "Include hidden files in search",
         "default": false
       }
     ]

@@ -20,7 +20,12 @@ export async function openInNewTab(
   await user.keyboard("{/Control}")
 }
 
-/** Adds an empty panel, with the command that does. */
+/** The ribbon, whose actions a New tab has some of too. */
+export function ribbon() {
+  return within(screen.getByRole("region", { name: "Ribbon" }))
+}
+
+/** Adds a panel with a New tab, with the command that does. */
 export async function splitPanel(user: UserEvent): Promise<void> {
   await user.keyboard("{Control>}p{/Control}")
   const palette = await screen.findByRole("dialog", { name: "Command palette" })

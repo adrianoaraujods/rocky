@@ -125,6 +125,9 @@ function fakeClient(): Client {
     drawingConversion: unused,
     convertDrawing: unused,
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFileBytes: unused,
     pendingText: async () => [],
     contentHash: async () => "hash",
@@ -135,12 +138,26 @@ function fakeClient(): Client {
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
     resolveLink: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     backlinks: unused,
@@ -221,17 +238,20 @@ describe("the full-text search tool", () => {
     ).toBe("true")
   })
 
-  it("finds the text of a PDF by page and opens the PDF", async () => {
+  it("finds the text of a PDF by page and opens the PDF at that page", async () => {
     const load = vi.fn<PdfLoader>(async () => {
       const document: PdfDocument = {
-        pageCount: 1,
+        pageCount: 5,
         async getPage() {
           return {
             size: { width: 600, height: 800 },
             getText: async () => "",
             render: () => ({ done: Promise.resolve(), cancel() {} }),
+            renderText: () => ({ done: Promise.resolve(), cancel() {} }),
+            release() {},
           }
         },
+        getOutline: async () => [],
         destroy: async () => {},
       }
       return document
@@ -254,7 +274,11 @@ describe("the full-text search tool", () => {
         "aria-selected",
       ),
     ).toBe("true")
-    expect(load).toHaveBeenCalled()
+    expect(await screen.findByText("of 5")).toBeTruthy()
+    expect(
+      (screen.getByRole("spinbutton", { name: "Page" }) as HTMLInputElement)
+        .value,
+    ).toBe("3")
   })
 
   it("reports when no note content matches", async () => {

@@ -11,6 +11,7 @@ import {
   type LinkPickerController,
   lineEndings,
   linkDrop,
+  propertiesHeaderEnd,
   livePreview,
   pasteUrlLink,
   type PreviewMode,
@@ -20,11 +21,13 @@ import {
   recompileEffect,
   rockyCompletions,
   rockyLinks,
+  spelling,
   TYPST_EDITOR_LINE_HEIGHT,
 } from "@rocky/editor"
 import { darkTheme, type Engine, lightTheme } from "@rocky/engine"
 import { cn } from "@rocky/ui/lib/utils"
 import {
+  use,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -35,13 +38,18 @@ import {
 import { frameTheme } from "./frame-theme.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import { NoteScroller } from "./note-scroller.tsx"
-import { PropertiesPanel } from "./properties-panel.tsx"
+import {
+  PropertiesPanel,
+  type PropertiesPanelHandle,
+} from "./properties-panel.tsx"
+import type { PropertyMove } from "./property-moves.ts"
 import { type PropertyLinks, useFollowedAfter } from "./property-links.ts"
 import {
   holdScrollAnchor,
   readScrollAnchor,
   type ScrollAnchor,
 } from "./scroll-anchor.ts"
+import { SpellingContext } from "./spelling.tsx"
 import {
   messageOf,
   RefusedProperties,
@@ -54,12 +62,22 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
-import { discardEdits, smallestChange } from "./text-change.ts"
+import { discardEdits } from "./text-change.ts"
 import type { Theme } from "./theme.ts"
-import { UnwrittenProperties, withProperties } from "./unwritten-properties.ts"
+import { usePropertyWrites } from "./use-property-writes.ts"
 import type { Autosave, SaveState } from "./use-autosave.ts"
+import {
+  CarriedViewContext,
+  carriedEditor,
+  goOn,
+  useCarriedMode,
+} from "./windows/carried-views.ts"
+import { useAddProperty } from "./use-add-property.ts"
+import { useModeToggle } from "./use-mode-toggle.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 import type { ViewMode } from "./view-mode.ts"
+import { noteInput } from "./writing/note-input.ts"
+import { WritingContext } from "./writing/writing-menu.tsx"
 
 /** What the note editor needs to read and write properties. */
 export type PropertiesClient = Pick<
@@ -85,8 +103,7 @@ export type NoteEditorProps = {
     Pick<
       Autosave,
       | "flush"
-      | "fileText"
-      | "opened"
+      | "discard"
       | "upcoming"
       | "fieldTyped"
       | "refused"
@@ -217,7 +234,10 @@ export function NoteEditor({
     reported.current = onView
   }, [onView])
   const preview = useRef<EditorView | null>(null)
-  const [mode, setMode] = useState<ViewMode>("live")
+  const [mode, setMode] = useCarriedMode<ViewMode>(
+    ["live", "source", "side-by-side", "read"],
+    "live",
+  )
   // The mode a newly opened editor starts in.
   const modeRef = useRef(mode)
   // Why the engine could not be configured, and why the last compile failed.
@@ -274,6 +294,50 @@ export function NoteEditor({
     }
   }, [engine, theme, styleKey, noteClassKey])
 
+  // The text at the top of the tab, read before the mode changes how the
+  // note is laid out, and kept there while the new mode settles.
+  const anchor = useRef<ScrollAnchor | undefined>(undefined)
+  const panel = useRef<PropertiesPanelHandle>(null)
+  const changeMode = (next: ViewMode) => {
+    if (next === mode) return
+    panel.current?.enter()
+    anchor.current =
+      view.current && scroller.current
+        ? readScrollAnchor(
+            view.current,
+            scroller.current,
+            header.read?.header?.to,
+          )
+        : undefined
+    setMode(next)
+  }
+  const takeFocus = useModeToggle(mode, changeMode)
+  useAddProperty(() => {
+    if (mode !== "live") {
+      changeMode("live")
+      // The properties are at the top, wherever the text was.
+      anchor.current = undefined
+      return false
+    }
+    panel.current?.add()
+    return panel.current !== null
+  })
+  const speller = use(SpellingContext)
+  const writing = use(WritingContext)
+  // Not the sample, nor a file from outside.
+  const inVault = file !== undefined && !file.outside
+
+  const carriedPlace = use(CarriedViewContext)
+  const carriedRef = useRef(carriedPlace)
+  useEffect(() => {
+    carriedRef.current = carriedPlace
+    return carriedPlace?.views.register(carriedPlace.tabId, () =>
+      view.current && scroller.current
+        ? carriedEditor(view.current, scroller.current)
+        : {},
+    )
+  }, [carriedPlace])
+
   // The editor owns the text once it opens; whoever has it take another does so
   // through its view. Its edits reach the side-by-side preview, and so does
   // what has it compile again.
@@ -285,10 +349,15 @@ export function NoteEditor({
     const parent = host.current
     if (!parent || !configured) return
     const opening = opensWith.current
+    const { views, tabId } = carriedRef.current ?? {}
+    const carried = tabId === undefined ? undefined : views?.arrivedAt(tabId)
+    const { selection, extensions: past } = goOn(carried, opening)
     const editor = new EditorView({
       parent,
       doc: opening,
+      selection,
       extensions: [
+        past,
         lineEndings(opening),
         livePreview({
           engine,
@@ -299,8 +368,17 @@ export function NoteEditor({
         rockyLinks(linkHost),
         rockyCompletions(rockySource),
         ...(linkPicker?.extensions ?? []),
-        ...(linkDropHost ? [linkDrop(linkDropHost)] : []),
+        ...(linkDropHost
+          ? [linkDrop(linkDropHost, { headerEnd: propertiesHeaderEnd })]
+          : []),
         pasteUrlLink(),
+        writing ? noteInput({ language: "typst", path, inVault }, writing) : [],
+        speller
+          ? spelling(speller, {
+              source: (state) => state.doc,
+              read: ({ doc }) => engine.prose({ path, text: doc.toString() }),
+            })
+          : [],
         EditorView.contentAttributes.of({ "aria-label": `${title} source` }),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return
@@ -322,6 +400,9 @@ export function NoteEditor({
     linkPicker?.setDoubleBracket(editor, bracketed.current)
     reported.current?.(editor, path)
     readProperties.current(editor.state.doc.toString())
+    takeFocus(editor, true)
+    if (carried?.anchor && scroller.current)
+      holdScrollAnchor(editor, scroller.current, carried.anchor)
     return () => {
       view.current = null
       reported.current?.(null, path)
@@ -337,29 +418,23 @@ export function NoteEditor({
     linkPicker,
     linkDropHost,
     showRenderError,
+    takeFocus,
+    speller,
+    writing,
+    inVault,
   ])
 
-  // The text at the top of the tab, read before the mode changes how the
-  // note is laid out, and kept there while the new mode settles.
-  const anchor = useRef<ScrollAnchor | undefined>(undefined)
-  const changeMode = (next: ViewMode) => {
-    if (next === mode) return
-    anchor.current =
-      view.current && scroller.current
-        ? readScrollAnchor(view.current, scroller.current)
-        : undefined
-    setMode(next)
-  }
   useEffect(() => {
     modeRef.current = mode
     const editor = view.current
     if (!editor) return
     editor.dispatch({ effects: previewModeEffect.of(editorMode[mode]) })
+    takeFocus(editor)
     const kept = anchor.current
     anchor.current = undefined
     if (kept && scroller.current)
       return holdScrollAnchor(editor, scroller.current, kept)
-  }, [mode])
+  }, [mode, takeFocus])
 
   // Side-by-side mode adds a read-only preview of the editor's text.
   useEffect(() => {
@@ -377,6 +452,7 @@ export function NoteEditor({
           onError: showRenderError,
         }),
         rockyLinks(linkHost),
+        writing ? noteInput({ language: "typst", path, inVault }, writing) : [],
         EditorView.contentAttributes.of({ "aria-label": `${title} preview` }),
       ],
     })
@@ -385,7 +461,17 @@ export function NoteEditor({
       preview.current = null
       mirror.destroy()
     }
-  }, [mode, configured, engine, path, title, linkHost, showRenderError])
+  }, [
+    mode,
+    configured,
+    engine,
+    path,
+    title,
+    linkHost,
+    showRenderError,
+    writing,
+    inVault,
+  ])
 
   const sideBySide = mode === "side-by-side"
 
@@ -435,14 +521,21 @@ export function NoteEditor({
         )}
         {header.read && (
           <PropertiesPanel
+            ref={panel}
             key={header.discarded}
             read={header.read}
             readOnly={mode === "read"}
+            inText={editorMode[mode] === "source"}
             writeError={header.writeError}
             links={panelLinks}
             onChange={(next, key) => {
               const work = header.write(next, key)
               // One that failed is told of in the panel.
+              if (save) save.upcoming(work)
+              else work.catch(() => {})
+            }}
+            onMove={(key, before) => {
+              const work = header.move({ key, before })
               if (save) save.upcoming(work)
               else work.catch(() => {})
             }}
@@ -493,6 +586,8 @@ type PropertiesState = {
    * fails when it cannot.
    */
   write: (properties: Property[], key: string) => Promise<void>
+  /** Moves a property in the editor's header. */
+  move: (move: PropertyMove) => Promise<void>
   /** Has the panel forget the edit that failed. */
   discard: () => void
   /** How often that was done: a new panel has nothing typed in it. */
@@ -510,10 +605,9 @@ function useProperties(
   /** Takes each write under way. */
   track: (write: Promise<unknown>) => void,
 ): PropertiesState {
-  const [read, setRead] = useState<NoteProperties>()
-  const [writeError, setWriteError] = useState<string>()
   const [discarded, setDiscarded] = useState(0)
-  const [unwritten] = useState(() => new UnwrittenProperties())
+  const { read, writeError, show, fail, write, move, dropRefused } =
+    usePropertyWrites(client, view, track)
   const latest = useRef(0)
   // The error each editor shows, so an unchanged one is not sent again.
   const shownErrors = useRef(new WeakMap<EditorView, string | undefined>())
@@ -526,7 +620,7 @@ function useProperties(
         .readProperties(text)
         .then((result) => {
           if (request !== latest.current) return
-          setRead(unwritten.shown(text, result))
+          show(text, result)
           const error = result.error
           const editor = view.current
           const key = error ? JSON.stringify(error) : undefined
@@ -549,54 +643,18 @@ function useProperties(
           })
         })
         .catch((cause: unknown) => {
-          if (request === latest.current) setWriteError(String(cause))
+          if (request === latest.current) fail(cause)
         })
     },
-    [client, view, unwritten],
-  )
-
-  const write = useCallback(
-    async (properties: Property[], key: string) => {
-      const editor = view.current
-      if (!client || !editor) return
-      // Apply this edit to the panel now: the next click must build on it even
-      // over a slower transport.
-      setRead((current) => current && withProperties(current, properties))
-      const done = unwritten
-        .write(
-          client,
-          () =>
-            view.current === editor ? editor.state.doc.toString() : undefined,
-          key,
-          properties.find((property) => property.key === key)?.value,
-        )
-        .then(
-          (written) => {
-            if (!written) return
-            setWriteError(undefined)
-            editor.dispatch({
-              changes: smallestChange(written.before, written.after),
-              userEvent: "input.properties",
-            })
-          },
-          (cause: unknown) => {
-            setWriteError(messageOf(cause))
-            throw cause
-          },
-        )
-      track(done)
-      return done
-    },
-    [client, view, unwritten, track],
+    [client, view, show, fail],
   )
 
   const discard = useCallback(() => {
-    unwritten.dropRefused()
+    dropRefused()
     const editor = view.current
     if (editor) refresh(editor.state.doc.toString())
-    setWriteError(undefined)
     setDiscarded((count) => count + 1)
-  }, [view, refresh, unwritten])
+  }, [view, refresh, dropRefused])
 
-  return { read, writeError, refresh, write, discard, discarded }
+  return { read, writeError, refresh, write, move, discard, discarded }
 }

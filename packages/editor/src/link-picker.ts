@@ -26,6 +26,8 @@ export type LinkPickerRequest = {
 export type LinkPickerHost = {
   /** The user asked to make a link; open the picker for it. */
   open(request: LinkPickerRequest): void
+  /** Whether a key asks for a link; Ctrl+K (Cmd+K on macOS) when absent. */
+  isKey?(event: KeyboardEvent): boolean
 }
 
 /** The picker's extension bundle: the triggers, plus a way to change the
@@ -80,23 +82,32 @@ export function doubleBracket(enabled: boolean): Extension {
 }
 
 /**
- * Ctrl+K — and `[[` when the `doubleBracket` setting is on — opens the host's
- * link picker. Ctrl+K overrides CodeMirror's default binding at the highest
+ * Ctrl+K, or the host's own key for it — and `[[` when the `doubleBracket`
+ * setting is on — opens the host's link picker. Ctrl+K overrides CodeMirror's default binding at the highest
  * precedence, so it always wins.
  */
 export function linkPicker(host: LinkPickerHost): Extension {
   return [
     Prec.highest(
-      keymap.of([
-        {
-          key: "Mod-k",
-          preventDefault: true,
-          run: (view) => {
-            openLinkPicker(view, host)
-            return true
-          },
-        },
-      ]),
+      host.isKey
+        ? EditorView.domEventHandlers({
+            keydown(event, view) {
+              if (!host.isKey?.(event)) return false
+              event.preventDefault()
+              openLinkPicker(view, host)
+              return true
+            },
+          })
+        : keymap.of([
+            {
+              key: "Mod-k",
+              preventDefault: true,
+              run: (view) => {
+                openLinkPicker(view, host)
+                return true
+              },
+            },
+          ]),
     ),
     // Highest precedence so the picker sees the brackets before the Typst
     // editor's own bracket handling: `closeBrackets` turns a typed "[" into a

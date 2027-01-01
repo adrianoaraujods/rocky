@@ -101,29 +101,42 @@ export function changed(
     if (now) {
       const inside = new Map(
         known.children.flatMap((child) =>
-          child.kind === "folder" ? [[child.path, child]] : [],
+          isHome(child) ? [[child.path, child]] : [],
         ),
       )
       children = now.children.map((child) => {
-        const before =
-          child.kind === "folder" ? inside.get(child.path) : undefined
+        const before = isHome(child) ? inside.get(child.path) : undefined
         if (!before) return child
-        // Its name is its path's; a folder says little else of itself.
-        return before.folderNote === child.folderNote
+        return OF_ITSELF.every((key) => before[key] === child[key])
           ? before
-          : { ...child, children: before.children }
+          : { ...child, extras: before.extras, children: before.children }
       })
     }
     return {
       ...known,
-      children: children.map((child) =>
-        child.kind === "folder" ? take(child) : child,
-      ),
+      ...(now && { extras: now.extras }),
+      children: children.map((child) => (isHome(child) ? take(child) : child)),
     }
   }
   const taken = take(tree)
   return sent.size === 0 ? taken : undefined
 }
+
+/** Whether `node` is a folder with what is in it: a clone comes without. */
+const isHome = (node: TreeNode) => node.kind === "folder" && !node.clone
+
+/** What is said of a folder, besides its name, which is its path's, and what it
+ * lists. */
+const OF_ITSELF = [
+  "title",
+  "icon",
+  "open",
+  "folderNote",
+  "folderNoteChosen",
+  "folderNoteIcon",
+  "showAs",
+  "inline",
+] as const satisfies readonly (keyof TreeNode)[]
 
 function holder(path: string): string {
   return path.slice(0, Math.max(path.lastIndexOf("/"), 0))

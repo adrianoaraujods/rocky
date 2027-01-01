@@ -54,6 +54,52 @@ it("keeps what is in a folder when only the one around it was sent", () => {
   expect(next?.children[0]?.children).toBe(tree.children[0]?.children)
 })
 
+it("takes the new icon of a folder's note", () => {
+  const withIcon = {
+    ...node("a/"),
+    folderNote: "a/a.typ",
+    folderNoteIcon: "map",
+  }
+  const next = changed(tree, [node("", withIcon)])
+  const without = changed(next as TreeNode, [
+    node("", { ...node("a/"), folderNote: "a/a.typ" }),
+  ])
+
+  expect(next?.children[0]?.folderNoteIcon).toBe("map")
+  expect(without?.children[0]?.folderNoteIcon).toBeUndefined()
+})
+
+it("takes the new settings of a folder", () => {
+  const known = tree.children[0] as TreeNode
+  for (const settings of [
+    { title: "Mine" },
+    { icon: "map" },
+    { open: true },
+    { folderNoteChosen: true },
+    { showAs: "Mine" },
+    { inline: true },
+  ]) {
+    const next = changed(tree, [node("", { ...node("a/"), ...settings })])
+    expect(next?.children[0]).toEqual({ ...known, ...settings })
+  }
+})
+
+it("has the separators and links of the folder that was sent, and of no other", () => {
+  const line = { extras: [{ at: 0, separator: "One" }] }
+  const first = changed(tree, [
+    { ...node("a/", node("a/b/"), node("a/y.js")), ...line },
+  ]) as TreeNode
+  expect(first.children[0]?.extras).toEqual(line.extras)
+
+  // Only what is said of it changed, by the folder around it.
+  const second = changed(first, [
+    node("", { ...node("a/"), title: "Mine" }, node("c/")),
+  ]) as TreeNode
+  expect(second.children[0]?.extras).toEqual(line.extras)
+  const third = changed(second, [node("a/", node("a/y.js"))]) as TreeNode
+  expect(third.children[0]?.extras).toBeUndefined()
+})
+
 it("asks for what changed since the last time", async () => {
   const asked: (string | undefined)[] = []
   const answers: TreeChanges[] = [
@@ -147,4 +193,14 @@ it("puts back what the core leaves out", async () => {
       plan,
     ),
   )
+})
+
+it("keeps a folder and its clone apart as what is in it changes", () => {
+  const clone = { ...node("a/"), clone: true, cloneParent: "c" }
+  const shown = changed(tree, [node("c/", clone, node("c/z.js"))]) as TreeNode
+  expect(shown.children[1]?.children[0]).toEqual(clone)
+
+  const next = changed(shown, [node("a/", node("a/new.js"))])
+  expect(next?.children[0]).toEqual(node("a/", node("a/new.js")))
+  expect(next?.children[1]?.children[0]).toEqual(clone)
 })

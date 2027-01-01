@@ -4,38 +4,10 @@ import {
   seedBrowserVault,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
+import { pdfWithPages } from "./pdf-file.ts"
 
 // Opening a vault loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
-
-/** A valid PDF with one line of Helvetica text per page. */
-function pdfWithPages(lines: string[]): string {
-  const objects: string[] = []
-  const pageIds = lines.map((_, index) => 4 + index * 2)
-  objects[1] = "<< /Type /Catalog /Pages 2 0 R >>"
-  objects[2] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${lines.length} >>`
-  objects[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
-  lines.forEach((line, index) => {
-    const content = `BT /F1 24 Tf 72 700 Td (${line}) Tj ET`
-    objects[4 + index * 2] =
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + index * 2} 0 R >>`
-    objects[5 + index * 2] =
-      `<< /Length ${content.length} >>\nstream\n${content}\nendstream`
-  })
-  let out = "%PDF-1.4\n"
-  const offsets: number[] = []
-  for (let id = 1; id < objects.length; id++) {
-    offsets[id] = out.length
-    out += `${id} 0 obj\n${objects[id]}\nendobj\n`
-  }
-  const xref = out.length
-  out += `xref\n0 ${objects.length}\n0000000000 65535 f \n`
-  for (let id = 1; id < objects.length; id++) {
-    out += `${String(offsets[id]).padStart(10, "0")} 00000 n \n`
-  }
-  out += `trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
-  return out
-}
 
 const PAPER = pdfWithPages([
   "Rocky reads page one",
@@ -89,9 +61,11 @@ test("PDF text is searchable once the PDF plugin's setting is on, and leaves the
     "aria-selected",
     "true",
   )
-  await expect(page.locator("[data-pdf-page] .textLayer")).toContainText(
-    "Rocky reads page one",
-  )
+  // At the page of the match.
+  await expect(page.getByRole("spinbutton", { name: "Page" })).toHaveValue("2")
+  await expect(
+    page.locator("[data-pdf-page='2'] .textLayer span").first(),
+  ).toBeInViewport()
 
   // Turning it off removes the text from the index and from disk.
   await page.getByRole("tab", { name: "Files", exact: true }).click()

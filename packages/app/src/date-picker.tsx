@@ -1,3 +1,4 @@
+import { focusQuietly } from "@rocky/ui/components/autocomplete"
 import { Button } from "@rocky/ui/components/button"
 import { Calendar } from "@rocky/ui/components/calendar"
 import { Input } from "@rocky/ui/components/input"
@@ -18,6 +19,8 @@ export type DatePickerProps = {
   name: string
   /** The date, or "" for none yet. */
   value: string
+  /** False when the date has no time. */
+  timed?: boolean
   /** The field that holds the date as text, which takes focus once cleared. */
   field: RefObject<HTMLInputElement | null>
   /** Called with the date that was picked, or "" when it was cleared. */
@@ -38,6 +41,7 @@ export type DatePickerProps = {
 export function DatePicker({
   name,
   value,
+  timed = true,
   field,
   onPick,
   onType,
@@ -130,48 +134,58 @@ export function DatePicker({
           selected={selected}
           onSelect={(picked) => pickDay(new DayDate(picked).day)}
         />
-        <div className="flex items-center gap-2 border-t pt-3">
-          <label htmlFor={timeId} className="text-muted-foreground text-sm">
-            Time
-          </label>
-          <Input
-            id={timeId}
-            inputMode="numeric"
-            autoComplete="off"
-            placeholder="hh:mm"
-            value={typed?.text ?? date?.time ?? ""}
-            aria-invalid={(refused && problem !== undefined) || undefined}
-            aria-describedby={refused && problem ? errorId : undefined}
-            className="w-24 tabular-nums"
-            onChange={(event) => typeTime(event.currentTarget.value)}
-            onBlur={() => {
-              if (!typed || !date || problem) return
-              setTyped(undefined)
-              onEnter?.(false)
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.nativeEvent.isComposing) return
-              if (problem) return setRefused(true)
-              onEnter?.(true)
-              show(false)
-            }}
-          />
-          {value !== "" && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="ml-auto"
-              onClick={() => {
-                // Its button may go with the date.
-                field.current?.focus()
-                show(false)
-                onPick("")
-              }}
-            >
-              Clear
-            </Button>
-          )}
-        </div>
+        {(timed || value !== "") && (
+          <div className="flex items-center gap-2 border-t pt-3">
+            {timed && (
+              <>
+                <label
+                  htmlFor={timeId}
+                  className="text-muted-foreground text-sm"
+                >
+                  Time
+                </label>
+                <Input
+                  id={timeId}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="hh:mm"
+                  value={typed?.text ?? date?.time ?? ""}
+                  aria-invalid={(refused && problem !== undefined) || undefined}
+                  aria-describedby={refused && problem ? errorId : undefined}
+                  className="w-24 tabular-nums"
+                  onChange={(event) => typeTime(event.currentTarget.value)}
+                  onBlur={() => {
+                    if (!typed || !date || problem) return
+                    setTyped(undefined)
+                    onEnter?.(false)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing)
+                      return
+                    if (problem) return setRefused(true)
+                    onEnter?.(true)
+                    show(false)
+                  }}
+                />
+              </>
+            )}
+            {value !== "" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="ml-auto"
+                onClick={() => {
+                  // Its button may go with the date.
+                  focusQuietly(field.current)
+                  show(false)
+                  onPick("")
+                }}
+              >
+                Clear
+              </Button>
+            )}
+          </div>
+        )}
         {refused && problem && (
           <p id={errorId} role="alert" className="text-destructive text-xs">
             {problem}

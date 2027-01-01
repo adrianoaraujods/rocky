@@ -26,6 +26,7 @@ import { documentText, external, fileText, lineEndings } from "@rocky/editor"
 import {
   type ReactNode,
   type RefObject,
+  use,
   useCallback,
   useEffect,
   useRef,
@@ -35,6 +36,7 @@ import {
 import { codeLanguages } from "./code-languages.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import { NoteScroller } from "./note-scroller.tsx"
+import { holdScrollAnchor } from "./scroll-anchor.ts"
 import {
   messageOf,
   RefusedProperties,
@@ -48,14 +50,19 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
-import { discardEdits, mergeFileText, takeFileText } from "./text-change.ts"
-import type { ChangeOf } from "./text-merge.ts"
+import { discardEdits } from "./text-change.ts"
+import { useTaking } from "./use-taking.ts"
 import {
   type Autosave,
   type OpenEditor,
   useAutosave,
   useOpenEditor,
 } from "./use-autosave.ts"
+import {
+  CarriedViewContext,
+  carriedEditor,
+  goOn,
+} from "./windows/carried-views.ts"
 
 const editorTheme = EditorView.theme({
   "&": {
@@ -109,10 +116,11 @@ export type CodeTabProps = {
   /** Reads the file's text; rejects with a readable message when it can't. */
   read: (path: string) => Promise<string>
   /** Saves the file's whole text. */
-  write: (path: string, text: string) => Promise<void>
+  write: (path: string, text: string, base?: string) => Promise<void>
   /**
    * Changes when the file changed outside this tab (the watcher's sweep, or
-   * another tab's save): the text is read again and replaces the editor's.
+   * another tab's save): the text is read again, and the editor's takes what
+   * changed.
    */
   revision?: number
   /** Receives what the app can ask of the open editor. */
@@ -200,9 +208,15 @@ export function CodeTab({
     documentExtensionsRef.current = documentExtensions
   }, [read, onText, extra, documentExtensions])
 
-  const save = useAutosave({ path: file.path, write, onEdit, onSaved })
-  const { edit, flush, opened: fileOpened, rebased, fileText: savedText } = save
-  const { upcoming, fieldTyped } = save
+  const save = useAutosave({
+    path: file.path,
+    outside: file.outside,
+    write,
+    onEdit,
+    onSaved,
+  })
+  const { edit, flush, opened: fileOpened, joined } = save
+  const { upcoming, fieldTyped, reread } = save
   useEffect(() => {
     if (headerSaveRef) headerSaveRef.current = { upcoming, fieldTyped }
   }, [headerSaveRef, upcoming, fieldTyped])
@@ -211,27 +225,40 @@ export function CodeTab({
     editRef.current = edit
   }, [edit])
 
-  const takeRewrite = useCallback(
-    (text: string, of: ChangeOf) => {
-      const editor = view.current
-      const before = savedText()
-      if (before === text) return
-      if (editor && before !== undefined)
-        return rebased(text, of, mergeFileText(editor, before, text, of))
-      // A file still being read is read again.
-      rebased(text, of)
-      setAttempt((count) => count + 1)
-    },
-    [view, savedText, rebased],
-  )
-  useOpenEditor(saveRef, file.name, save, takeRewrite)
+  const readAgain = useCallback(() => setAttempt((count) => count + 1), [])
+  const taking = useTaking(view, save, readAgain)
+  useOpenEditor(saveRef, file.name, save, taking)
+
+  const loadedRevision = useRef(revision)
+
+  const carriedPlace = use(CarriedViewContext)
+  const carriedRef = useRef(carriedPlace)
+  useEffect(() => {
+    carriedRef.current = carriedPlace
+    return carriedPlace?.views.register(carriedPlace.tabId, () =>
+      view.current
+        ? carriedEditor(
+            view.current,
+            scrollerRef?.current ?? view.current.scrollDOM,
+          )
+        : {},
+    )
+  }, [carriedPlace, view, scrollerRef])
 
   // The editor for this file: built once its text is read, and rebuilt for
   // another file.
   useEffect(() => {
     let current = true
     let created: EditorView | undefined
-    void readRef.current(file.path).then(
+    const readNewest = async () => {
+      for (;;) {
+        const { current: since } = loadedRevision
+        const text = await readRef.current(file.path)
+        // The file may have changed after what was read of it.
+        if (since === loadedRevision.current) return text
+      }
+    }
+    void readNewest().then(
       (text) => {
         if (!current || !host.current) return
         setOpened({ path: file.path, attempt, ready: true })
@@ -259,12 +286,27 @@ export function CodeTab({
             onTextRef.current?.(update.state.doc.toString())
           }),
         ]
+        const { views, tabId } = carriedRef.current ?? {}
+        const carried =
+          tabId === undefined ? undefined : views?.arrivedAt(tabId)
+        const { selection, extensions: past } = goOn(carried, doc)
         created = new EditorView({
           parent: host.current,
-          state: EditorState.create({ doc, extensions }),
+          state: EditorState.create({
+            doc,
+            selection,
+            extensions: [...extensions, past],
+          }),
         })
         view.current = created
-        onTextRef.current?.(doc)
+        if (carried?.anchor)
+          holdScrollAnchor(
+            created,
+            scrollerRef?.current ?? created.scrollDOM,
+            carried.anchor,
+          )
+        joined()
+        onTextRef.current?.(created.state.doc.toString())
         const description = LanguageDescription.matchFilename(
           codeLanguages,
           file.name,
@@ -298,24 +340,27 @@ export function CodeTab({
       created?.destroy()
       view.current = null
     }
-  }, [file.path, file.name, view, prose, attempt, fileOpened])
+  }, [
+    file.path,
+    file.name,
+    view,
+    prose,
+    attempt,
+    fileOpened,
+    joined,
+    scrollerRef,
+  ])
 
-  // A change from outside: take the new text in place, dropping edits made
-  // on the old one.
-  const loadedRevision = useRef(revision)
+  // A change from outside: take the new text in place, with the edits not
+  // saved yet kept.
   useEffect(() => {
     if (loadedRevision.current === revision) return
     loadedRevision.current = revision
+    if (!view.current) return
     let current = true
-    void readRef.current(file.path).then(
-      (text) => {
-        const editor = view.current
-        if (!current || !editor) return
-        setOpened((now) => now && { ...now, error: undefined })
-        // The file is as this tab read or saved it.
-        if (savedText() === text) return
-        fileOpened(text)
-        takeFileText(editor, text)
+    void reread((path) => readRef.current(path)).then(
+      () => {
+        if (current) setOpened((now) => now && { ...now, error: undefined })
       },
       (cause: unknown) => {
         // The text already open stays, with the reason above it.
@@ -326,7 +371,7 @@ export function CodeTab({
     return () => {
       current = false
     }
-  }, [revision, file.path, fileOpened, savedText, view])
+  }, [revision, reread, view])
 
   // What happened to a file open before this one says nothing about it.
   const shown =

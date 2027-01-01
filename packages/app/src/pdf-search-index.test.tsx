@@ -115,6 +115,20 @@ function fakeClient(
         ? { status: "resolved", path: "report.pdf", heading: null }
         : { status: "missing", heading: null }
     },
+    listProperties: async () => [],
+    propertyTypes: async () => [],
+    setPropertyType: async () => {},
+    setPropertyHidden: async () => {},
+    readDictionary: async () => [],
+    addWord: async () => {},
+    removeWord: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+      items: [],
+    }),
+    changeFolderSettings: async () => {},
     listNotes: async () => [],
     async readProperties() {
       return { properties: [], title: null, header: null, error: null }
@@ -129,8 +143,8 @@ function fakeClient(
     createChildNote: unused,
     writeProperties: unused,
     trash: unused,
+    addClone: unused,
     removeClone: unused,
-    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -154,6 +168,9 @@ function fakeClient(
       return path === "report.pdf" ? new Uint8Array([37, 80, 68, 70]) : null
     },
     createFile: unused,
+    copyFile: unused,
+    createFromTemplate: unused,
+    insertTemplate: unused,
     writeFile: unused,
     writeFileBytes: unused,
     listPlugins: async () => [],
@@ -189,6 +206,7 @@ function fakeEngine(): Engine {
       }
     },
     highlight: async () => [],
+    prose: async () => [],
     complete: async () => null,
     hover: async () => null,
     configure: async () => {},
@@ -207,8 +225,11 @@ function fakeLoader() {
           size: { width: 600, height: 800 },
           getText: async () => `text of page ${number}`,
           render: () => ({ done: Promise.resolve(), cancel() {} }),
+          renderText: () => ({ done: Promise.resolve(), cancel() {} }),
+          release() {},
         }
       },
+      getOutline: async () => [],
       destroy: async () => {},
     }
     return document
